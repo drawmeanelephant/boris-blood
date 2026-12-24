@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 blood --version
+blood pkg fetch
 BLOOD_NO_VERDICT_CACHE=1 blood test
 blood check
 blood lint
