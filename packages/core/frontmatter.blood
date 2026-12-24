@@ -54,6 +54,7 @@ pub fn make_diag(path: str, code: str, line: u64, col: u64, msg: str, hint: str)
 }
 
 pub fn render_diag(d: Diagnostic) -> str {
+    if d.line == 0 { return "error: ${d.code}: ${d.message} [${d.hint}]" }
     "error: ${d.code}: ${d.path}:${d.line}:${d.col}: ${d.message} [${d.hint}]"
 }
 

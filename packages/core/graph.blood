@@ -158,9 +158,9 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         if !validate_entity_id(derived_id) {
             let msg: str = "${inp.path}: not a valid page path"
             let diag: Diagnostic = Diagnostic {
-                code: "EINVALIDPATH".clone(), path: inp.path.clone(),
+                code: "EINVALIDPATH", path: inp.path.clone(),
                 line: 0, col: 0, message: msg,
-                hint: "Rename the file; page paths cannot contain spaces, '..', or absolute segments".clone(),
+                hint: "Rename the file; page paths cannot contain spaces, '..', or absolute segments",
             }
             return Compiled {
                 pages: [], diagnostics: [diag], parse_failed: false,
@@ -176,15 +176,15 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         let is_textile: bool = foreign == .Some("textile")
         let diag: Diagnostic = if is_textile {
             Diagnostic {
-                code: "ETEXTILE".clone(), path: "".clone(), line: 0, col: 0,
-                message: "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode".clone(),
-                hint: "Pass --textile for a .textile-only tree".clone(),
+                code: "ETEXTILE", path: "", line: 0, col: 0,
+                message: "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode",
+                hint: "Pass --textile for a .textile-only tree",
             }
         } else {
             Diagnostic {
-                code: "ECOOKLANG".clone(), path: "".clone(), line: 0, col: 0,
-                message: "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode".clone(),
-                hint: "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input".clone(),
+                code: "ECOOKLANG", path: "", line: 0, col: 0,
+                message: "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode",
+                hint: "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input",
             }
         }
         return Compiled {
@@ -287,7 +287,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             match find_page(pages, member) {
                 .Some(mi) => {
                     diagnostics.push(make_diag(pages[mi].source_path, "EPARENTCYCLE", pages[mi].parent_line, 1,
-                        msg.clone(), "Break the cycle by changing or removing a parent link"))
+                        msg, "Break the cycle by changing or removing a parent link"))
                 }
                 .None => {}
             }
