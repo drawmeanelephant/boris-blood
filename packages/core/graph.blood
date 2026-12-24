@@ -236,7 +236,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             let first_path: str = claimed_paths[dup_at].clone()
             let msg: str = "duplicate id \"${id}\" (also ${first_path})"
             diagnostics.push(with_page(make_diag(disc.source_path, "EDUPLICATEID", 1, 1, msg,
-                "Give each document a unique id (path-derived or id: override)"), id.clone()))
+                "Give each document a unique id (path-derived or id: override)"), id))
             continue
         }
         claimed_ids.push(id.clone())
@@ -264,7 +264,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         if parent == own_id {
             diagnostics.push(with_page(make_diag(own_path, "EPARENTSELF", pline, 1,
                 "parent \"${parent}\" refers to this document",
-                "Remove parent or point it at a different document id"), own_id.clone()))
+                "Remove parent or point it at a different document id"), own_id))
             continue
         }
         match find_page(pages, parent) {
@@ -272,7 +272,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             .None => {
                 diagnostics.push(with_page(make_diag(own_path, "EPARENTMISSING", pline, 1,
                     "parent \"${parent}\" does not exist",
-                    "Create the parent document or fix the parent id"), own_id.clone()))
+                    "Create the parent document or fix the parent id"), own_id))
             }
         }
     }
@@ -290,7 +290,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             match find_page(pages, member) {
                 .Some(mi) => {
                     diagnostics.push(with_page(make_diag(pages[mi].source_path, "EPARENTCYCLE", pages[mi].parent_line, 1,
-                        msg, "Break the cycle by changing or removing a parent link"), member.clone()))
+                        msg, "Break the cycle by changing or removing a parent link"), member))
                 }
                 .None => {}
             }
