@@ -1,0 +1,302 @@
+/// Graph compiler core (port of Zig scanner/pipeline/graph stages).
+/// Hosts supply (walk path, optional UTF-8 text) pairs unordered;
+/// discovery, parsing, identity assignment and Trunk/Satellite
+/// topology validation are deterministic and host free.
+namespace boris.core
+
+pub fn cmp_str(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let n: u64 = if ab.len() < bb.len() { ab.len() } else { bb.len() }
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if ab[i] != bb[i] {
+            return if ab[i] < bb[i] { .Less } else { .Greater }
+        }
+        continue(i + 1)
+    }
+    if ab.len() < bb.len() { return .Less }
+    if ab.len() > bb.len() { return .Greater }
+    .Equal
+}
+
+pub struct SourceInput {
+    pub path: str
+    pub text: Option<str>
+}
+
+pub struct Page {
+    pub id: str
+    pub source_path: str
+    pub parent: Option<str>
+    pub parent_index: Option<u64>
+    pub parent_line: u64
+    pub title: Option<str>
+    pub status: Option<Status>
+    pub tags: Vec<str>
+    pub relations: Vec<Relation>
+    pub body_offset: u64
+}
+
+pub fn page_is_satellite(p: Page) -> bool { p.parent.is_some() }
+
+pub struct Compiled {
+    pub pages: Vec<Page>
+    pub diagnostics: Vec<Diagnostic>
+    pub parse_failed: bool
+    pub invalid_path: Option<str>
+    pub foreign: Option<str>
+}
+
+struct Discovered {
+    walk_path: str
+    source_path: str
+    derived_id: str
+    text: Option<str>
+}
+
+fn strip_root(walk: str) -> str {
+    let pos: u64 = try { walk.find("/")? } catch {
+        std.NotFound { .. } => return walk.clone(),
+    }
+    walk[pos + 1..walk.len()].clone()
+}
+
+fn has_assets_segment(source_path: str) -> bool {
+    for seg in source_path.split("/") {
+        if seg.ends_with(".assets") { return true }
+    }
+    false
+}
+
+fn strip_page_ext(path: str) -> str {
+    if path.ends_with(".mdx") { return path[0..path.len() - 4].clone() }
+    if path.ends_with(".md") { return path[0..path.len() - 3].clone() }
+    path.clone()
+}
+
+fn kind_of(path: str) -> str {
+    if path.ends_with(".textile") { return "textile" }
+    if path.ends_with(".cook") { return "cook" }
+    if path.ends_with(".mdx") { return "mdx" }
+    if path.ends_with(".md") { return "md" }
+    ""
+}
+
+fn find_page(pages: Vec<Page>, id: str) -> Option<u64> {
+    for i in 0..pages.len() {
+        if pages[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn diag_cmp(a: Diagnostic, b: Diagnostic) -> Ordering {
+    let c1: Ordering = cmp_str(a.path, b.path)
+    if c1 is .Less || c1 is .Greater { return c1 }
+    if a.line != b.line { return if a.line < b.line { .Less } else { .Greater } }
+    if a.col != b.col { return if a.col < b.col { .Less } else { .Greater } }
+    cmp_str(a.code, b.code)
+}
+
+/// Follow parents from id; return cycle member ids in chain order, or
+/// empty when the chain ends, leaves the graph, or self-parents
+/// (self-parent gets EPARENTSELF, not a cycle diagnostic).
+fn cycle_members(pages: Vec<Page>, start: str) -> Vec<str> {
+    let chain: Vec<str> = []
+    loop (cur: str = start.clone()) {
+        let parent: str = match find_page(pages, cur) {
+            .Some(ci) => match pages[ci].parent.clone() {
+                .Some(p) => p,
+                .None => return [],
+            },
+            .None => return [],
+        }
+        if parent == cur { return [] }
+        for ci in 0..chain.len() {
+            if chain[ci] == parent { return chain.slice(ci, chain.len()) }
+        }
+        chain.push(parent.clone())
+        continue(parent)
+    }
+}
+
+fn cycle_message(members: Vec<str>) -> str {
+    let min_at: u64 = 0
+    for i in 1..members.len() {
+        if cmp_str(members[i], members[min_at]) is .Less { min_at = i }
+    }
+    let parts: Vec<str> = []
+    for k in 0..members.len() {
+        parts.push(members[(min_at + k) % members.len()].clone())
+    }
+    parts.push(members[min_at].clone())
+    let joined: str = std.text.join(parts, " -> ")
+    "parent cycle involving $joined"
+}
+
+pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
+    let sorted: Vec<SourceInput> = []
+    for inp in inputs.view_of() {
+        sorted.push(SourceInput { path: inp.path.clone(), text: inp.text.clone() })
+    }
+    sorted.sort_by(|a: SourceInput, b: SourceInput| -> Ordering { cmp_str(a.path, b.path) })
+
+    let discovered: Vec<Discovered> = []
+    let foreign: Option<str> = .None
+    for inp in sorted.view_of() {
+        let source_path: str = strip_root(inp.path)
+        let segs = source_path.split("/")
+        if segs.len() > 0 && segs[0] == "includes" { continue }
+        if has_assets_segment(source_path) { continue }
+        let kind: str = kind_of(source_path)
+        if kind == "textile" || kind == "cook" {
+            if foreign.is_none() { foreign = .Some(kind.clone()) }
+            continue
+        }
+        if kind != "md" && kind != "mdx" { continue }
+        let derived_id: str = strip_page_ext(source_path)
+        if !validate_entity_id(derived_id) {
+            let msg: str = "${inp.path}: not a valid page path"
+            let diag: Diagnostic = Diagnostic {
+                code: "EINVALIDPATH".clone(), path: inp.path.clone(),
+                line: 0, col: 0, message: msg,
+                hint: "Rename the file; page paths cannot contain spaces, '..', or absolute segments".clone(),
+            }
+            return Compiled {
+                pages: [], diagnostics: [diag], parse_failed: false,
+                invalid_path: .Some(inp.path.clone()), foreign: .None,
+            }
+        }
+        discovered.push(Discovered {
+            walk_path: inp.path.clone(), source_path: source_path,
+            derived_id: derived_id, text: inp.text.clone(),
+        })
+    }
+    if foreign.is_some() {
+        let is_textile: bool = foreign == .Some("textile")
+        let diag: Diagnostic = if is_textile {
+            Diagnostic {
+                code: "ETEXTILE".clone(), path: "".clone(), line: 0, col: 0,
+                message: "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode".clone(),
+                hint: "Pass --textile for a .textile-only tree".clone(),
+            }
+        } else {
+            Diagnostic {
+                code: "ECOOKLANG".clone(), path: "".clone(), line: 0, col: 0,
+                message: "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode".clone(),
+                hint: "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input".clone(),
+            }
+        }
+        return Compiled {
+            pages: [], diagnostics: [diag], parse_failed: false,
+            invalid_path: .None, foreign: foreign.clone(),
+        }
+    }
+
+    discovered.sort_by(|a: Discovered, b: Discovered| -> Ordering { cmp_str(a.source_path, b.source_path) })
+    let pages: Vec<Page> = []
+    let diagnostics: Vec<Diagnostic> = []
+    let parse_failed: bool = false
+    let claimed_ids: Vec<str> = []
+    let claimed_paths: Vec<str> = []
+    for disc in discovered.view_of() {
+        let text: str = match disc.text.clone() {
+            .Some(t) => t,
+            .None => {
+                diagnostics.push(make_diag(disc.source_path, "EINVALIDUTF8", 1, 1,
+                    "source is not valid UTF-8", "Re-encode the file as UTF-8"))
+                parse_failed = true
+                continue
+            }
+        }
+        let fm: Frontmatter = match parse_frontmatter(disc.source_path, text) {
+            .Ok(f) => f,
+            .Err(d) => {
+                diagnostics.push(d)
+                parse_failed = true
+                continue
+            }
+        }
+        let id: str = match fm.id.clone() {
+            .Some(v) => v,
+            .None => disc.derived_id.clone(),
+        }
+        let dup_at: u64 = 999999999
+        let is_dup: bool = {
+            let hit: bool = false
+            for ci in 0..claimed_ids.len() {
+                if claimed_ids[ci] == id { hit = true; dup_at = ci }
+            }
+            hit
+        }
+        if is_dup {
+            let first_path: str = claimed_paths[dup_at].clone()
+            let msg: str = "duplicate id \"${id}\" (also ${first_path})"
+            diagnostics.push(make_diag(disc.source_path, "EDUPLICATEID", 1, 1, msg,
+                "Give each document a unique id (path-derived or id: override)"))
+            continue
+        }
+        claimed_ids.push(id.clone())
+        claimed_paths.push(disc.source_path.clone())
+        let body_offset: u64 = text.len() - fm.body.len()
+        pages.push(Page {
+            id: id, source_path: disc.source_path.clone(),
+            parent: fm.parent.clone(), parent_index: .None,
+            parent_line: fm.parent_line, title: fm.title.clone(),
+            status: fm.status, tags: fm.tags.clone(),
+            relations: fm.relations.clone(), body_offset: body_offset,
+        })
+    }
+
+    pages.sort_by(|a: Page, b: Page| -> Ordering { cmp_str(a.id, b.id) })
+
+    for pi in 0..pages.len() {
+        let parent: str = match pages[pi].parent.clone() {
+            .Some(p) => p,
+            .None => continue,
+        }
+        let own_id: str = pages[pi].id.clone()
+        let own_path: str = pages[pi].source_path.clone()
+        let pline: u64 = pages[pi].parent_line
+        if parent == own_id {
+            diagnostics.push(make_diag(own_path, "EPARENTSELF", pline, 1,
+                "parent \"${parent}\" refers to this document",
+                "Remove parent or point it at a different document id"))
+            continue
+        }
+        match find_page(pages, parent) {
+            .Some(pidx) => { pages[pi].parent_index = .Some(pidx) }
+            .None => {
+                diagnostics.push(make_diag(own_path, "EPARENTMISSING", pline, 1,
+                    "parent \"${parent}\" does not exist",
+                    "Create the parent document or fix the parent id"))
+            }
+        }
+    }
+
+    let cycle_done: Vec<str> = []
+    for pi in 0..pages.len() {
+        let own_id: str = pages[pi].id.clone()
+        if cycle_done.contains(own_id) { continue }
+        let members: Vec<str> = cycle_members(pages, own_id)
+        if members.is_empty() { continue }
+        if !members.contains(own_id) { continue }
+        let msg: str = cycle_message(members)
+        for member in members.view_of() {
+            cycle_done.push(member.clone())
+            match find_page(pages, member) {
+                .Some(mi) => {
+                    diagnostics.push(make_diag(pages[mi].source_path, "EPARENTCYCLE", pages[mi].parent_line, 1,
+                        msg.clone(), "Break the cycle by changing or removing a parent link"))
+                }
+                .None => {}
+            }
+        }
+    }
+
+    diagnostics.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+    Compiled {
+        pages: pages, diagnostics: diagnostics, parse_failed: parse_failed,
+        invalid_path: .None, foreign: .None,
+    }
+}
