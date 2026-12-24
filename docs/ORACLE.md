@@ -1,0 +1,39 @@
+# Oracle pin (issue #2)
+
+Candidate pin, built from a clean export (git archive), not a worktree:
+
+| Field | Value |
+|---|---|
+| Zig Boris revision | b19bccc3b3acb8be20692d6c7c32750affc982be |
+| Product version | boris/2026.12.3 (base IR schemaVersion 0.2.0) |
+| Zig version (builder) | 0.17.1 (minimum in build.zig.zon: 0.17.0) |
+| Oliver pin | 8ce7c34d4a57a67a8ebce6115dd26077f30e639b (oliver-1.3.1) |
+| secp256k1 pin | bitcoin-core/secp256k1 6e2c8bc4 (v0.8.0 line per nostr_keys.zig) |
+| Binary sha256 (darwin-arm64 build) | 1559441e706ac546818e5f34e2025d78ef1a62ffcfb4865a5a284ee3b23d37b0 |
+| Blood toolchain | 0.0.21 (workspace pin) |
+
+Rebuild: git archive <rev> | tar -x -C <export> && (cd <export> && zig build).
+The export build reported boris/2026.12.3 and produced the digest above.
+A second-platform digest (linux-x86_64) is still TODO before #2 closes.
+
+## Not the oracle
+
+~/dev/boris/zig-out/bin/boris reports boris/0.9.0 and comes from the
+codex/1183-benchmark-harness branch (13c1604c). It has fixtures/manifest.json
+differences and must not be conflated with the pin above. The S1 probe
+fragment (docs/SPIKE-S1.md) was produced by a b19bccc3 worktree build of
+the same revision (footer: Boris 2026.12.3), predating this clean export.
+
+## Corpus inventory at b19bccc3
+
+- fixtures/content/valid: 8 files (multi-level hierarchy, nested/deep/page, satellite-child, trunk-root, empty-no-fm)
+- fixtures/content/invalid: 10 cases (file/dir units): cycle/, duplicate-id/, duplicate-key.md, invalid-page-ext-id.md, invalid-path-id.md, invalid-utf8.md, missing-parent.md, nested-mapping.md, self-parent.md, unclosed-frontmatter.md. No fixtures/manifest.json at this revision (one exists only on the benchmark branch). REPLACEMENT.md said nine suites from the local probe; inventory here counts 10 units. Reconcile grouping against pinned release tests before goldens.
+- docs/contracts/fixtures/: valid, semantic-relations, wiki-heading-fragments, wiki-heading-missing, nostr-publication, publication-plan, cycles, self-parent, theme-site, head-metadata, theme-hooks, invalid-tags-trailing-comma (expand per-milestone)
+- test/fixtures/: valid-site, html, empty-page, utf8-bom, layouts, doctor-slice-1, doc-links, doc-links-missing, component-fail
+- repo content/: 27 pages smoke count per REPLACEMENT.md (validate exit 0)
+- Site assets required beside content/: themes/boris/ (default layout) and static/. Omitting themes makes even valid input exit 3 on layout load (observed).
+
+Licenses: Zig Boris MIT (LICENSE at pin); fixtures/contracts imported
+with the export. Fixture import into this repo is a separate reviewed
+change (see REPLACEMENT.md first work package); the runner reads the
+corpus from the export dir until then.
