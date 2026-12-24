@@ -47,3 +47,62 @@ jobs:
         run: sh scripts/ci.sh
       - name: Verify locked dependencies
         run: git diff --exit-code -- package.lock
+
+  parity:
+    name: Parity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            sha256: d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c
+            zig_asset: zig-x86_64-linux-0.17.1.tar.xz
+            zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          - os: macos-15
+            platform: macos-arm64
+            sha256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+            zig_asset: zig-aarch64-macos-0.17.1.tar.xz
+            zig_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: drawmeanelephant/boris
+          ref: b19bccc3b3acb8be20692d6c7c32750affc982be
+          path: oracle-src
+          persist-credentials: false
+      - name: Install Zig 0.17.1
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 -o zig.tar.xz 'https://ziglang.org/download/0.17.1/${{ matrix.zig_asset }}'
+          echo '${{ matrix.zig_sha256 }}  zig.tar.xz' | shasum -a 256 -c -
+          tar -xf zig.tar.xz
+          zigdir=$(find . -maxdepth 1 -type d -name 'zig-*-0.17.1' | head -1)
+          echo "$PWD/$zigdir" >> "$GITHUB_PATH"
+      - name: Build oracle from clean checkout
+        shell: bash
+        run: "(cd oracle-src && zig build && ./zig-out/bin/boris --version)"
+      - name: Install Blood 0.0.21
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-${{ matrix.platform }}.tar.gz'
+          echo '${{ matrix.sha256 }}  blood.tar.gz' | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          chmod +x toolchain/blood
+          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - name: Build candidate and fetch locked dependencies
+        run: |
+          blood pkg fetch
+          blood build boris.main -o "$RUNNER_TEMP/boris-blood"
+      - name: Parity runner self-test (required)
+        run: python3 scripts/parity.py --self-test --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --corpus "$GITHUB_WORKSPACE/oracle-src"
+      - name: Full parity report (informational until M2+)
+        continue-on-error: true
+        run: python3 scripts/parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee parity-report.txt
