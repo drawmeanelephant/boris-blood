@@ -1,0 +1,514 @@
+/// Frontmatter parser (port of Zig src/parser.zig field rules).
+/// Fail-fast: the first diagnostic wins; messages, hints, lines and
+/// columns match the Zig oracle byte-for-byte including rule order
+/// (scalar value parsed before duplicate-key checks on scalar keys).
+namespace boris.core
+
+pub const MAX_TITLE_BYTES: u64 = 512
+pub const MAX_SUMMARY_BYTES: u64 = 1024
+pub const MAX_SERVINGS_BYTES: u64 = 64
+pub const MAX_TAG_BYTES: u64 = 64
+pub const MAX_TAG_COUNT: u64 = 32
+pub const MAX_RELATION_COUNT: u64 = 128
+pub const MAX_RELATION_KIND_BYTES: u64 = 64
+pub const MAX_FRONTMATTER_FIELDS: u64 = 32
+
+pub const SUPPORTED_KEYS_HINT: str = "Use only the supported keys: id, title, parent, status, tags, relations, published_at, summary, servings"
+
+@derive(Copy, Eq)
+pub enum Status {
+    Draft
+    Published
+    Archived
+}
+
+pub fn parse_status(s: str) -> Option<Status> {
+    if s == "draft" { return .Some(.Draft) }
+    if s == "published" { return .Some(.Published) }
+    if s == "archived" { return .Some(.Archived) }
+    .None
+}
+
+pub fn status_name(s: Status) -> str {
+    match s {
+        .Draft => "draft",
+        .Published => "published",
+        .Archived => "archived",
+    }
+}
+
+pub struct Diagnostic {
+    pub code: str
+    pub path: str
+    pub line: u64
+    pub col: u64
+    pub message: str
+    pub hint: str
+}
+
+pub fn make_diag(path: str, code: str, line: u64, col: u64, msg: str, hint: str) -> Diagnostic {
+    Diagnostic {
+        code: code.clone(), path: path.clone(), line: line, col: col,
+        message: msg.clone(), hint: hint.clone(),
+    }
+}
+
+pub fn render_diag(d: Diagnostic) -> str {
+    "error: ${d.code}: ${d.path}:${d.line}:${d.col}: ${d.message} [${d.hint}]"
+}
+
+pub struct Relation {
+    pub kind: str
+    pub target: str
+}
+
+pub struct Frontmatter {
+    pub id: Option<str>
+    pub title: Option<str>
+    pub parent: Option<str>
+    pub parent_line: u64
+    pub status: Option<Status>
+    pub published_at: Option<str>
+    pub summary: Option<str>
+    pub servings_count: u64
+    pub servings_raw: Option<str>
+    pub tags: Vec<str>
+    pub relations: Vec<Relation>
+    pub relations_line: u64
+    pub has_frontmatter: bool
+    pub body: str
+}
+
+pub fn empty_frontmatter(body: str) -> Frontmatter {
+    Frontmatter {
+        id: .None, title: .None, parent: .None, parent_line: 0,
+        status: .None, published_at: .None, summary: .None,
+        servings_count: 0, servings_raw: .None,
+        tags: [], relations: [], relations_line: 0,
+        has_frontmatter: false, body: body.clone(),
+    }
+}
+
+pub enum Outcome {
+    Ok(Frontmatter)
+    Err(Diagnostic)
+}
+
+struct PhysLine {
+    start: u64
+    next: u64
+    has_newline: bool
+    text: str
+}
+
+fn phys_lines(src: str) -> Vec<PhysLine> {
+    let bs: [u8] = src
+    let out: Vec<PhysLine> = []
+    let n = bs.len()
+    loop (start: u64 = 0) {
+        if start >= n { break }
+        let end: u64 = start
+        while end < n && bs[end] != 10 { end += 1 }
+        let text_end: u64 = end
+        let has_nl: bool = end < n
+        if has_nl && text_end > start && bs[text_end - 1] == 13 { text_end -= 1 }
+        let next: u64 = if has_nl { end + 1 } else { end }
+        out.push(PhysLine { start: start, next: next, has_newline: has_nl, text: src[start..text_end].clone() })
+        if !has_nl { break }
+        continue(next)
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum ScalarError {
+    Empty
+    SingleQuote
+    BadQuote
+    BlockScalar
+    Flow
+    Anchor
+}
+
+fn parse_scalar(raw: str) -> Result<str, ScalarError> {
+    let v = raw.trim()
+    if v.is_empty() { return .Err(.Empty) }
+    let c0: u8 = v.byte(0)
+    if c0 == 124 || c0 == 62 { return .Err(.BlockScalar) }
+    if c0 == 91 || c0 == 123 { return .Err(.Flow) }
+    if c0 == 38 || c0 == 42 { return .Err(.Anchor) }
+    if c0 == 39 { return .Err(.SingleQuote) }
+    if c0 == 34 {
+        if v.len() < 2 || !v.ends_with("\"") { return .Err(.BadQuote) }
+        let inner = v[1..v.len() - 1]
+        if inner.contains("\"") { return .Err(.BadQuote) }
+        if inner.is_empty() { return .Err(.Empty) }
+        return .Ok(inner.clone())
+    }
+    .Ok(v.clone())
+}
+
+fn scalar_diag(path: str, line: u64, col: u64, err: ScalarError) -> Diagnostic {
+    match err {
+        .Empty => make_diag(path, "EFRONTMATTER", line, col,
+            "frontmatter value must be a non-empty plain or double-quoted string",
+            "Give the field a non-empty plain or double-quoted value"),
+        .SingleQuote => make_diag(path, "EFRONTMATTER", line, col,
+            "single-quoted values are not supported; use plain text or double quotes",
+            "Use a plain or double-quoted value"),
+        .BadQuote => make_diag(path, "EFRONTMATTER", line, col,
+            "malformed double-quoted string (no escapes; no embedded raw quotes)",
+            "Close the double quote and remove embedded raw quotes"),
+        .BlockScalar => make_diag(path, "EFRONTMATTER", line, col,
+            "YAML block scalars (| and >) are not supported", "Use a single-line value"),
+        .Flow => make_diag(path, "EFRONTMATTER", line, col,
+            "YAML flow sequences/mappings ([ ] { }) are not supported on this key",
+            "Use a single-line value; only tags and relations accept lists"),
+        .Anchor => make_diag(path, "EFRONTMATTER", line, col,
+            "YAML anchors and aliases are not supported",
+            "Write a literal value; anchors and aliases are not supported"),
+    }
+}
+
+fn dup_diag(path: str, line: u64, key: str) -> Diagnostic {
+    make_diag(path, "EFRONTMATTER", line, 1,
+        "duplicate frontmatter key \"${key}\"", "Keep each frontmatter key at most once")
+}
+
+fn parse_tags(raw: str) -> Result<Vec<str>, str> {
+    let v = raw.trim()
+    if v.len() < 2 || !v.starts_with("[") || !v.ends_with("]") { return .Err("bad") }
+    let inner = v[1..v.len() - 1].trim()
+    let out: Vec<str> = []
+    if inner.is_empty() { return .Ok(out) }
+    let bs: [u8] = inner
+    let n = bs.len()
+    loop (i: u64 = 0) {
+        while i < n && (bs[i] == 32 || bs[i] == 9) { i += 1 }
+        if i >= n { break }
+        let tok_start: u64 = i
+        let tok_end: u64 = i
+        if bs[i] == 34 {
+            tok_start = i
+            i += 1
+            while i < n && bs[i] != 34 { i += 1 }
+            if i >= n { return .Err("bad") }
+            i += 1
+            tok_end = i
+        } else if bs[i] == 39 {
+            return .Err("bad")
+        } else {
+            tok_start = i
+            while i < n && bs[i] != 44 && bs[i] != 32 && bs[i] != 9 { i += 1 }
+            tok_end = i
+        }
+        let token: str = inner[tok_start..tok_end]
+        let parsed = match parse_scalar(token) {
+            .Ok(s) => s,
+            .Err(_) => return .Err("bad"),
+        }
+        if parsed.len() > MAX_TAG_BYTES { return .Err("toolong") }
+        if out.len() >= MAX_TAG_COUNT { return .Err("toomany") }
+        out.push(parsed)
+        while i < n && (bs[i] == 32 || bs[i] == 9) { i += 1 }
+        if i >= n { break }
+        if bs[i] != 44 { return .Err("bad") }
+        i += 1
+        while i < n && (bs[i] == 32 || bs[i] == 9) { i += 1 }
+        if i >= n { return .Err("bad") }
+        continue(i)
+    }
+    .Ok(out)
+}
+
+fn valid_relation_kind(s: str) -> bool {
+    if s.is_empty() || s.len() > MAX_RELATION_KIND_BYTES { return false }
+    let bs: [u8] = s
+    if bs[0] < 97 || bs[0] > 122 { return false }
+    for b in bs {
+        let ok: bool = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        if !ok { return false }
+    }
+    true
+}
+
+fn parse_relations(raw: str) -> Result<Vec<Relation>, str> {
+    let v = raw.trim()
+    if v.len() < 2 || !v.starts_with("[") || !v.ends_with("]") { return .Err("bad") }
+    let inner = v[1..v.len() - 1].trim()
+    let out: Vec<Relation> = []
+    if inner.is_empty() { return .Ok(out) }
+    let bs: [u8] = inner
+    let n = bs.len()
+    loop (i: u64 = 0) {
+        while i < n && (bs[i] == 32 || bs[i] == 9) { i += 1 }
+        let start: u64 = i
+        while i < n && bs[i] != 44 { i += 1 }
+        let entry: str = inner[start..i].trim()
+        let eq: u64 = try { entry.find("=")? } catch {
+            std.NotFound { .. } => return .Err("bad"),
+        }
+        if eq == 0 || eq + 1 >= entry.len() { return .Err("bad") }
+        let rest: str = entry[eq + 1..entry.len()]
+        if rest.contains("=") { return .Err("bad") }
+        let kind: str = entry[0..eq].trim()
+        let target: str = rest.trim()
+        if !valid_relation_kind(kind) { return .Err("unknownkind") }
+        if !validate_entity_id(target) { return .Err("badtarget") }
+        if out.len() >= MAX_RELATION_COUNT { return .Err("toomany") }
+        for existing in out.view_of() {
+            if existing.kind == kind && existing.target == target { return .Err("dup") }
+        }
+        out.push(Relation { kind: kind.clone(), target: target.clone() })
+        if i >= n { break }
+        i += 1
+        while i < n && (bs[i] == 32 || bs[i] == 9) { i += 1 }
+        if i >= n { return .Err("bad") }
+        continue(i)
+    }
+    .Ok(out)
+}
+
+fn is_digit_byte(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn two_digits(bs: [u8], at: u64) -> u64 {
+    (bs[at] - 48).to_u64() * 10 + (bs[at + 1] - 48).to_u64()
+}
+
+pub fn valid_published_at(s: str) -> bool {
+    if s.len() != 20 { return false }
+    let bs: [u8] = s
+    if bs[4] != 45 || bs[7] != 45 || bs[10] != 84 || bs[13] != 58 || bs[16] != 58 || bs[19] != 90 { return false }
+    for idx in [0u64, 1u64, 2u64, 3u64, 5u64, 6u64, 8u64, 9u64, 11u64, 12u64, 14u64, 15u64, 17u64, 18u64] {
+        if !is_digit_byte(bs[idx]) { return false }
+    }
+    let year: u64 = two_digits(bs, 0) * 100 + two_digits(bs, 2)
+    let month: u64 = two_digits(bs, 5)
+    let day: u64 = two_digits(bs, 8)
+    let hour: u64 = two_digits(bs, 11)
+    let min: u64 = two_digits(bs, 14)
+    let sec: u64 = two_digits(bs, 17)
+    if month < 1 || month > 12 || hour > 23 || min > 59 || sec > 59 { return false }
+    let leap: bool = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+    let mdays: u64 = match month {
+        1 => 31, 3 => 31, 4 => 30, 5 => 31, 6 => 30, 7 => 31,
+        8 => 31, 9 => 30, 10 => 31, 11 => 30, 12 => 31,
+        _ => if leap { 29 } else { 28 },
+    }
+    day >= 1 && day <= mdays
+}
+
+fn digit_run_end(bs: [u8], from: u64) -> u64 {
+    loop (i: u64 = from) {
+        if i >= bs.len() || !is_digit_byte(bs[i]) { return i }
+        continue(i + 1)
+    }
+}
+
+fn parse_servings_count(value: str) -> Option<u64> {
+    if value.is_empty() { return .None }
+    let bs: [u8] = value
+    if bs[0] < 49 || bs[0] > 57 { return .None }
+    let end: u64 = digit_run_end(bs, 1)
+    if end < bs.len() && bs[end] != 32 && bs[end] != 9 { return .None }
+    let count: u64 = try { std.num.parse_u64(value[0..end])? } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(count)
+}
+
+fn is_servings_key(key: str) -> bool {
+    key == "servings" || key == "serves" || key == "yield"
+}
+
+fn unclosed_diag(path: str) -> Diagnostic {
+    make_diag(path, "EFRONTMATTER", 1, 1,
+        "unclosed frontmatter: missing closing ---",
+        "Add a closing --- line after the last field")
+}
+
+pub fn parse_frontmatter(path: str, src: str) -> Outcome {
+    let lines = phys_lines(src)
+    let view: [PhysLine] = lines.view_of()
+    if src.is_empty() || view.len() == 0 { return .Ok(empty_frontmatter(src)) }
+    if view[0].text != "---" { return .Ok(empty_frontmatter(src)) }
+    if !view[0].has_newline { return .Err(unclosed_diag(path)) }
+    let close: u64 = 999999999
+    let close_idx: u64 = close
+    for idx in 1..view.len() {
+        if view[idx].text == "---" && view[idx].has_newline { close_idx = idx; break }
+        if !view[idx].has_newline { break }
+    }
+    if close_idx == close { return .Err(unclosed_diag(path)) }
+    let body: str = src[view[close_idx].next..src.len()].clone()
+    let fm: Frontmatter = Frontmatter {
+        id: .None, title: .None, parent: .None, parent_line: 0,
+        status: .None, published_at: .None, summary: .None,
+        servings_count: 0, servings_raw: .None,
+        tags: [], relations: [], relations_line: 0,
+        has_frontmatter: true, body: body,
+    }
+    let saw_tags: bool = false
+    let saw_relations: bool = false
+    let saw_servings: bool = false
+    let field_count: u64 = 0
+    for idx in 1..close_idx {
+        let raw: str = view[idx].text
+        if raw.trim().is_empty() { continue }
+        let ln: u64 = idx + 1
+        let b0: u8 = raw.byte(0)
+        if b0 == 32 || b0 == 9 {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, 1,
+                "indented frontmatter lines are not supported (no nested mappings)",
+                "Write each field as a top-level key: value line with no leading indent"))
+        }
+        if raw.len() >= 2 && b0 == 45 && (raw.byte(1) == 32 || raw.byte(1) == 9) {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, 1,
+                "YAML sequences are not supported in frontmatter",
+                "Write list values inline, e.g. tags: [a, b]"))
+        }
+        if b0 == 38 || b0 == 42 {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, 1,
+                "YAML anchors and aliases are not supported",
+                "Write a literal value; anchors and aliases are not supported"))
+        }
+        let colon: u64 = try { raw.find(":")? } catch {
+            std.NotFound { .. } => return .Err(make_diag(path, "EFRONTMATTER", ln, 1,
+                "malformed frontmatter line (expected key: value)", "Write the line as key: value")),
+        }
+        let key: str = raw[0..colon].trim()
+        if key.is_empty() {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, 1,
+                "empty frontmatter key", "Name the field before the colon"))
+        }
+        let col: u64 = try { raw.find(key)? + 1 } catch {
+            std.NotFound { .. } => 1,
+        }
+        field_count += 1
+        if field_count > MAX_FRONTMATTER_FIELDS {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                "frontmatter exceeds maximum field count", "Reduce the number of frontmatter fields"))
+        }
+        let raw_val: str = raw[colon + 1..raw.len()]
+        if key == "tags" {
+            if saw_tags { return .Err(dup_diag(path, ln, key)) }
+            saw_tags = true
+            match parse_tags(raw_val) {
+                .Ok(tags) => { fm.tags = tags }
+                .Err(e) => {
+                    if e == "toolong" {
+                        return .Err(make_diag(path, "EFRONTMATTER", ln, col, "tag exceeds maximum length", "Shorten the tag"))
+                    }
+                    if e == "toomany" {
+                        return .Err(make_diag(path, "EFRONTMATTER", ln, col, "tags exceeds maximum tag count", "Reduce the tag list"))
+                    }
+                    return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                        "tags must be a simple list like [a, b] with plain or double-quoted items", "Use the form tags: [a, b]"))
+                }
+            }
+            continue
+        }
+        if key == "relations" {
+            if saw_relations { return .Err(dup_diag(path, ln, key)) }
+            saw_relations = true
+            fm.relations_line = ln
+            match parse_relations(raw_val) {
+                .Ok(rels) => { fm.relations = rels }
+                .Err(e) => {
+                    if e == "toomany" {
+                        return .Err(make_diag(path, "EFRONTMATTER", ln, col, "relations exceeds maximum relation count", "Reduce the relation list"))
+                    }
+                    if e == "dup" {
+                        return .Err(make_diag(path, "EFRONTMATTER", ln, col, "relations contains a duplicate tuple", "Keep each kind=target pair only once"))
+                    }
+                    if e == "unknownkind" {
+                        return .Err(make_diag(path, "EFRONTMATTER", ln, col, "relations contains an unknown relation kind", "Use a declared relation kind such as supersedes or depends_on"))
+                    }
+                    if e == "badtarget" {
+                        return .Err(make_diag(path, "EINVALIDPATH", ln, col, "relation target is not a valid entity id", "Use a canonical entity id as the relation target"))
+                    }
+                    return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                        "relations must be a list like [supersedes=guides/old]", "Use the form relations: [kind=target, ...]"))
+                }
+            }
+            continue
+        }
+        let value: str = match parse_scalar(raw_val) {
+            .Ok(s) => s,
+            .Err(e) => return .Err(scalar_diag(path, ln, col, e)),
+        }
+        if key == "title" {
+            if fm.title.is_some() { return .Err(dup_diag(path, ln, key)) }
+            if value.len() > MAX_TITLE_BYTES {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col, "title exceeds maximum length", "Shorten the title"))
+            }
+            fm.title = .Some(value)
+        } else if key == "id" {
+            if fm.id.is_some() { return .Err(dup_diag(path, ln, key)) }
+            if value.len() > MAX_ENTITY_ID_BYTES {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col, "id exceeds maximum length", "Shorten the id"))
+            }
+            if !validate_entity_id(value) {
+                return .Err(make_diag(path, "EINVALIDPATH", ln, col, "id is not a valid canonical entity id", "Use a canonical entity id (relative /-separated segments, no '..' or spaces)"))
+            }
+            fm.id = .Some(value)
+        } else if key == "parent" {
+            if fm.parent.is_some() { return .Err(dup_diag(path, ln, key)) }
+            if value.len() > MAX_ENTITY_ID_BYTES {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col, "parent exceeds maximum length", "Shorten the parent id"))
+            }
+            if !validate_entity_id(value) {
+                return .Err(make_diag(path, "EINVALIDPATH", ln, col, "parent is not a valid canonical entity id", "Use a canonical entity id for parent"))
+            }
+            fm.parent = .Some(value)
+            fm.parent_line = ln
+        } else if key == "status" {
+            if fm.status.is_some() { return .Err(dup_diag(path, ln, key)) }
+            match parse_status(value) {
+                .Some(st) => { fm.status = .Some(st) }
+                .None => return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                    "status must be draft, published, or archived", "Use draft, published, or archived")),
+            }
+        } else if key == "published_at" {
+            if fm.published_at.is_some() { return .Err(dup_diag(path, ln, key)) }
+            if !valid_published_at(value) {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                    "published_at must be exactly YYYY-MM-DDTHH:MM:SSZ with a valid UTC calendar date",
+                    "Use the exact form YYYY-MM-DDTHH:MM:SSZ"))
+            }
+            fm.published_at = .Some(value)
+        } else if key == "summary" {
+            if fm.summary.is_some() { return .Err(dup_diag(path, ln, key)) }
+            if value.len() > MAX_SUMMARY_BYTES {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col, "summary exceeds maximum length", "Shorten the summary"))
+            }
+            fm.summary = .Some(value)
+        } else if is_servings_key(key) {
+            if saw_servings {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                    "duplicate servings field (servings, serves, and yield are the same key)",
+                    "Keep only one of servings, serves, or yield"))
+            }
+            saw_servings = true
+            if value.len() > MAX_SERVINGS_BYTES {
+                return .Err(make_diag(path, "EFRONTMATTER", ln, col, "servings exceeds maximum length", "Shorten the servings value"))
+            }
+            match parse_servings_count(value) {
+                .Some(count) => { fm.servings_count = count; fm.servings_raw = .Some(value) }
+                .None => return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                    "servings must be a positive integer, optionally followed by a space and units",
+                    "Use a positive integer, optionally followed by units, like servings: 4")),
+            }
+        } else {
+            return .Err(make_diag(path, "EFRONTMATTER", ln, col,
+                "unsupported frontmatter key", SUPPORTED_KEYS_HINT))
+        }
+    }
+    if fm.published_at.is_some() && fm.summary.is_none() {
+        return .Err(make_diag(path, "EFRONTMATTER", close_idx + 1, 1,
+            "published_at requires a non-empty summary",
+            "Add a summary field or remove published_at"))
+    }
+    .Ok(fm)
+}

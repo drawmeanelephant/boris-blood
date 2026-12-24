@@ -1,0 +1,39 @@
+/// Entity identity rules (port of Zig src/identity.zig validateEntityId).
+namespace boris.core
+
+pub const MAX_ENTITY_ID_BYTES: u64 = 255
+
+pub fn is_page_file(name: str) -> bool {
+    name.ends_with(".textile") || name.ends_with(".cook")
+        || name.ends_with(".mdx") || name.ends_with(".md")
+}
+
+fn is_unicode_whitespace(cp: u32) -> bool {
+    if cp == 0x85 || cp == 0xA0 || cp == 0x1680 || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 { return true }
+    cp >= 0x2000 && cp <= 0x200A
+}
+
+/// Canonical entity id: relative /-separated non-empty segments, no
+/// backslash, no dot segments, no whitespace or URL-significant bytes,
+/// final segment not a page filename. Mirrors validateEntityId.
+pub fn validate_entity_id(id: str) -> bool {
+    if id.is_empty() || id.len() > MAX_ENTITY_ID_BYTES { return false }
+    if id.starts_with("/") { return false }
+    if id.ends_with("/") || id.ends_with("\\") { return false }
+    for seg in id.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." { return false }
+        if seg.contains("\\") { return false }
+        for cp in seg.chars() {
+            if cp < 0x80 {
+                let c: u32 = cp
+                if c == 32 || c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 35 || c == 63 || c == 37 { return false }
+            } else if is_unicode_whitespace(cp) {
+                return false
+            }
+        }
+    }
+    let parts = id.split("/")
+    let last: str = parts[parts.len() - 1]
+    if is_page_file(last) { return false }
+    true
+}
