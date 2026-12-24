@@ -25,7 +25,7 @@ renderer probe, not a gate.
 ## Phase 2 — core slice
 - [ ] scanner/identity/paths/source-provider
 - [ ] frontmatter grammar: parent only, parentEntry -> EFRONTMATTER, diagnostics
-- [ ] graph validation, IR emit schemaVersion 0.2.0
+- [ ] graph validation, base IR 0.2.0 and semantic relations 0.3.0
 - [ ] internal scan, base IR and graph reports at fixture parity; complete validate with HTML preflight in Phase 3
 
 ## Phase 3 — render slice
@@ -41,7 +41,7 @@ renderer probe, not a gate.
 ## Phase 5 — publication
 - [ ] profile/plan; evidence inventory->checks->claims->touches->proof pack
 - [ ] GitHub Pages; Standard.site/ATProto; Nostr plan/sign/publish (S2)
-- [ ] Textile/Cooklang opt-in adapters
+- [ ] Textile/Cooklang opt-in adapters and recipe IR 0.4.0
 
 ## Phase 6 — hosts
 - [ ] watch + watch-json, preview server
