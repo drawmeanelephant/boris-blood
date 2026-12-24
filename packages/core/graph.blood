@@ -23,6 +23,7 @@ pub fn cmp_str(a: str, b: str) -> Ordering {
 pub struct SourceInput {
     pub path: str
     pub text: Option<str>
+    pub root: str = "content"
 }
 
 pub struct Page {
@@ -33,17 +34,25 @@ pub struct Page {
     pub parent_line: u64
     pub title: Option<str>
     pub status: Option<Status>
+    pub published_at: Option<str>
     pub tags: Vec<str>
     pub relations: Vec<Relation>
+    pub relations_line: u64
     pub body_offset: u64
+    pub body: str
+    pub body_line_base: u64
 }
 
 pub fn page_is_satellite(p: Page) -> bool { p.parent.is_some() }
 
 pub struct Compiled {
     pub pages: Vec<Page>
+    pub edges: Vec<Edge>
     pub diagnostics: Vec<Diagnostic>
+    pub sources: Vec<SourceInput>
     pub parse_failed: bool
+    pub discovered_count: u64
+    pub parsed_count: u64
     pub invalid_path: Option<str>
     pub foreign: Option<str>
 }
@@ -55,11 +64,29 @@ struct Discovered {
     text: Option<str>
 }
 
-fn strip_root(walk: str) -> str {
-    let pos: u64 = try { walk.find("/")? } catch {
-        std.NotFound { .. } => return walk.clone(),
+pub fn relative_source_path(walk: str, root: str) -> str {
+    let prefix: str = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    if walk.starts_with(prefix) { return walk[prefix.len()..walk.len()].clone() }
+    walk.clone()
+}
+
+fn copy_sources(inputs: Vec<SourceInput>) -> Vec<SourceInput> {
+    let copied: Vec<SourceInput> = []
+    for input in inputs.view_of() {
+        copied.push(SourceInput {
+            path: input.path.clone(), text: input.text.clone(), root: input.root.clone(),
+        })
     }
-    walk[pos + 1..walk.len()].clone()
+    copied
+}
+
+fn line_base_before(source: str, offset: u64) -> u64 {
+    let bs: [u8] = source
+    let lines: u64 = 0
+    for at in 0..offset {
+        if bs[at] == 10 { lines += 1 }
+    }
+    lines
 }
 
 fn has_assets_segment(source_path: str) -> bool {
@@ -90,12 +117,14 @@ fn find_page(pages: Vec<Page>, id: str) -> Option<u64> {
     .None
 }
 
-fn diag_cmp(a: Diagnostic, b: Diagnostic) -> Ordering {
+pub fn diag_cmp(a: Diagnostic, b: Diagnostic) -> Ordering {
     let c1: Ordering = cmp_str(a.path, b.path)
     if c1 is .Less || c1 is .Greater { return c1 }
     if a.line != b.line { return if a.line < b.line { .Less } else { .Greater } }
     if a.col != b.col { return if a.col < b.col { .Less } else { .Greater } }
-    cmp_str(a.code, b.code)
+    let code_order: Ordering = cmp_str(a.code, b.code)
+    if code_order is .Less || code_order is .Greater { return code_order }
+    cmp_str(a.message, b.message)
 }
 
 /// Follow parents from id; return cycle member ids in chain order, or
@@ -135,16 +164,13 @@ fn cycle_message(members: Vec<str>) -> str {
 }
 
 pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
-    let sorted: Vec<SourceInput> = []
-    for inp in inputs.view_of() {
-        sorted.push(SourceInput { path: inp.path.clone(), text: inp.text.clone() })
-    }
+    let sorted: Vec<SourceInput> = copy_sources(inputs)
     sorted.sort_by(|a: SourceInput, b: SourceInput| -> Ordering { cmp_str(a.path, b.path) })
 
     let discovered: Vec<Discovered> = []
     let foreign: Option<str> = .None
     for inp in sorted.view_of() {
-        let source_path: str = strip_root(inp.path)
+        let source_path: str = relative_source_path(inp.path, inp.root)
         let segs = source_path.split("/")
         if segs.len() > 0 && segs[0] == "includes" { continue }
         if has_assets_segment(source_path) { continue }
@@ -156,15 +182,16 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         if kind != "md" && kind != "mdx" { continue }
         let derived_id: str = strip_page_ext(source_path)
         if !validate_entity_id(derived_id) {
-            let msg: str = "${inp.path}: not a valid page path"
+            let msg: str = "${source_path}: not a valid page path"
             let diag: Diagnostic = Diagnostic {
-                code: "EINVALIDPATH", path: inp.path.clone(),
+                code: "EINVALIDPATH", path: "",
                 line: 0, col: 0, message: msg,
                 hint: "Rename the file; page paths cannot contain spaces, '..', or absolute segments",
                 page_id: .None,
             }
             return Compiled {
-                pages: [], diagnostics: [diag], parse_failed: false,
+                pages: [], edges: [], diagnostics: [diag], sources: copy_sources(sorted), parse_failed: false,
+                discovered_count: discovered.len() + 1, parsed_count: 0,
                 invalid_path: .Some(inp.path.clone()), foreign: .None,
             }
         }
@@ -191,7 +218,8 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             }
         }
         return Compiled {
-            pages: [], diagnostics: [diag], parse_failed: false,
+            pages: [], edges: [], diagnostics: [diag], sources: copy_sources(sorted), parse_failed: false,
+            discovered_count: discovered.len(), parsed_count: 0,
             invalid_path: .None, foreign: foreign.clone(),
         }
     }
@@ -200,6 +228,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
     let pages: Vec<Page> = []
     let diagnostics: Vec<Diagnostic> = []
     let parse_failed: bool = false
+    let parsed_count: u64 = 0
     let claimed_ids: Vec<str> = []
     let claimed_paths: Vec<str> = []
     for disc in discovered.view_of() {
@@ -220,6 +249,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
                 continue
             }
         }
+        parsed_count += 1
         let id: str = match fm.id.clone() {
             .Some(v) => v,
             .None => disc.derived_id.clone(),
@@ -242,12 +272,14 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         claimed_ids.push(id.clone())
         claimed_paths.push(disc.source_path.clone())
         let body_offset: u64 = text.len() - fm.body.len()
+        let body_line_base: u64 = line_base_before(text, body_offset)
         pages.push(Page {
             id: id, source_path: disc.source_path.clone(),
             parent: fm.parent.clone(), parent_index: .None,
             parent_line: fm.parent_line, title: fm.title.clone(),
-            status: fm.status, tags: fm.tags.clone(),
-            relations: fm.relations.clone(), body_offset: body_offset,
+            status: fm.status, published_at: fm.published_at.clone(), tags: fm.tags.clone(),
+            relations: fm.relations.clone(), relations_line: fm.relations_line,
+            body_offset: body_offset, body: fm.body.clone(), body_line_base: body_line_base,
         })
     }
 
@@ -298,8 +330,18 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
     }
 
     diagnostics.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+    let edges: Vec<Edge> = []
+    if diagnostics.is_empty() {
+        validate_semantic_relations(pages, mut diagnostics)
+    }
+    if diagnostics.is_empty() {
+        let resolved: ResolvedDependencies = resolve_dependencies(pages, sorted)
+        edges = resolved.edges
+        diagnostics = resolved.diagnostics
+    }
     Compiled {
-        pages: pages, diagnostics: diagnostics, parse_failed: parse_failed,
+        pages: pages, edges: edges, diagnostics: diagnostics, sources: copy_sources(sorted),
+        parse_failed: parse_failed, discovered_count: discovered.len(), parsed_count: parsed_count,
         invalid_path: .None, foreign: .None,
     }
 }

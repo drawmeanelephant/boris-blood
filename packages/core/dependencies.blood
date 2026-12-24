@@ -1,0 +1,615 @@
+namespace boris.core
+
+const MAX_INCLUDE_SOURCE_BYTES: u64 = 16 * 1024 * 1024
+
+pub struct Endpoint {
+    pub type_name: str
+    pub value: str
+}
+
+pub struct Edge {
+    pub from: Endpoint
+    pub to: Endpoint
+    pub kind: str
+}
+
+pub struct ResolvedDependencies {
+    pub edges: Vec<Edge>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+struct ScanHit {
+    target: str
+    offset: u64
+    line: u64
+    col: u64
+}
+
+struct ScanResult {
+    hits: Vec<ScanHit>
+    diagnostic: Option<Diagnostic>
+}
+
+@derive(Copy)
+struct Fence {
+    ch: u8
+    run: u64
+    next: u64
+}
+
+struct SourceBody {
+    body: str
+    line_base: u64
+}
+
+pub fn page_endpoint(id: str) -> Endpoint {
+    Endpoint { type_name: "page", value: id.clone() }
+}
+
+fn source_endpoint(path: str) -> Endpoint {
+    Endpoint { type_name: "source", value: path.clone() }
+}
+
+fn endpoint_copy(endpoint: Endpoint) -> Endpoint {
+    Endpoint { type_name: endpoint.type_name.clone(), value: endpoint.value.clone() }
+}
+
+fn edge_copy(edge: Edge) -> Edge {
+    Edge { from: endpoint_copy(edge.from), to: endpoint_copy(edge.to), kind: edge.kind.clone() }
+}
+
+fn bytes_match(bs: [u8], at: u64, text: str) -> bool {
+    let expected: [u8] = text
+    if at + expected.len() > bs.len() { return false }
+    for index in 0..expected.len() {
+        if bs[at + index] != expected[index] { return false }
+    }
+    true
+}
+
+pub fn endpoint_cmp(a: Endpoint, b: Endpoint) -> Ordering {
+    let by_type: Ordering = cmp_str(a.type_name, b.type_name)
+    if by_type is .Less || by_type is .Greater { return by_type }
+    cmp_str(a.value, b.value)
+}
+
+pub fn endpoint_eq(a: Endpoint, b: Endpoint) -> bool {
+    a.type_name == b.type_name && a.value == b.value
+}
+
+pub fn edge_cmp(a: Edge, b: Edge) -> Ordering {
+    let from_order: Ordering = endpoint_cmp(a.from, b.from)
+    if from_order is .Less || from_order is .Greater { return from_order }
+    let to_order: Ordering = endpoint_cmp(a.to, b.to)
+    if to_order is .Less || to_order is .Greater { return to_order }
+    cmp_str(a.kind, b.kind)
+}
+
+fn edge_eq(a: Edge, b: Edge) -> bool {
+    endpoint_eq(a.from, b.from) && endpoint_eq(a.to, b.to) && a.kind == b.kind
+}
+
+pub fn add_edge(mut edges: Vec<Edge>, edge: Edge) {
+    for existing in edges.view_of() {
+        if edge_eq(existing, edge) { return }
+    }
+    edges.push(edge_copy(edge))
+}
+
+fn at_line_start(bs: [u8], at: u64) -> bool {
+    at == 0 || bs[at - 1] == 10
+}
+
+fn line_end(bs: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < bs.len() && bs[at] != 10 { at += 1 }
+    if at < bs.len() { at + 1 } else { at }
+}
+
+fn fence_at(body: str, at: u64) -> Option<Fence> {
+    let bs: [u8] = body
+    if at >= bs.len() || !at_line_start(bs, at) { return .None }
+    let cursor: u64 = at
+    let spaces: u64 = 0
+    while cursor < bs.len() && bs[cursor] == 32 && spaces < 3 {
+        cursor += 1
+        spaces += 1
+    }
+    if cursor >= bs.len() || (bs[cursor] != 96 && bs[cursor] != 126) { return .None }
+    let ch: u8 = bs[cursor]
+    let run: u64 = 0
+    while cursor + run < bs.len() && bs[cursor + run] == ch { run += 1 }
+    if run < 3 { return .None }
+    .Some(Fence { ch: ch, run: run, next: line_end(bs, at) })
+}
+
+fn backtick_run(bs: [u8], start: u64) -> u64 {
+    let end: u64 = start
+    while end < bs.len() && bs[end] == 96 { end += 1 }
+    end - start
+}
+
+fn inline_code_end(bs: [u8], start: u64) -> Option<u64> {
+    let run: u64 = backtick_run(bs, start)
+    let at: u64 = start + run
+    while at < bs.len() {
+        if bs[at] != 96 {
+            at += 1
+            continue
+        }
+        let candidate: u64 = backtick_run(bs, at)
+        if candidate == run { return .Some(at + run) }
+        at += candidate
+    }
+    .None
+}
+
+fn fence_opener_between(body: str, from: u64, to: u64) -> bool {
+    let bs: [u8] = body
+    let at: u64 = from
+    while at < to {
+        if at_line_start(bs, at) && fence_at(body, at).is_some() { return true }
+        at += 1
+    }
+    false
+}
+
+fn mark_inactive(mut mask: Vec<u8>, from: u64, to: u64) {
+    let at: u64 = from
+    while at < to {
+        mask[at] = 0
+        at += 1
+    }
+}
+
+fn active_mask(body: str) -> Vec<u8> {
+    let bs: [u8] = body
+    let mask: Vec<u8> = []
+    for _ in 0..bs.len() { mask.push(1) }
+    let at: u64 = 0
+    let fence_ch: u8 = 0
+    let fence_run: u64 = 0
+    while at < bs.len() {
+        if at_line_start(bs, at) {
+            match fence_at(body, at) {
+                .Some(f) => {
+                    if fence_ch == 0 {
+                        fence_ch = f.ch
+                        fence_run = f.run
+                        mark_inactive(mut mask, at, f.next)
+                        at = f.next
+                        continue
+                    }
+                    if f.ch == fence_ch && f.run >= fence_run {
+                        fence_ch = 0
+                        fence_run = 0
+                        mark_inactive(mut mask, at, f.next)
+                        at = f.next
+                        continue
+                    }
+                }
+                .None => {}
+            }
+        }
+        if fence_ch != 0 {
+            mask[at] = 0
+            at += 1
+            continue
+        }
+        if bs[at] == 96 {
+            let run: u64 = backtick_run(bs, at)
+            match inline_code_end(bs, at) {
+                .Some(end) => {
+                    if !fence_opener_between(body, at, end) {
+                        mark_inactive(mut mask, at, end)
+                        at = end
+                        continue
+                    }
+                }
+                .None => {}
+            }
+            mark_inactive(mut mask, at, at + run)
+            at += run
+            continue
+        }
+        at += 1
+    }
+    mask
+}
+
+fn line_col(body: str, offset: u64, line_base: u64) -> (u64, u64) {
+    let bs: [u8] = body
+    let line: u64 = line_base + 1
+    let col: u64 = 1
+    let at: u64 = 0
+    while at < offset && at < bs.len() {
+        if bs[at] == 10 {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+        at += 1
+    }
+    (line, col)
+}
+
+fn hit_at(body: str, target: str, offset: u64, line_base: u64) -> ScanHit {
+    let (line, col) = line_col(body, offset, line_base)
+    ScanHit { target: target.clone(), offset: offset, line: line, col: col }
+}
+
+fn reference_syntax(locus: str, body: str, offset: u64, line_base: u64, detail: str) -> Diagnostic {
+    let (line, col) = line_col(body, offset, line_base)
+    let message: str = if detail.is_empty() {
+        "malformed [[…]] wiki-link"
+    } else {
+        "malformed wiki-link near \"${detail}\""
+    }
+    with_page(make_diag(locus, "EREFERENCESYNTAX", line, col, message,
+        "Use [[entity-id]], [[entity-id|label]], [[entity-id#heading-id]], or [[entity-id#heading-id|label]]; heading-id must be non-empty"), detail)
+}
+
+fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
+    let bs: [u8] = body
+    let mask: Vec<u8> = active_mask(body)
+    let hits: Vec<ScanHit> = []
+    let at: u64 = 0
+    while at < bs.len() {
+        if mask[at] == 0 || at + 3 > bs.len() || bs[at] != 91 || bs[at + 1] != 91 {
+            at += 1
+            continue
+        }
+        let start: u64 = at
+        at += 2
+        let id_start: u64 = at
+        while at < bs.len() && mask[at] == 1 {
+            let ch: u8 = bs[at]
+            if ch == 91 || ch == 93 || ch == 35 || ch == 124 || ch == 13 || ch == 10 { break }
+            at += 1
+        }
+        if at == id_start {
+            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, "")) }
+        }
+        let entity_id: str = body[id_start..at].clone()
+        if !validate_entity_id(entity_id) {
+            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+        }
+        if at < bs.len() && bs[at] == 35 {
+            at += 1
+            let fragment_start: u64 = at
+            while at < bs.len() {
+                let ch: u8 = bs[at]
+                if ch == 124 || (ch == 93 && at + 1 < bs.len() && bs[at + 1] == 93) { break }
+                if ch == 10 || ch == 13 || ch == 93 {
+                    return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                }
+                at += 1
+            }
+            if at == fragment_start {
+                return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+            }
+        }
+        if at < bs.len() && bs[at] == 124 {
+            at += 1
+            let label_start: u64 = at
+            while at < bs.len() && !(bs[at] == 93 && at + 1 < bs.len() && bs[at + 1] == 93) {
+                if bs[at] == 10 || bs[at] == 13 {
+                    return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                }
+                at += 1
+            }
+            if at == label_start {
+                return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+            }
+        }
+        if at + 1 >= bs.len() || bs[at] != 93 || bs[at + 1] != 93 {
+            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+        }
+        at += 2
+        hits.push(hit_at(body, entity_id, start, line_base))
+    }
+    ScanResult { hits: hits, diagnostic: .None }
+}
+
+fn valid_include_path(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.starts_with("\\") || path.contains("\\") { return false }
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.starts_with(".") { return false }
+        let bs: [u8] = segment
+        for ch in bs {
+            let ok: bool = (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) ||
+                (ch >= 48 && ch <= 57) || ch == 46 || ch == 95 || ch == 45
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+fn include_syntax(locus: str, body: str, offset: u64, line_base: u64) -> Diagnostic {
+    let (line, col) = line_col(body, offset, line_base)
+    with_page(make_diag(locus, "EINCLUDESYNTAX", line, col, "malformed {{include …}} directive",
+        "Use {{include path/to/file.md}} with whitespace before the path and closing }}"), "")
+}
+
+fn scan_includes(body: str, locus: str, line_base: u64) -> ScanResult {
+    let bs: [u8] = body
+    let mask: Vec<u8> = active_mask(body)
+    let hits: Vec<ScanHit> = []
+    let at: u64 = 0
+    while at < bs.len() {
+        if mask[at] == 0 || !bytes_match(bs, at, "{{include") {
+            at += 1
+            continue
+        }
+        let start: u64 = at
+        at += 9
+        if at >= bs.len() || (bs[at] != 32 && bs[at] != 9) { continue }
+        while at < bs.len() && (bs[at] == 32 || bs[at] == 9) { at += 1 }
+        let path_start: u64 = at
+        while at < bs.len() && bs[at] != 125 && bs[at] != 10 && bs[at] != 13 { at += 1 }
+        let path_end: u64 = at
+        while path_end > path_start && (bs[path_end - 1] == 32 || bs[path_end - 1] == 9) { path_end -= 1 }
+        if at + 1 >= bs.len() || bs[at] != 125 || bs[at + 1] != 125 {
+            return ScanResult { hits: [], diagnostic: .Some(include_syntax(locus, body, start, line_base)) }
+        }
+        at += 2
+        let path: str = body[path_start..path_end].clone()
+        if !valid_include_path(path) {
+            let (line, col) = line_col(body, start, line_base)
+            let diag: Diagnostic = with_page(make_diag(locus, "EINVALIDPATH", line, col,
+                "illegal include path \"${path}\"",
+                "Use content-root-relative non-dotfile segments [A-Za-z0-9._-]; no .., absolute, or backslash"), path)
+            return ScanResult { hits: [], diagnostic: .Some(diag) }
+        }
+        hits.push(hit_at(body, path, start, line_base))
+    }
+    ScanResult { hits: hits, diagnostic: .None }
+}
+
+fn has_page(pages: Vec<Page>, id: str) -> bool {
+    for page in pages.view_of() {
+        if page.id == id { return true }
+    }
+    false
+}
+
+fn bounded_edit_distance(a: str, b: str, allowed: u64) -> Option<u64> {
+    let aa: [u8] = a
+    let bb: [u8] = b
+    if aa.len() > bb.len() + allowed || bb.len() > aa.len() + allowed { return .None }
+    let width: u64 = bb.len() + 1
+    let previous: Vec<u64> = []
+    let current: Vec<u64> = []
+    for j in 0..width {
+        previous.push(j)
+        current.push(0)
+    }
+    for i in 0..aa.len() {
+        current[0] = i + 1
+        let row_min: u64 = i + 1
+        for j in 0..bb.len() {
+            let substitution: u64 = previous[j] + if aa[i] == bb[j] { 0 } else { 1 }
+            let deletion: u64 = previous[j + 1] + 1
+            let insertion: u64 = current[j] + 1
+            let value: u64 = if substitution < deletion {
+                if substitution < insertion { substitution } else { insertion }
+            } else {
+                if deletion < insertion { deletion } else { insertion }
+            }
+            current[j + 1] = value
+            if value < row_min { row_min = value }
+        }
+        if row_min > allowed { return .None }
+        for j in 0..width { previous[j] = current[j] }
+    }
+    let distance: u64 = previous[bb.len()]
+    if distance <= allowed { .Some(distance) } else { .None }
+}
+
+fn nearest_id(pages: Vec<Page>, target: str) -> Option<str> {
+    if pages.is_empty() || target.is_empty() { return .None }
+    let best: Option<str> = .None
+    let best_distance: u64 = 0
+    for page in pages.view_of() {
+        let id: str = page.id
+        let longer: u64 = if target.len() > id.len() { target.len() } else { id.len() }
+        let capped: u64 = if longer / 3 > 8 { 8 } else { longer / 3 }
+        let allowed: u64 = if capped < 1 { 1 } else { capped }
+        let distance: u64 = match bounded_edit_distance(target, id, allowed) {
+            .Some(value) => value
+            .None => continue
+        }
+        let better: bool = match best.clone() {
+            .None => true
+            .Some(current) => distance < best_distance ||
+                (distance == best_distance && cmp_str(id, current) is .Less)
+        }
+        if better {
+            best = .Some(id.clone())
+            best_distance = distance
+        }
+    }
+    best
+}
+
+fn scan_wiki(
+    mut edges: Vec<Edge>,
+    mut diagnostics: Vec<Diagnostic>,
+    pages: Vec<Page>,
+    body: str,
+    locus: str,
+    from: Endpoint,
+    line_base: u64,
+) {
+    let scanned: ScanResult = scan_references(body, locus, line_base)
+    match scanned.diagnostic {
+        .Some(d) => { diagnostics.push(d); return }
+        .None => {}
+    }
+    for hit in scanned.hits.view_of() {
+        if !has_page(pages, hit.target) {
+            let base: str = "wiki-link target \"${hit.target}\" not found in the page graph"
+            let message: str = match nearest_id(pages, hit.target) {
+                .Some(nearest) => "${base} (did you mean \"${nearest}\"?)"
+                .None => base
+            }
+            let diag: Diagnostic = with_page(make_diag(locus, "EREFERENCEMISSING", hit.line, hit.col,
+                message,
+                "Point the wiki-link at an existing page entity id, and if using #heading-id match a rendered heading id on that page"), hit.target)
+            diagnostics.push(diag)
+            continue
+        }
+        add_edge(mut edges, Edge { from: endpoint_copy(from), to: page_endpoint(hit.target), kind: "reference" })
+    }
+}
+
+fn find_source(sources: Vec<SourceInput>, path: str) -> Option<SourceInput> {
+    for input in sources.view_of() {
+        if relative_source_path(input.path, input.root) == path {
+            return .Some(SourceInput { path: input.path.clone(), text: input.text.clone(), root: input.root.clone() })
+        }
+    }
+    .None
+}
+
+fn count_line_base(source: str, body_offset: u64) -> u64 {
+    let bs: [u8] = source
+    let lines: u64 = 0
+    for at in 0..body_offset {
+        if bs[at] == 10 { lines += 1 }
+    }
+    lines
+}
+
+fn included_body(path: str, text: str) -> SourceBody {
+    match parse_frontmatter(path, text) {
+        .Ok(fm) => {
+            let offset: u64 = text.len() - fm.body.len()
+            SourceBody { body: fm.body.clone(), line_base: count_line_base(text, offset) }
+        }
+        .Err(_) => SourceBody { body: text.clone(), line_base: 0 },
+    }
+}
+
+fn include_diag(locus: str, hit: ScanHit, code: str, message: str, hint: str) -> Diagnostic {
+    with_page(make_diag(locus, code, hit.line, hit.col, message, hint), hit.target)
+}
+
+fn scan_include_tree(
+    mut edges: Vec<Edge>,
+    mut diagnostics: Vec<Diagnostic>,
+    mut scanned_sources: Vec<str>,
+    pages: Vec<Page>,
+    sources: Vec<SourceInput>,
+    body: str,
+    locus: str,
+    from: Endpoint,
+    stack: Vec<str>,
+    depth: u64,
+    line_base: u64,
+) {
+    let scanned: ScanResult = scan_includes(body, locus, line_base)
+    match scanned.diagnostic {
+        .Some(d) => { diagnostics.push(d); return }
+        .None => {}
+    }
+    for hit in scanned.hits.view_of() {
+        add_edge(mut edges, Edge { from: endpoint_copy(from), to: source_endpoint(hit.target), kind: "include" })
+        if stack.contains(hit.target) {
+            diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include cycle involving \"${hit.target}\"", "Break cycles or reduce nested/fan-out include expansion"))
+            continue
+        }
+        if depth + 1 > 32 {
+            diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include nesting depth exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+            continue
+        }
+        if scanned_sources.contains(hit.target) { continue }
+        let input: SourceInput = match find_source(sources, hit.target) {
+            .Some(value) => value,
+            .None => {
+                diagnostics.push(include_diag(locus, hit, "EINCLUDEMISSING",
+                    "include target \"${hit.target}\" not found or unreadable",
+                    "Create the include file under the content root or fix the path"))
+                continue
+            }
+        }
+        let text: str = match input.text {
+            .Some(value) => value
+            .None => {
+                diagnostics.push(include_diag(locus, hit, "EINCLUDEMISSING",
+                    "include target \"${hit.target}\" not found or unreadable",
+                    "Create the include file under the content root or fix the path"))
+                continue
+            }
+        }
+        if text.len() > MAX_INCLUDE_SOURCE_BYTES {
+            diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include expansion budget exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+            continue
+        }
+        let source: SourceBody = included_body(input.path, text)
+        let source_from: Endpoint = source_endpoint(hit.target)
+        let next_stack: Vec<str> = []
+        for path in stack.view_of() { next_stack.push(path.clone()) }
+        next_stack.push(hit.target.clone())
+        scan_wiki(mut edges, mut diagnostics, pages, source.body, hit.target, endpoint_copy(source_from), source.line_base)
+        scan_include_tree(mut edges, mut diagnostics, mut scanned_sources, pages, sources,
+            source.body, hit.target, source_from, next_stack, depth + 1, source.line_base)
+        scanned_sources.push(hit.target.clone())
+    }
+}
+
+pub fn resolve_dependencies(pages: Vec<Page>, sources: Vec<SourceInput>) -> ResolvedDependencies {
+    let edges: Vec<Edge> = []
+    let diagnostics: Vec<Diagnostic> = []
+    let scanned_sources: Vec<str> = []
+    for page in pages.view_of() {
+        match page.parent.clone() {
+            .Some(parent) => add_edge(mut edges, Edge {
+                from: page_endpoint(page.id), to: page_endpoint(parent), kind: "parent",
+            })
+            .None => {}
+        }
+        let from: Endpoint = page_endpoint(page.id)
+        scan_wiki(mut edges, mut diagnostics, pages, page.body, page.source_path, endpoint_copy(from), page.body_line_base)
+        scan_include_tree(mut edges, mut diagnostics, mut scanned_sources, pages, sources,
+            page.body, page.source_path, from, [page.source_path.clone()], 0, page.body_line_base)
+    }
+    edges.sort_by(|a: Edge, b: Edge| -> Ordering { edge_cmp(a, b) })
+    diagnostics.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+    ResolvedDependencies { edges: edges, diagnostics: diagnostics }
+}
+
+pub fn validate_semantic_relations(pages: Vec<Page>, mut diagnostics: Vec<Diagnostic>) {
+    for page in pages.view_of() {
+        for relation_index in 0..page.relations.len() {
+            let relation: Relation = page.relations[relation_index]
+            if page.id == relation.target {
+                diagnostics.push(with_page(make_diag(page.source_path, "ERELATIONSELF",
+                    page.relations_line, 1, "semantic relation ${relation.kind} targets its source page",
+                    "Choose a different target page"), page.id))
+                continue
+            }
+            if !has_page(pages, relation.target) {
+                diagnostics.push(with_page(make_diag(page.source_path, "ERELATIONMISSING",
+                    page.relations_line, 1,
+                    "semantic relation ${relation.kind} targets missing page \"${relation.target}\"",
+                    "Create the target page or remove the relation"), page.id))
+            }
+            for prior in 0..relation_index {
+                let earlier: Relation = page.relations[prior]
+                if earlier.kind == relation.kind && earlier.target == relation.target {
+                    diagnostics.push(with_page(make_diag(page.source_path, "ERELATIONDUPLICATE",
+                        page.relations_line, 1,
+                        "duplicate semantic relation ${relation.kind} -> \"${relation.target}\"",
+                        "Keep each semantic relation tuple only once"), page.id))
+                    break
+                }
+            }
+        }
+    }
+    diagnostics.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+}

@@ -16,6 +16,18 @@ Rebuild: git archive <rev> | tar -x -C <export> && (cd <export> && zig build).
 The export build reported boris/2026.12.3 and produced the digest above.
 A second-platform digest (linux-x86_64) is still TODO before #2 closes.
 
+## Digest reproducibility note (M2 reverification)
+
+Two later clean-export builds at different temporary paths also reported
+`boris/2026.12.3` but produced different digests:
+`1b865d12202b9648915ba4bf7d2ca722280c3558bf02ce9b9477500cde023ce5`
+and `5b28d28eb0e26757e199d9efaaff7fd9850d7a67a511b83deeb7bb3a7e2d5a19`.
+Neither matched the historical digest above. The cause is not isolated, so a
+binary digest alone is not a reproducible provenance check across these builds.
+Acceptance continues to pin the source revision and rebuild the oracle in CI;
+behavioral differences are still blockers, but digest inequality alone is not
+parity evidence.
+
 ## Not the oracle
 
 ~/dev/boris/zig-out/bin/boris reports boris/0.9.0 and comes from the

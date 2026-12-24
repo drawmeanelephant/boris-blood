@@ -1,0 +1,389 @@
+namespace boris.core
+
+pub fn graph_native_inputs() -> Vec<SourceInput> {
+    [
+        inp("content/guides/child.md", "---\ntitle: Child\nparent: index\n---\n\n# Child\n\nParent-edge coverage.\n"),
+        inp("content/guides/target.md", "---\ntitle: Reference Target\n---\n\n# Reference Target\n\nWiki-link target coverage.\n"),
+        inp("content/index.md", "---\ntitle: Dependency Home\nstatus: published\n---\n\n# Dependency Home\n\n{{include includes/shared.md}}\n\nSee [[guides/target]] and [[guides/target|the same target]].\n\n```markdown\n{{include includes/ignored.md}}\n[[missing/ignored]]\n```\n"),
+        inp("content/includes/shared.md", "Shared fragment.\n\n{{include includes/nested.md}}\n\nFragment reference: [[guides/target]].\n"),
+        inp("content/includes/nested.md", "Nested fragment.\n"),
+    ]
+}
+
+pub fn semantic_inputs() -> Vec<SourceInput> {
+    [
+        inp("content/guides/cache-v1.md", "---\ntitle: Cache v1\nrelations: [relates_to=reference/cache-manifest, verified_by=guides/cache-v2]\n---\n\n# Cache v1\n\nThe first cache format.\n\nSee [[reference/cache-manifest]].\n"),
+        inp("content/guides/cache-v2.md", "---\ntitle: Cache v2\nrelations: [supersedes=guides/cache-v1, depends_on=reference/cache-manifest]\n---\n\n# Cache v2\n\nThe current cache format supersedes the first one.\n\n{{include includes/cache-note.md}}\n\n```text\ncache-format = 2\n```\n"),
+        inp("content/reference/cache-manifest.md", "---\ntitle: Cache manifest\nrelations: [implements=guides/cache-v1]\n---\n\n# Cache manifest\n\nThe cache manifest contract.\n"),
+        inp("content/includes/cache-note.md", "This cache note is a build dependency, not a semantic relation.\n"),
+    ]
+}
+
+const EXPECTED_NATIVE_GRAPH: str = """
+{
+  "schemaVersion": "0.2.0",
+  "frozen": true,
+  "nodes": [
+    {
+      "index": 0,
+      "id": "guides/child",
+      "sourcePath": "guides/child.md",
+      "role": "satellite",
+      "parent": "index",
+      "parentIndex": 2,
+      "title": "Child",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 35
+    },
+    {
+      "index": 1,
+      "id": "guides/target",
+      "sourcePath": "guides/target.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": "Reference Target",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 32
+    },
+    {
+      "index": 2,
+      "id": "index",
+      "sourcePath": "index.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": "Dependency Home",
+      "status": "published",
+      "tags": [],
+      "bodyOffset": 49
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "type": "page",
+        "value": "guides/child"
+      },
+      "to": {
+        "type": "page",
+        "value": "index"
+      },
+      "kind": "parent"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "index"
+      },
+      "to": {
+        "type": "page",
+        "value": "guides/target"
+      },
+      "kind": "reference"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "index"
+      },
+      "to": {
+        "type": "source",
+        "value": "includes/shared.md"
+      },
+      "kind": "include"
+    },
+    {
+      "from": {
+        "type": "source",
+        "value": "includes/shared.md"
+      },
+      "to": {
+        "type": "page",
+        "value": "guides/target"
+      },
+      "kind": "reference"
+    },
+    {
+      "from": {
+        "type": "source",
+        "value": "includes/shared.md"
+      },
+      "to": {
+        "type": "source",
+        "value": "includes/nested.md"
+      },
+      "kind": "include"
+    }
+  ],
+  "reverseIndex": [
+    {
+      "target": {
+        "type": "page",
+        "value": "guides/target"
+      },
+      "incomingEdges": [1, 3]
+    },
+    {
+      "target": {
+        "type": "page",
+        "value": "index"
+      },
+      "incomingEdges": [0]
+    },
+    {
+      "target": {
+        "type": "source",
+        "value": "includes/nested.md"
+      },
+      "incomingEdges": [4]
+    },
+    {
+      "target": {
+        "type": "source",
+        "value": "includes/shared.md"
+      },
+      "incomingEdges": [2]
+    }
+  ],
+  "nav": [
+    {
+      "index": 0,
+      "id": "guides/child",
+      "breadcrumb": [2, 0],
+      "children": [],
+      "siblings": []
+    },
+    {
+      "index": 1,
+      "id": "guides/target",
+      "breadcrumb": [1],
+      "children": [],
+      "siblings": []
+    },
+    {
+      "index": 2,
+      "id": "index",
+      "breadcrumb": [2],
+      "children": [0],
+      "siblings": []
+    }
+  ]
+}
+
+"""
+
+const EXPECTED_SEMANTIC_MANIFEST: str = """
+{
+  "schemaVersion": "0.3.0",
+  "compiler": "boris/2026.12.3+semantic-relations",
+  "contentRoot": "content",
+  "pageCount": 3,
+  "pages": [
+    {
+      "index": 0,
+      "id": "guides/cache-v1",
+      "sourcePath": "guides/cache-v1.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Cache v1",
+      "status": null
+    },
+    {
+      "index": 1,
+      "id": "guides/cache-v2",
+      "sourcePath": "guides/cache-v2.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Cache v2",
+      "status": null
+    },
+    {
+      "index": 2,
+      "id": "reference/cache-manifest",
+      "sourcePath": "reference/cache-manifest.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Cache manifest",
+      "status": null
+    }
+  ]
+}
+
+"""
+
+const EXPECTED_SEMANTIC_COMPLETION: str = """
+{
+  "format": "boris-completion-index",
+  "schema_version": 1,
+  "compiler_id": "boris/2026.12.3+semantic-relations",
+  "frozen": true,
+  "entities": [
+    {
+      "id": "guides/cache-v1",
+      "title": "Cache v1",
+      "parent": null,
+      "role": "trunk",
+      "status": null,
+      "tags": [],
+      "relations": [{"kind": "relates_to", "target": "reference/cache-manifest"}, {"kind": "verified_by", "target": "guides/cache-v2"}]
+    },
+    {
+      "id": "guides/cache-v2",
+      "title": "Cache v2",
+      "parent": null,
+      "role": "trunk",
+      "status": null,
+      "tags": [],
+      "relations": [{"kind": "supersedes", "target": "guides/cache-v1"}, {"kind": "depends_on", "target": "reference/cache-manifest"}]
+    },
+    {
+      "id": "reference/cache-manifest",
+      "title": "Cache manifest",
+      "parent": null,
+      "role": "trunk",
+      "status": null,
+      "tags": [],
+      "relations": [{"kind": "implements", "target": "guides/cache-v1"}]
+    }
+  ],
+  "relation_kinds": ["depends_on", "implements", "relates_to", "supersedes", "verified_by"],
+  "parent_targets": [],
+  "layout_slots": ["backlinks", "breadcrumb", "children", "content", "footer", "metadata", "nav", "relations", "title", "toc"]
+}
+
+"""
+
+const EXPECTED_SEMANTIC_RELATIONS: str = """
+  "relations": [
+    {
+      "from": {
+        "type": "page",
+        "value": "guides/cache-v1"
+      },
+      "to": {
+        "type": "page",
+        "value": "guides/cache-v2"
+      },
+      "kind": "verified_by"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "guides/cache-v1"
+      },
+      "to": {
+        "type": "page",
+        "value": "reference/cache-manifest"
+      },
+      "kind": "relates_to"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "guides/cache-v2"
+      },
+      "to": {
+        "type": "page",
+        "value": "guides/cache-v1"
+      },
+      "kind": "supersedes"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "guides/cache-v2"
+      },
+      "to": {
+        "type": "page",
+        "value": "reference/cache-manifest"
+      },
+      "kind": "depends_on"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "reference/cache-manifest"
+      },
+      "to": {
+        "type": "page",
+        "value": "guides/cache-v1"
+      },
+      "kind": "implements"
+    }
+  ]
+"""
+
+test "graph-native dependency IR matches oracle bytes" {
+    let c: Compiled = compile(graph_native_inputs())
+    assert diags_of(c) == ""
+    assert graph_json(c.pages, c.edges) == EXPECTED_NATIVE_GRAPH
+}
+
+test "semantic relations emit oracle-versioned IR" {
+    let c: Compiled = compile(semantic_inputs())
+    assert diags_of(c) == ""
+    assert manifest_json(c.pages, "content") == EXPECTED_SEMANTIC_MANIFEST
+    assert completion_json(c.pages) == EXPECTED_SEMANTIC_COMPLETION
+    let graph: str = graph_json(c.pages, c.edges)
+    assert graph.starts_with("{\n  \"schemaVersion\": \"0.3.0\"")
+    assert graph.contains(EXPECTED_SEMANTIC_RELATIONS)
+}
+
+test "missing wiki reference matches oracle diagnostic" {
+    let c: Compiled = compile([inp("content/index.md", "# Home\n\n[[does-not-exist]]\n")])
+    assert diags_of(c) == "error: EREFERENCEMISSING: index.md:3:1: wiki-link target \"does-not-exist\" not found in the page graph [Point the wiki-link at an existing page entity id, and if using #heading-id match a rendered heading id on that page]"
+}
+
+test "missing wiki reference suggests the nearest id with deterministic ties" {
+    let nearest: Compiled = compile([
+        inp("content/index.md", "# Home\n\n[[guides/intor]]\n"),
+        inp("content/guides/intro.md", "# Intro\n"),
+    ])
+    assert diags_of(nearest) == "error: EREFERENCEMISSING: index.md:3:1: wiki-link target \"guides/intor\" not found in the page graph (did you mean \"guides/intro\"?) [Point the wiki-link at an existing page entity id, and if using #heading-id match a rendered heading id on that page]"
+
+    let tied: Compiled = compile([
+        inp("content/index.md", "# Home\n\n[[ab]]\n"),
+        inp("content/ac.md", "# AC\n"),
+        inp("content/aa.md", "# AA\n"),
+    ])
+    assert diags_of(tied).contains("(did you mean \"aa\"?)")
+
+    let distant: Compiled = compile([
+        inp("content/index.md", "# Home\n\n[[abcdefghij]]\n"),
+        inp("content/a.md", "# A\n"),
+    ])
+    assert !diags_of(distant).contains("did you mean")
+}
+
+test "missing include matches oracle diagnostic" {
+    let c: Compiled = compile([inp("content/index.md", "# Home\n\n{{include includes/missing.md}}\n")])
+    assert diags_of(c) == "error: EINCLUDEMISSING: index.md:3:1: include target \"includes/missing.md\" not found or unreadable [Create the include file under the content root or fix the path]"
+}
+
+test "include source byte limit matches the oracle boundary" {
+    let at_limit: Compiled = compile([
+        inp("content/index.md", "# Home\n{{include includes/large.md}}\n"),
+        inp("content/includes/large.md", std.text.repeat("x", MAX_INCLUDE_SOURCE_BYTES)),
+    ])
+    assert diags_of(at_limit) == ""
+
+    let over_limit: Compiled = compile([
+        inp("content/index.md", "# Home\n{{include includes/large.md}}\n"),
+        inp("content/includes/large.md", std.text.repeat("x", MAX_INCLUDE_SOURCE_BYTES + 1)),
+    ])
+    assert diags_of(over_limit) == "error: EINCLUDECYCLE: index.md:2:1: include expansion budget exceeded [Break cycles or reduce nested/fan-out include expansion]"
+}
+
+test "dependency syntax inside inline and fenced code stays literal" {
+    let c: Compiled = compile([inp("content/index.md", "# Home\n\n`[[missing]] {{include includes/missing.md}}`\n\n```md\n[[missing]]\n{{include includes/missing.md}}\n```\n")])
+    assert diags_of(c) == ""
+    assert c.edges.is_empty()
+}
+
+test "semantic relation failures match graph diagnostics" {
+    let c: Compiled = compile([inp("content/source.md", "---\nrelations: [relates_to=source, depends_on=missing]\n---\n")])
+    assert diags_of(c) == "error: ERELATIONMISSING: source.md:2:1: semantic relation depends_on targets missing page \"missing\" [Create the target page or remove the relation]\nerror: ERELATIONSELF: source.md:2:1: semantic relation relates_to targets its source page [Choose a different target page]"
+}

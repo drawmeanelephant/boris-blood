@@ -91,7 +91,7 @@ test "invalid utf8 is a parse failure diagnostic" {
 
 test "space in filename is an invalid page path" {
     let c = compile([inp("content/my page.md", "# Hi\n")])
-    assert diags_of(c) == "error: EINVALIDPATH: content/my page.md: not a valid page path [Rename the file; page paths cannot contain spaces, '..', or absolute segments]"
+    assert diags_of(c) == "error: EINVALIDPATH: my page.md: not a valid page path [Rename the file; page paths cannot contain spaces, '..', or absolute segments]"
     assert c.invalid_path == .Some("content/my page.md")
 }
 

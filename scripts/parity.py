@@ -24,9 +24,21 @@ import tempfile
 
 COMMANDS = {
     "validate": ["validate"],
+    "validate-quiet": ["validate", "--quiet"],
     "ir": ["--out", "ir", "--no-rag"],
+    "ir-quiet": ["--out", "ir", "--no-rag", "--quiet"],
+    "check": ["check"],
+    "check-quiet": ["check", "--quiet"],
+    "check-fail-unreferenced": ["check", "--fail-on-unreferenced"],
+    "check-fail-unlinked": ["check", "--fail-on-unlinked"],
+    "check-fail-flat-graph": ["check", "--fail-on-flat-graph"],
+    "check-fail-zero-includes": ["check", "--fail-on-zero-includes"],
+    "check-fail-zero-relations": ["check", "--fail-on-zero-relations"],
+    "check-fail-draft": ["check", "--fail-on-draft"],
+    "check-fail-stale": ["check", "--fail-on-stale"],
     "build": [],
 }
+M2_COMMANDS = [name for name in COMMANDS if name != "build"]
 
 
 def corpus_cases(corpus):
@@ -35,11 +47,60 @@ def corpus_cases(corpus):
         cases.append({"name": name, "content": os.path.join(corpus, content_rel)})
     add("fixtures-valid", "fixtures/content/valid")
     add("contract-valid", "docs/contracts/fixtures/valid/content")
+    add("graph-native", "docs/contracts/fixtures/graph-native-dependencies/content")
+    add("semantic", "docs/contracts/fixtures/semantic-relations/content")
+    add("semantic-invalid", "docs/contracts/fixtures/semantic-relations-invalid/content")
+    add("source-model-invalid", "docs/contracts/fixtures/source-model-invalid/content")
+    add("wiki-heading-valid", "docs/contracts/fixtures/wiki-heading-fragments/content")
     add("repo-content", "content")
     inv = os.path.join(corpus, "fixtures/content/invalid")
     for entry in sorted(os.listdir(inv)):
         add("invalid-" + entry.replace(".md", ""), "fixtures/content/invalid/" + entry)
     return cases
+
+
+def synthetic_cases():
+    ordered = [
+        ("z.md", b"# Z\n"),
+        ("nested/m.md", b"# M\n\n[[a]]\n"),
+        ("a.md", b"---\nparent: z\n---\n# A\n"),
+    ]
+    depth = [("index.md", b"{{include includes/i00.md}}\n")]
+    for i in range(35):
+        next_line = ("{{include includes/i%02d.md}}\n" % (i + 1)) if i < 34 else "# End\n"
+        depth.append(("includes/i%02d.md" % i,
+                      ("# I%02d\n" % i).encode() + next_line.encode()))
+    return [
+        {"name": "invalid-source-path", "content": None,
+         "files": [("my page.md", b"# Hi\n")]},
+        {"name": "mixed-parse", "content": None,
+         "files": [("a.md", b"# A\n"),
+                   ("b.md", b"---\ntitle: x\ntitle: y\n---\n# B\n")]},
+        {"name": "creation-forward", "content": None, "files": ordered},
+        {"name": "creation-reversed", "content": None, "files": list(reversed(ordered))},
+        {"name": "wiki-nearest", "content": None,
+         "files": [("index.md", b"# Home\n\n[[guides/intor]]\n"),
+                   ("guides/intro.md", b"# Intro\n")]},
+        {"name": "semantic-duplicate", "content": None,
+         "files": [("a.md", b"# A\n"),
+                   ("b.md", b"---\nrelations: [depends_on=a, depends_on=a]\n---\n# B\n")]},
+        {"name": "include-cycle", "content": None,
+         "files": [("index.md", b"{{include includes/a.md}}\n"),
+                   ("includes/a.md", b"{{include includes/b.md}}\n"),
+                   ("includes/b.md", b"{{include includes/a.md}}\n")]},
+        {"name": "include-depth", "content": None, "files": depth},
+        {"name": "include-bytes", "content": None,
+         "files": [("index.md", b"# Home\n{{include includes/large.md}}\n"),
+                   ("includes/large.md", b"x" * (16 * 1024 * 1024 + 1))]},
+        {"name": "symlink-file", "content": None,
+         "files": [("real.md", b"# Real\n"), ("actual/page.md", b"# Page\n")],
+         "symlinks": [("real.md", "link.md")]},
+        {"name": "symlink-dir", "content": None,
+         "files": [("real.md", b"# Real\n"), ("actual/page.md", b"# Page\n")],
+         "symlinks": [("actual", "linked")]},
+        {"name": "inline-asides", "content": None,
+         "files": [("index.md", b"# Home\n\n<Aside kind=\"note\">\nparent: not-a-parent\n</Aside>\n")]},
+    ]
 
 
 def probe_case(blood_root):
@@ -49,7 +110,14 @@ def probe_case(blood_root):
 
 def assemble_site(dest, case, corpus):
     os.makedirs(dest)
-    if case.get("probe_md"):
+    if case.get("files"):
+        os.makedirs(os.path.join(dest, "content"))
+        for rel, data in case["files"]:
+            path = os.path.join(dest, "content", rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+    elif case.get("probe_md"):
         os.makedirs(os.path.join(dest, "content"))
         shutil.copyfile(case["probe_md"], os.path.join(dest, "content/probe.md"))
     elif os.path.isdir(case["content"]):
@@ -59,15 +127,26 @@ def assemble_site(dest, case, corpus):
         shutil.copyfile(case["content"], os.path.join(dest, "content", os.path.basename(case["content"])))
     shutil.copytree(os.path.join(corpus, "themes"), os.path.join(dest, "themes"))
     shutil.copytree(os.path.join(corpus, "static"), os.path.join(dest, "static"))
+    for target, rel in case.get("symlinks", []):
+        os.symlink(target, os.path.join(dest, "content", rel))
 
 
 def snapshot(root):
     out = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
+        for name in list(dirnames):
+            p = os.path.join(dirpath, name)
+            if os.path.islink(p):
+                rel = os.path.relpath(p, root)
+                out[rel] = "symlink:" + os.readlink(p)
+                dirnames.remove(name)
         for fn in sorted(filenames):
             p = os.path.join(dirpath, fn)
             rel = os.path.relpath(p, root)
+            if os.path.islink(p):
+                out[rel] = "symlink:" + os.readlink(p)
+                continue
             h = hashlib.sha256()
             with open(p, "rb") as f:
                 for chunk in iter(lambda: f.read(65536), b""):
@@ -125,24 +204,33 @@ def run_one(binary, case, corpus, cmd_name, work):
     return result
 
 
-def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False):
+def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
     failures = 0
     total = 0
+    selected = commands or list(COMMANDS)
+    unknown = set(selected) - set(COMMANDS)
+    if unknown:
+        raise ValueError("unknown commands: " + ", ".join(sorted(unknown)))
     for case in cases:
-        for cmd in COMMANDS:
+        for cmd in selected:
             total += 1
-            with tempfile.TemporaryDirectory(prefix="parity-") as td:
+            td = tempfile.mkdtemp(prefix="parity-")
+            diffs = None
+            try:
                 o = run_one(oracle_bin, case, corpus, cmd, os.path.join(td, "o"))
                 c = run_one(cand_bin, case, corpus, cmd, os.path.join(td, "c"))
-            diffs = compare_results(o, c)
-            tag = "PASS" if not diffs else "FAIL"
-            if diffs:
-                failures += 1
-            print("%s %s %s" % (tag, case["name"], cmd))
-            for d in diffs[:3]:
-                print("     " + d)
-            if diffs and keep:
-                print("     artifacts retained under " + td)
+                diffs = compare_results(o, c)
+                tag = "PASS" if not diffs else "FAIL"
+                if diffs:
+                    failures += 1
+                print("%s %s %s" % (tag, case["name"], cmd))
+                for d in diffs[:3]:
+                    print("     " + d)
+                if diffs and keep:
+                    print("     artifacts retained under " + td)
+            finally:
+                if not keep or not diffs:
+                    shutil.rmtree(td)
     print("--- %d/%d passed" % (total - failures, total))
     return failures
 
@@ -150,6 +238,7 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False):
 def self_test(oracle_bin, corpus, blood_root):
     ok = True
     cases = [c for c in corpus_cases(corpus) if c["name"] in ("fixtures-valid", "contract-valid")]
+    cases.extend(c for c in synthetic_cases() if c["name"] == "inline-asides")
     cases.append(probe_case(blood_root))
     print("self-test 1: oracle vs oracle (must all pass)")
     fails = run_parity(oracle_bin, oracle_bin, corpus, cases)
@@ -172,6 +261,9 @@ def main():
     ap.add_argument("--candidate")
     ap.add_argument("--corpus", required=True, help="Zig clean-export dir (oracle pin root)")
     ap.add_argument("--cases", help="comma-separated case name filter")
+    ap.add_argument("--commands", help="comma-separated command name filter")
+    ap.add_argument("--m2", action="store_true", help="run every graph/IR/check command except HTML build")
+    ap.add_argument("--keep", action="store_true", help="retain artifacts for differing cases")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     args.oracle = os.path.abspath(args.oracle)
@@ -182,11 +274,19 @@ def main():
         return self_test(args.oracle, args.corpus, blood_root)
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
-    cases = corpus_cases(args.corpus) + [probe_case(blood_root)]
+    cases = corpus_cases(args.corpus) + synthetic_cases() + [probe_case(blood_root)]
     if args.cases:
         want = set(args.cases.split(","))
         cases = [c for c in cases if c["name"] in want]
-    return 1 if run_parity(args.oracle, args.candidate, args.corpus, cases) else 0
+    if args.m2 and args.commands:
+        ap.error("--m2 and --commands are mutually exclusive")
+    commands = M2_COMMANDS if args.m2 else (args.commands.split(",") if args.commands else None)
+    if commands:
+        unknown = set(commands) - set(COMMANDS)
+        if unknown:
+            ap.error("unknown commands: " + ", ".join(sorted(unknown)))
+    return 1 if run_parity(args.oracle, args.candidate, args.corpus, cases,
+                           keep=args.keep, commands=commands) else 0
 
 
 if __name__ == "__main__":

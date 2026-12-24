@@ -1,0 +1,79 @@
+namespace boris.core
+
+const EXPECTED_VALID_HEALTH: str = """
+Documentation Intelligence (check)
+pages: 8 (roots 4, satellites 4)
+source endpoints: 0
+edge counts (incoming/outgoing): pages parent 4/4, include 0/0, reference 0/0; sources parent 0/0, include 0/0, reference 0/0
+unreferenced pages: 8
+hotspots: 0
+findings:
+  unreferenced_page: empty-no-fm
+  unlinked_page: empty-no-fm
+  unreferenced_page: hierarchy-great-grandchild
+  unreferenced_page: hierarchy-leaf
+  unreferenced_page: hierarchy-mid
+  unreferenced_page: hierarchy-trunk
+  unreferenced_page: home
+  unreferenced_page: nested/deep/page
+  unlinked_page: nested/deep/page
+  unreferenced_page: satellite-child
+  draft_page: satellite-child
+  zero_includes: corpus
+  zero_relations: corpus
+
+"""
+
+const EXPECTED_NATIVE_HEALTH: str = """
+Documentation Intelligence (check)
+pages: 3 (roots 2, satellites 1)
+source endpoints: 2
+edge counts (incoming/outgoing): pages parent 1/1, include 0/1, reference 2/1; sources parent 0/0, include 2/1, reference 0/1
+unreferenced pages: 2
+hotspots: 0
+findings:
+  unreferenced_page: guides/child
+  unreferenced_page: index
+
+"""
+
+const EXPECTED_SEMANTIC_HEALTH: str = """
+Documentation Intelligence (check)
+pages: 3 (roots 3, satellites 0)
+source endpoints: 1
+edge counts (incoming/outgoing): pages parent 0/0, include 0/1, reference 1/1; sources parent 0/0, include 1/0, reference 0/0
+unreferenced pages: 2
+hotspots: 0
+findings:
+  unreferenced_page: guides/cache-v1
+  unreferenced_page: guides/cache-v2
+
+"""
+
+test "valid corpus health report matches oracle bytes" {
+    let c: Compiled = compile(valid_inputs())
+    assert render_check_report(analyze_health(c.pages, c.edges)) == EXPECTED_VALID_HEALTH
+}
+
+test "graph-native health report matches oracle bytes" {
+    let c: Compiled = compile(graph_native_inputs())
+    assert render_check_report(analyze_health(c.pages, c.edges)) == EXPECTED_NATIVE_HEALTH
+}
+
+test "semantic corpus health report matches oracle bytes" {
+    let c: Compiled = compile(semantic_inputs())
+    assert render_check_report(analyze_health(c.pages, c.edges)) == EXPECTED_SEMANTIC_HEALTH
+}
+
+test "check findings are informational unless their policy is enabled" {
+    let c: Compiled = compile(valid_inputs())
+    let health: Health = analyze_health(c.pages, c.edges)
+    assert !check_policy_failed(health, CheckPolicy {})
+    assert check_policy_failed(health, CheckPolicy { fail_on_unreferenced: true })
+    assert check_policy_failed(health, CheckPolicy { fail_on_unlinked: true })
+    assert check_policy_failed(health, CheckPolicy { fail_on_zero_includes: true })
+    assert check_policy_failed(health, CheckPolicy { fail_on_zero_relations: true })
+    assert check_policy_failed(health, CheckPolicy { fail_on_draft: true })
+    assert !check_policy_failed(health, CheckPolicy { fail_on_flat_graph: true })
+    assert !check_policy_failed(health, CheckPolicy { fail_on_stale: true })
+}

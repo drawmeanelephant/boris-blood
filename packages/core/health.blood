@@ -1,0 +1,257 @@
+namespace boris.core
+
+pub struct KindCounts {
+    pub parent: u64
+    pub include: u64
+    pub reference: u64
+}
+
+pub struct DirectionCounts {
+    pub pages: KindCounts
+    pub sources: KindCounts
+}
+
+pub struct EdgeCounts {
+    pub incoming: DirectionCounts
+    pub outgoing: DirectionCounts
+}
+
+pub struct Finding {
+    pub code: str
+    pub endpoint: Endpoint
+    pub count: u64
+}
+
+pub struct Health {
+    pub pages: u64
+    pub roots: u64
+    pub satellites: u64
+    pub source_endpoints: u64
+    pub edge_counts: EdgeCounts
+    pub unreferenced_pages: u64
+    pub hotspots: u64
+    pub findings: Vec<Finding>
+}
+
+@derive(Copy)
+pub struct CheckPolicy {
+    pub fail_on_unreferenced: bool = false
+    pub fail_on_unlinked: bool = false
+    pub fail_on_flat_graph: bool = false
+    pub fail_on_zero_includes: bool = false
+    pub fail_on_zero_relations: bool = false
+    pub fail_on_draft: bool = false
+    pub fail_on_stale: bool = false
+}
+
+fn empty_kind_counts() -> KindCounts {
+    KindCounts { parent: 0, include: 0, reference: 0 }
+}
+
+fn empty_direction_counts() -> DirectionCounts {
+    DirectionCounts { pages: empty_kind_counts(), sources: empty_kind_counts() }
+}
+
+fn empty_edge_counts() -> EdgeCounts {
+    EdgeCounts { incoming: empty_direction_counts(), outgoing: empty_direction_counts() }
+}
+
+fn bump_kind(mut counts: KindCounts, kind: str) {
+    if kind == "parent" { counts.parent += 1 }
+    else if kind == "include" { counts.include += 1 }
+    else if kind == "reference" { counts.reference += 1 }
+}
+
+fn page_finding(code: str, id: str, count: u64) -> Finding {
+    Finding { code: code.clone(), endpoint: page_endpoint(id), count: count }
+}
+
+fn corpus_finding(code: str, count: u64) -> Finding {
+    Finding {
+        code: code.clone(),
+        endpoint: Endpoint { type_name: "graph", value: "corpus" },
+        count: count,
+    }
+}
+
+fn endpoint_rank(endpoint: Endpoint) -> u64 {
+    if endpoint.type_name == "page" { return 0 }
+    if endpoint.type_name == "source" { return 1 }
+    2
+}
+
+fn finding_code_rank(code: str) -> u64 {
+    if code == "unreferenced_page" { return 0 }
+    if code == "fan_in_hotspot" { return 1 }
+    if code == "unlinked_page" { return 2 }
+    if code == "flat_graph" { return 3 }
+    if code == "zero_includes" { return 4 }
+    if code == "zero_relations" { return 5 }
+    if code == "draft_page" { return 6 }
+    7
+}
+
+fn finding_cmp(a: Finding, b: Finding) -> Ordering {
+    let a_rank: u64 = endpoint_rank(a.endpoint)
+    let b_rank: u64 = endpoint_rank(b.endpoint)
+    if a_rank != b_rank { return if a_rank < b_rank { .Less } else { .Greater } }
+    let value_order: Ordering = cmp_str(a.endpoint.value, b.endpoint.value)
+    if value_order is .Less || value_order is .Greater { return value_order }
+    let a_code: u64 = finding_code_rank(a.code)
+    let b_code: u64 = finding_code_rank(b.code)
+    if a_code < b_code { .Less } else if a_code > b_code { .Greater } else { .Equal }
+}
+
+fn page_is_referenced(page: Page, edges: Vec<Edge>) -> bool {
+    for edge in edges.view_of() {
+        if edge.kind == "reference" && edge.to.type_name == "page" && edge.to.value == page.id { return true }
+        if edge.kind == "include" && edge.to.type_name == "source" && edge.to.value == page.source_path { return true }
+    }
+    false
+}
+
+fn page_is_linked(page: Page, edges: Vec<Edge>) -> bool {
+    for edge in edges.view_of() {
+        if edge.from.type_name == "page" && edge.from.value == page.id { return true }
+        if edge.to.type_name == "page" && edge.to.value == page.id { return true }
+        if edge.kind == "include" && edge.to.type_name == "source" && edge.to.value == page.source_path { return true }
+    }
+    false
+}
+
+pub fn analyze_health(pages: Vec<Page>, edges: Vec<Edge>) -> Health {
+    let health: Health = Health {
+        pages: pages.len(), roots: 0, satellites: 0, source_endpoints: 0,
+        edge_counts: empty_edge_counts(), unreferenced_pages: 0, hotspots: 0, findings: [],
+    }
+    for page in pages.view_of() {
+        if page.parent.is_some() { health.satellites += 1 } else { health.roots += 1 }
+    }
+    let known_sources: Vec<str> = []
+    for edge in edges.view_of() {
+        if edge.to.type_name == "source" && !known_sources.contains(edge.to.value) {
+            known_sources.push(edge.to.value.clone())
+        }
+        if edge.to.type_name == "page" {
+            bump_kind(mut health.edge_counts.incoming.pages, edge.kind)
+        } else if edge.to.type_name == "source" {
+            bump_kind(mut health.edge_counts.incoming.sources, edge.kind)
+        }
+        if edge.from.type_name == "page" {
+            bump_kind(mut health.edge_counts.outgoing.pages, edge.kind)
+        } else if edge.from.type_name == "source" {
+            bump_kind(mut health.edge_counts.outgoing.sources, edge.kind)
+        }
+    }
+    health.source_endpoints = known_sources.len()
+    for page in pages.view_of() {
+        if !page_is_referenced(page, edges) {
+            health.unreferenced_pages += 1
+            health.findings.push(page_finding("unreferenced_page", page.id, 0))
+        }
+    }
+    for page in pages.view_of() {
+        if !page_is_linked(page, edges) {
+            health.findings.push(page_finding("unlinked_page", page.id, 0))
+        }
+    }
+    let include_edges: u64 = health.edge_counts.incoming.pages.include + health.edge_counts.incoming.sources.include
+    let reference_edges: u64 = health.edge_counts.incoming.pages.reference + health.edge_counts.incoming.sources.reference
+    let parent_edges: u64 = health.edge_counts.incoming.pages.parent + health.edge_counts.incoming.sources.parent
+    if pages.len() > 0 {
+        if include_edges == 0 { health.findings.push(corpus_finding("zero_includes", 0)) }
+        if reference_edges == 0 { health.findings.push(corpus_finding("zero_relations", 0)) }
+        if pages.len() >= 2 && parent_edges + include_edges + reference_edges == 0 {
+            health.findings.push(corpus_finding("flat_graph", pages.len()))
+        }
+    }
+    for page in pages.view_of() {
+        if page.status == .Some(.Draft) {
+            health.findings.push(page_finding("draft_page", page.id, 0))
+        }
+    }
+    health.findings.sort_by(|a: Finding, b: Finding| -> Ordering { finding_cmp(a, b) })
+    health
+}
+
+fn h_lit(mut b: std.bytes.Bytes, text: str) {
+    b.push_str(text)
+}
+
+fn h_num(mut b: std.bytes.Bytes, number: u64) {
+    b.push_u64(number)
+}
+
+pub fn render_check_report(health: Health) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    h_lit(mut b, "Documentation Intelligence (check)\npages: ")
+    h_num(mut b, health.pages)
+    h_lit(mut b, " (roots ")
+    h_num(mut b, health.roots)
+    h_lit(mut b, ", satellites ")
+    h_num(mut b, health.satellites)
+    h_lit(mut b, ")\nsource endpoints: ")
+    h_num(mut b, health.source_endpoints)
+    h_lit(mut b, "\nedge counts (incoming/outgoing): pages parent ")
+    h_num(mut b, health.edge_counts.incoming.pages.parent)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.pages.parent)
+    h_lit(mut b, ", include ")
+    h_num(mut b, health.edge_counts.incoming.pages.include)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.pages.include)
+    h_lit(mut b, ", reference ")
+    h_num(mut b, health.edge_counts.incoming.pages.reference)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.pages.reference)
+    h_lit(mut b, "; sources parent ")
+    h_num(mut b, health.edge_counts.incoming.sources.parent)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.sources.parent)
+    h_lit(mut b, ", include ")
+    h_num(mut b, health.edge_counts.incoming.sources.include)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.sources.include)
+    h_lit(mut b, ", reference ")
+    h_num(mut b, health.edge_counts.incoming.sources.reference)
+    h_lit(mut b, "/")
+    h_num(mut b, health.edge_counts.outgoing.sources.reference)
+    h_lit(mut b, "\nunreferenced pages: ")
+    h_num(mut b, health.unreferenced_pages)
+    h_lit(mut b, "\nhotspots: ")
+    h_num(mut b, health.hotspots)
+    h_lit(mut b, "\n")
+    if !health.findings.is_empty() {
+        h_lit(mut b, "findings:\n")
+        for finding in health.findings.view_of() {
+            h_lit(mut b, "  ${finding.code}: ${finding.endpoint.value}")
+            if finding.count > 0 { h_lit(mut b, " (${finding.count})") }
+            h_lit(mut b, "\n")
+        }
+    }
+    b.into_str_lossy()
+}
+
+pub fn check_policy_failed(health: Health, policy: CheckPolicy) -> bool {
+    for finding in health.findings.view_of() {
+        let fatal: bool = if finding.code == "unreferenced_page" {
+            policy.fail_on_unreferenced
+        } else if finding.code == "unlinked_page" {
+            policy.fail_on_unlinked
+        } else if finding.code == "flat_graph" {
+            policy.fail_on_flat_graph
+        } else if finding.code == "zero_includes" {
+            policy.fail_on_zero_includes
+        } else if finding.code == "zero_relations" {
+            policy.fail_on_zero_relations
+        } else if finding.code == "draft_page" {
+            policy.fail_on_draft
+        } else if finding.code == "stale_page" {
+            policy.fail_on_stale
+        } else {
+            false
+        }
+        if fatal { return true }
+    }
+    false
+}

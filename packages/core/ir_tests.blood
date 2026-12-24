@@ -432,7 +432,7 @@ test "manifest matches oracle bytes for valid corpus" {
 
 test "graph matches oracle bytes for valid corpus" {
     let c = compile(valid_inputs())
-    assert graph_json(c.pages) == EXPECTED_GRAPH
+    assert graph_json(c.pages, c.edges) == EXPECTED_GRAPH
 }
 
 test "completion matches oracle bytes for valid corpus" {
@@ -442,13 +442,43 @@ test "completion matches oracle bytes for valid corpus" {
 
 test "build report ok matches oracle bytes" {
     let c = compile(valid_inputs())
-    assert build_report_json(true, "content", "ir", c.pages.len(), c.diagnostics) == EXPECTED_REPORT_OK
+    assert build_report_json(true, "content", "ir", c) == EXPECTED_REPORT_OK
 }
 
 test "build report error carries diagnostic id" {
     let c = compile([inp("content/missing-parent.md", "---\ntitle: Orphan Satellite\nparent: does-not-exist\n---\n\n# Orphan\n")])
-    let report: str = build_report_json(false, "content", "ir", c.pages.len(), c.diagnostics)
+    let report: str = build_report_json(false, "content", "ir", c)
     assert report.contains("\"code\": \"EPARENTMISSING\"")
     assert report.contains("\"id\": \"missing-parent\"")
     assert report.contains("\"errorCount\": 1")
+}
+
+test "build report distinguishes discovered and parsed page counts" {
+    let duplicate = compile([
+        inp("content/a.md", "---\nid: shared\n---\n# A\n"),
+        inp("content/b.md", "---\nid: shared\n---\n# B\n"),
+    ])
+    assert duplicate.discovered_count == 2
+    assert duplicate.parsed_count == 2
+    assert duplicate.pages.len() == 1
+    assert build_report_json(false, "content", "ir", duplicate).contains("\"pageCount\": 2")
+
+    let mixed = compile([
+        inp("content/a.md", "# A\n"),
+        inp("content/b.md", "---\ntitle: x\ntitle: y\n---\n# B\n"),
+    ])
+    assert mixed.discovered_count == 2
+    assert mixed.parsed_count == 1
+    assert mixed.pages.len() == 1
+    assert mixed.parse_failed
+    assert build_report_json(false, "content", "ir", mixed).contains("\"pageCount\": 1")
+}
+
+test "build report renders scanner path locations as null" {
+    let c = compile([inp("content/my page.md", "# Hi\n")])
+    let report: str = build_report_json(false, "content", "ir", c)
+    assert report.contains("\"pageCount\": 0")
+    assert report.contains("\"sourcePath\": null")
+    assert report.contains("\"line\": null")
+    assert report.contains("\"column\": null")
 }

@@ -4,8 +4,9 @@
 /// frontmatter, so output can be diffed against the Zig Boris/Oliver
 /// oracle on the fixture corpus (scripts/oracle-diff.sh).
 ///
-/// Usage: boris [--flavor=plain|commonmark|gfm] FILE...
-/// With no FILE, reads all of stdin. Exit 0 ok, 2 on usage/IO errors.
+/// Compiler usage: boris validate|check [--input=DIR], or boris --out=DIR.
+/// Rendering usage: boris [--flavor=plain|commonmark|gfm] FILE...
+/// With no rendering FILE, reads all of stdin.
 namespace boris
 
 @derive(Copy)
@@ -39,6 +40,7 @@ pub fn render(body: str, flavor: Flavor) -> str {
 
 pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
+    if compiler_requested(args) { return run_compiler(args) }
     let flavor: Flavor = .Gfm
     let files: Vec<str> = []
     for word in args.view_of() {
