@@ -4,7 +4,8 @@
 /// frontmatter, so output can be diffed against the Zig Boris/Oliver
 /// oracle on the fixture corpus (scripts/oracle-diff.sh).
 ///
-/// Compiler usage: boris validate|check [--input=DIR], or boris --out=DIR.
+/// Compiler usage: boris validate|check [--input=DIR], boris --out=DIR,
+/// or boris build --html-dir=DIR --html-layout=FILE.
 /// Rendering usage: boris [--flavor=plain|commonmark|gfm] FILE...
 /// With no rendering FILE, reads all of stdin.
 namespace boris

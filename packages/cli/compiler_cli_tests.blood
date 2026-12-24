@@ -3,6 +3,7 @@ namespace boris
 test "compiler command dispatch does not capture spike rendering" {
     assert compiler_requested(["validate"])
     assert compiler_requested(["check", "--fail-on-draft"])
+    assert compiler_requested(["build", "--html-dir=dist", "--html-layout=layouts/main.html"])
     assert compiler_requested(["--input=content", "--out=ir"])
     assert !compiler_requested([])
     assert !compiler_requested(["--flavor=gfm", "page.md"])

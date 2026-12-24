@@ -1,0 +1,31 @@
+namespace boris
+
+fn rendered_or_empty(body: str) -> str {
+    match render_boris_body(body) {
+        .Some(html) => html,
+        .None => "",
+    }
+}
+
+test "EventStream renderer matches the oracle home body bytes" {
+    let body = "\n# Home\n\nWelcome to the HTML fixture.\n"
+    let rendered = rendered_or_empty(body)
+    assert rendered == "<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n"
+}
+
+test "EventStream renderer matches nested strong emphasis bytes" {
+    let body = "\n# Note\n\nA **nested** guide page (satellite of Home).\n"
+    let rendered = rendered_or_empty(body)
+    assert rendered == "<h1 id=\"note\">Note</h1>\n<p>A <strong>nested</strong> guide page (satellite of Home).</p>\n"
+}
+
+test "heading slugs follow oracle punctuation Unicode and duplicate rules" {
+    let body = "# Hello, World!\n\n## Café résumé\n\n### Code `span` here\n\n## Dup\n\n## Dup\n"
+    let rendered = rendered_or_empty(body)
+    assert rendered == "<h1 id=\"hello-world\">Hello, World!</h1>\n<h2 id=\"caf-rsum\">Café résumé</h2>\n<h3 id=\"code-span-here\">Code <code>span</code> here</h3>\n<h2 id=\"dup\">Dup</h2>\n<h2 id=\"dup\">Dup</h2>\n"
+}
+
+test "unsupported block structures fail closed instead of publishing stock HTML" {
+    assert render_boris_body("- alpha\n").is_none()
+    assert render_boris_body("[link](/dest)\n").is_none()
+}

@@ -1,0 +1,43 @@
+namespace boris
+
+test "content layout splices the exact oracle home page" {
+    let parsed = parse_content_layout("<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n")
+    match parsed {
+        .Ok(layout) => {
+            let body = "<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n"
+            assert splice_content(layout, body) == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n\n</body>\n</html>\n"
+        }
+        .Err(_) => assert false,
+    }
+}
+
+test "content layout rejects missing duplicate unknown and unclosed markers" {
+    match parse_content_layout("<html></html>\n") {
+        .Err(error) => assert error is .MissingContentMarker,
+        .Ok(_) => assert false,
+    }
+    match parse_content_layout("{{content}}\n{{content}}\n") {
+        .Err(error) => assert error is .DuplicateContentMarker,
+        .Ok(_) => assert false,
+    }
+    match parse_content_layout("{{content}}\n{{wat}}\n") {
+        .Err(error) => assert error is .UnknownLayoutMarker,
+        .Ok(_) => assert false,
+    }
+    match parse_content_layout("{{content}}\n{{") {
+        .Err(error) => assert error is .UnknownLayoutMarker,
+        .Ok(_) => assert false,
+    }
+}
+
+test "known optional layout markers are unsupported rather than unknown" {
+    match parse_content_layout("{{content}}\n{{title}}\n") {
+        .Err(error) => assert error is .UnsupportedLayoutMarker,
+        .Ok(_) => assert false,
+    }
+}
+
+test "HTML routes derive from canonical page IDs" {
+    assert html_route("index") == "index.html"
+    assert html_route("guides/note") == "guides/note.html"
+}

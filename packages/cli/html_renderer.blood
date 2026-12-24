@@ -1,0 +1,112 @@
+namespace boris
+
+fn finish_html(out: std.bytes.Bytes) -> str {
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn push_bytes(mut out: std.bytes.Bytes, bytes: [u8]) {
+    out.push_str(std.text.from_utf8_lossy(bytes))
+}
+
+fn push_escaped(mut out: std.bytes.Bytes, bytes: [u8]) {
+    for byte in bytes {
+        if byte == 0 {
+            out.push_str("�")
+        } else if byte == 38 {
+            out.push_str("&amp;")
+        } else if byte == 60 {
+            out.push_str("&lt;")
+        } else if byte == 62 {
+            out.push_str("&gt;")
+        } else {
+            out.push_byte(byte)
+        }
+    }
+}
+
+fn slugify(text: [u8]) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let dashed: bool = false
+    for byte in text {
+        let lower: u8 = byte | 32
+        let alpha: bool = lower >= 97 && lower <= 122
+        let digit: bool = byte >= 48 && byte <= 57
+        if alpha || digit {
+            out.push_byte(if digit { byte } else { lower })
+            dashed = false
+        } else if byte == 95 {
+            out.push_byte(byte)
+            dashed = false
+        } else if (byte == 32 || byte == 45 || byte == 9 || byte == 10) && out.len() > 0 && !dashed {
+            out.push_byte(45)
+            dashed = true
+        }
+    }
+    if out.len() > 0 && dashed { out.truncate(out.len() - 1) }
+    finish_html(out)
+}
+
+fn tag_name(tag: md.Tag) -> str {
+    match tag {
+        .Em => "em",
+        .Strong => "strong",
+        .Del => "del",
+    }
+}
+
+fn render_inlines(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Bytes, mut supported: bool) {
+    inlines.parse(source) { inline =>
+        match inline {
+            .Text { text } => push_escaped(mut out, text),
+            .Code { text } => {
+                out.push_str("<code>")
+                push_escaped(mut out, text)
+                out.push_str("</code>")
+            }
+            .Html { text } => push_bytes(mut out, text),
+            .Open { tag } => out.push_str("<${tag_name(tag)}>"),
+            .Close { tag } => out.push_str("</${tag_name(tag)}>"),
+            .Break { kind } => {
+                if kind is .Hard { out.push_str("<br>") }
+                out.push_byte(10)
+            }
+            _ => { supported = false }
+        }
+    }
+}
+
+fn render_heading(level: u64, text: [u8], mut inlines: md.Inlines, mut out: std.bytes.Bytes, mut supported: bool) {
+    let digit: u8 = (48 + level).to_u8()
+    out.push_byte(60)
+    out.push_byte(104)
+    out.push_byte(digit)
+    let slug: str = slugify(text)
+    if !slug.is_empty() { out.push_str(" id=\"${slug}\"") }
+    out.push_byte(62)
+    render_inlines(mut inlines, text, mut out, mut supported)
+    out.push_str("</h")
+    out.push_byte(digit)
+    out.push_str(">\n")
+}
+
+pub fn render_boris_body(body: str) -> Option<str> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let supported: bool = true
+    md.parse_events(body, .Document) { batch, mut inlines =>
+        for event in batch.events {
+            match event {
+                .Heading { level, text } => {
+                    render_heading(level, text.slice(batch.text), mut inlines, mut out, mut supported)
+                }
+                .Para { text, parent: .None } => {
+                    out.push_str("<p>")
+                    render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
+                    out.push_str("</p>\n")
+                }
+                _ => { supported = false }
+            }
+        }
+    }
+    if !supported { return .None }
+    .Some(finish_html(out))
+}
