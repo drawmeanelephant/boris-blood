@@ -1,0 +1,22 @@
+namespace boris
+
+test "render plain adds heading ids" {
+    assert render("# Hello, World\n", .Plain).contains("id=\"hello-world\"")
+}
+
+test "render gfm renders task lists" {
+    assert render("- [x] Ship it\n", .Gfm).contains("Ship it")
+}
+
+test "parse_flavor accepts known spellings only" {
+    assert parse_flavor("--flavor=gfm") is .Some(.Gfm)
+    assert parse_flavor("--flavor=nope") is .None
+    assert parse_flavor("page.md") is .None
+}
+
+test "frontmatter is stripped before render" {
+    let page = "---\nparent: x\n---\n# Body\n"
+    let html = render(boris.core.body_of(page), .Plain)
+    assert html.contains("Body")
+    assert !html.contains("parent")
+}

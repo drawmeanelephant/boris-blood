@@ -1,0 +1,30 @@
+/// Boris core: pure content/graph logic with no host capabilities.
+/// The compiler owns parsing, graph, validation and IR; hosts only
+/// supply bytes and collect outputs.
+namespace boris.core
+
+/// IR schema emitted by this port. Must stay in lockstep with the Zig
+/// compiler base IR (0.2.0) until a deliberate, bumped cutover.
+pub const SCHEMA_VERSION: str = "0.2.0"
+
+/// Strip a leading frontmatter block delimited by --- lines and return
+/// the body (lines joined with newlines, no trailing newline added).
+/// Sources without a leading delimiter are returned unchanged.
+/// Spike-grade scan; full parent-only grammar with EFRONTMATTER
+/// diagnostics lands in Phase 2.
+pub fn body_of(src: str) -> str {
+    if !src.starts_with("---\n") { return src.clone() }
+    let out: Vec<str> = []
+    let in_fm: bool = true
+    let seen_open: bool = false
+    for line in src.lines() {
+        if !seen_open { seen_open = true; continue }
+        if in_fm {
+            if line == "---" { in_fm = false }
+            continue
+        }
+        out.push(line.clone())
+    }
+    if in_fm { return src.clone() }
+    std.text.join(out, "\n")
+}

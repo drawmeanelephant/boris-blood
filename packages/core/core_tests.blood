@@ -1,0 +1,13 @@
+namespace boris.core
+
+test "body_of strips a frontmatter block" {
+    assert body_of("---\nparent: x\n---\n# Hi\n") == "# Hi"
+}
+
+test "body_of passes through sources without frontmatter" {
+    assert body_of("# Hi\n") == "# Hi\n"
+}
+
+test "schema version matches the Zig base IR" {
+    assert SCHEMA_VERSION == "0.2.0"
+}

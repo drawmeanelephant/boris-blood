@@ -1,0 +1,81 @@
+/// Boris (Blood port): spike CLI.
+///
+/// Phase 0 S1: render Markdown bodies with Blood pkg/md after stripping
+/// frontmatter, so output can be diffed against the Zig Boris/Oliver
+/// oracle on the fixture corpus (scripts/oracle-diff.sh).
+///
+/// Usage: boris [--flavor=plain|commonmark|gfm] FILE...
+/// With no FILE, reads all of stdin. Exit 0 ok, 2 on usage/IO errors.
+namespace boris
+
+@derive(Copy)
+pub enum Flavor {
+    Plain
+    CommonMark
+    Gfm
+}
+
+pub fn parse_flavor(word: str) -> Option<Flavor> {
+    if word == "--flavor=plain" { return .Some(.Plain) }
+    if word == "--flavor=commonmark" { return .Some(.CommonMark) }
+    if word == "--flavor=gfm" { return .Some(.Gfm) }
+    .None
+}
+
+pub fn opts_of(flavor: Flavor) -> md.Options {
+    let base = match flavor {
+        .Plain => md.Options.plain(),
+        .CommonMark => md.Options.commonmark(),
+        .Gfm => md.Options.gfm(),
+    }
+    // Boris authors trusted HTML in source and Oliver passes it through;
+    // Document flavor keeps the URL-scheme check even when unsafe.
+    md.Options { unsafe_html: true, ..base }
+}
+
+pub fn render(body: str, flavor: Flavor) -> str {
+    md.to_html_with(body, opts_of(flavor))
+}
+
+pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let flavor: Flavor = .Gfm
+    let files: Vec<str> = []
+    for word in args.view_of() {
+        match parse_flavor(word) {
+            .Some(f) => { flavor = f }
+            .None => {
+                if word.starts_with("--flavor=") {
+                    std.sys.Stdio.eprintln("boris: unknown flavor: $word")
+                    return 2
+                }
+                files.push(word.clone())
+            }
+        }
+    }
+    if files.is_empty() {
+        let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        std.sys.Stdio.write_out(render(boris.core.body_of(text), flavor))?
+        return 0
+    }
+    for f in files.view_of() {
+        let text = std.sys.Fs.read_text(f)?
+        std.sys.Stdio.write_out(render(boris.core.body_of(text), flavor))?
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()? } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("boris: $path: $kind")
+                2
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("boris: input is not UTF-8")
+                2
+            }
+        }
+    }
+}

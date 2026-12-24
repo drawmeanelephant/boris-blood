@@ -1,0 +1,11 @@
+Package {
+    name: "boris"
+    src: "."
+    entry: "boris.main"
+    deps: [
+        Dep { name: "boris.core" }
+        Dep { name: "md", source: .Blood, caps: [] }
+    ]
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio]
+}
