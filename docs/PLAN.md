@@ -4,7 +4,9 @@ Separate repo port of the Zig Boris compiler (graph-native publication:
 Markdown -> validated Trunk/Satellite graph -> contracted outputs).
 Definition of done: byte-identical dist/, IR JSON and diagnostics vs
 the Zig oracle on fixtures + content/, contracts as tests, preset perf
-gates. Oracle: Zig boris built from ~/dev/boris (see scripts/oracle-diff.sh).
+gates. See the [replacement spec](REPLACEMENT.md) for the baseline,
+first work package and cutover criteria. The current diff script is a
+renderer probe, not a gate.
 
 ## Phase 0 — spikes (riskiest first)
 - [x] S1 renderer parity: GO via custom renderer over md.EventStream (docs/SPIKE-S1.md)
@@ -24,7 +26,7 @@ gates. Oracle: Zig boris built from ~/dev/boris (see scripts/oracle-diff.sh).
 - [ ] scanner/identity/paths/source-provider
 - [ ] frontmatter grammar: parent only, parentEntry -> EFRONTMATTER, diagnostics
 - [ ] graph validation, IR emit schemaVersion 0.2.0
-- [ ] commands scan/validate/check at fixture parity
+- [ ] internal scan, base IR and graph reports at fixture parity; complete validate with HTML preflight in Phase 3
 
 ## Phase 3 — render slice
 - [ ] Boris event renderer over md.EventStream (S1 decision)
@@ -51,5 +53,7 @@ gates. Oracle: Zig boris built from ~/dev/boris (see scripts/oracle-diff.sh).
 - [ ] record boundary exception; dual-run; cutover decision
 
 ## Sizing (revisited after S1)
-Spikes 1-2wk, scaffold 1wk, core 3-5wk, render 4-6wk, publication 4-8wk,
-hosts 3-4wk, hardening 2-3wk. Roughly 2-5 months solo sustained.
+Initial solo estimates: spikes 1-2wk, scaffold 1wk, core 3-5wk, render
+4-6wk, publication 4-8wk, hosts 3-4wk, hardening 2-3wk. These total
+18-29 weeks sequentially, excluding Phase 4. Re-estimate after the first
+end-to-end slice before setting a cutover date.

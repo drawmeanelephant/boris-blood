@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+blood --version
+BLOOD_NO_VERDICT_CACHE=1 blood test
+blood check
+blood lint
+blood build boris.main -o "$tmp/boris-blood"
+
+"$tmp/boris-blood" --flavor=plain spike/probe.md > "$tmp/file"
+"$tmp/boris-blood" --flavor=plain < spike/probe.md > "$tmp/stdin"
+cmp "$tmp/file" "$tmp/stdin"
+grep -Fq 'Hello, World!' "$tmp/file"
+if grep -Fq 'status: published' "$tmp/file"; then
+    echo 'Rendered frontmatter in the probe' >&2
+    exit 1
+fi

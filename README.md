@@ -1,12 +1,31 @@
 # boris-blood
 
-Boris (graph-native publication compiler) rewritten in Blood.
-Separate-repo port; Zig Boris in ~/dev/boris is the oracle until cutover.
-Plan and spike evidence: docs/PLAN.md, docs/SPIKE-S1.md.
+An experimental Blood port of Boris, a graph-native publication compiler.
+The current CLI renders Markdown bodies. It does **not** yet validate a
+site, build a publication or replace Zig Boris.
+
+Start with the [milestones](docs/MILESTONES.md), [replacement spec](docs/REPLACEMENT.md)
+and [renderer results](docs/SPIKE-S1.md). The [engineering plan](docs/PLAN.md)
+tracks the port by subsystem.
 
 ## Run the spike CLI
 
-    blood build boris.main -o ./boris-blood
-    ./boris-blood --flavor=plain|commonmark|gfm FILE...   # or stdin
+Install [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21).
+From the repository root:
 
-Inner loop: blood test. Finish gate: blood check + blood lint + blood build.
+    blood build boris.main -o ./boris-blood
+    ./boris-blood --flavor=plain spike/probe.md
+
+Choose `plain`, `commonmark` or `gfm` (default). Omit the file to read stdin.
+Use trusted input only. The spike passes raw HTML through.
+
+## Contributing
+
+Pick a milestone task, reproduce the expected behavior and add a focused
+test. Run `blood test` while editing and `sh scripts/ci.sh` before opening
+a pull request. Include the task number and evidence for its acceptance
+criteria. Never include real credentials or private sites in fixtures.
+
+CI tests the spike on standard Linux and macOS runners. A green build is
+not proof of Zig parity. The current oracle probe writes into the Zig
+checkout and can ignore failures. Do not run it against a working checkout.
