@@ -23,7 +23,7 @@ Treat these observations as a reproduction guide, not release goldens.
 With `themes/boris/` and `static/` copied into temporary site roots, the
 local Zig binary produced these results:
 
-| Input as `content/` | `validate` | `--out ir.json --no-rag` | Bare build |
+| Input as `content/` | `validate` | `--out ir --no-rag` | Bare build |
 |---|---|---|---|
 | `fixtures/content/valid/` | 0 | 8 pages | 10 HTML files |
 | Repository `content/` | 0 | 27 pages | 29 HTML files |
@@ -32,6 +32,26 @@ local Zig binary produced these results:
 
 Omitting the default theme made even valid input exit 3 on layout load.
 Counts are smoke checks, never substitutes for byte comparisons.
+
+### IR cases
+
+`--out ir --no-rag` writes a **directory**, not one JSON document.
+Run from a fresh site root for each input. Compare every path and byte,
+including `manifest.json`, `graph.json`, `build-report.json` and
+`completion.json`. The completion index has its own format.
+
+With `docs/contracts/fixtures/valid/content` copied to `content/`, the
+local binary emitted `0.2.0` in the graph, manifest and build report.
+With `docs/contracts/fixtures/semantic-relations/content` it emitted
+`0.3.0`. The public [IR contract](https://github.com/drawmeanelephant/boris/blob/b19bccc3b3acb8be20692d6c7c32750affc982be/docs/contracts/ir-schema.md)
+also specifies `0.4.0` for Cooklang recipes, including those with relations.
+Test recipes in M5. That case was not part of the local probe.
+
+The [public invalid corpus](https://github.com/drawmeanelephant/boris/tree/b19bccc3b3acb8be20692d6c7c32750affc982be/fixtures/content/invalid)
+includes `invalid-page-ext-id.md` and has no `fixtures/manifest.json` at
+that revision. These links are research references, not the release pin.
+Resolve the revision in [the oracle task](https://github.com/drawmeanelephant/boris-blood/issues/2)
+and record its actual suite inventory before accepting goldens.
 
 ## First work package: make failures observable
 
@@ -51,8 +71,10 @@ Counts are smoke checks, never substitutes for byte comparisons.
    bytes. Never infer the site from the binary path. Keep the old flavor
    experiment separate from acceptance.
 3. **Exercise real commands.** Run the first two table rows and the probe
-   through all three commands. For each invalid suite, copy only its listed
-   paths relative to `fixtures/content/invalid/`, retaining subdirectories.
+   through all three commands. For each invalid suite, copy only its
+   files relative to `fixtures/content/invalid/`, retaining subdirectories.
+   Treat each top-level file or directory as one case unless the pinned
+   release tests group inputs differently.
    Add both rejected parent spellings and a missing-layout case. Assert the
    expected status and diagnostic category against Zig before comparing
    Blood. Require `validate` to leave the site unchanged, including an

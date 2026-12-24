@@ -26,7 +26,7 @@ Use the [replacement spec](REPLACEMENT.md) for oracle and cutover rules.
 - **Discover sources deterministically.** Compare nested IDs, empty files, invalid paths and malformed UTF-8 against fixtures. Repeat with reversed file creation order.
 - **Parse frontmatter with source locations.** Accept `parent`. Reject both legacy spellings at 2:1 in the minimal cases. Match duplicate-key and unclosed-block diagnostic bytes.
 - **Validate graph topology.** Match the four-level hierarchy, duplicate IDs, missing parents, self-parent and cycles. Confirm inline Asides never create graph nodes.
-- **Emit IR and graph health reports.** Compare `--out ir.json --no-rag` byte for byte on the valid suite and repository content. Check schema 0.2.0 and `check` exit behavior on findings.
+- **Emit IR and graph health reports.** Compare the entire `--out ir --no-rag` directory byte for byte on valid, semantic-relations and repository inputs. Check base 0.2.0, relations 0.3.0 and `check` exit behavior on findings. See the [IR cases](REPLACEMENT.md#ir-cases).
 
 ## M3: Build the first compatible site
 
@@ -53,7 +53,7 @@ Use the [replacement spec](REPLACEMENT.md) for oracle and cutover rules.
 - **Match profiles, Pages and proof verification.** Compare normalized plans and proof packs. Tamper with a binding and require the same refusal as Zig.
 - **Port Standard.site.** Compare offline records, plans and verification. Test session handling, reconciliation and prune refusal against a controlled endpoint. Require TLS review before live use.
 - **Port Nostr commands.** Verify library feasibility early. Compare offline plans and signing with public test vectors. Exercise publish reports against a local relay only. Require dependency review.
-- **Preserve optional adapters.** Match Textile and Cooklang fixtures and `recipe-scale`. Verify adapters remain opt-in and scaling does not rewrite inputs.
+- **Preserve optional adapters.** Match Textile and Cooklang fixtures and `recipe-scale`. Check recipe IR 0.4.0, including recipes with relations. Verify adapters remain opt-in and scaling does not rewrite inputs.
 
 ## M6: Support existing hosts
 
