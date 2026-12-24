@@ -18,11 +18,14 @@ pub fn bytes_to_str(bs: [u8]) -> str {
 test "para span maps LF source exactly" {
     md.parse_events("alpha\nbeta\n", .Document) { batch, mut _inlines =>
         assert batch.sources.len() == batch.events.len()
+        let found: bool = false
         for ev in batch.events {
             if ev is .Para { text } {
                 assert slice_of("alpha\nbeta\n", batch.source_span(text)) == "alpha\nbeta"
+                found = true
             }
         }
+        assert found
     }
 }
 
@@ -87,10 +90,13 @@ test "escaped syntax and code spans do not shift the para range" {
 test "wikilink source text survives verbatim in the mapped para" {
     let src = "See [[probe#Hello]] now\n"
     md.parse_events(src, .Document) { batch, mut _inlines =>
+        let found: bool = false
         for ev in batch.events {
             if ev is .Para { text } {
                 assert slice_of(src, batch.source_span(text)).contains("[[probe#Hello]]")
+                found = true
             }
         }
+        assert found
     }
 }
