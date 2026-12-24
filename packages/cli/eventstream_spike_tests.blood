@@ -1,0 +1,104 @@
+/// Phase 0 spike S1b (issue #12): prove md.EventStream source ranges
+/// survive the cases Boris rewriting depends on. Destination rewriting
+/// in Zig Boris is a pre-render source scan (wikilink.zig), so the
+/// parser must supply exact block ranges and normalized-to-original
+/// span mapping; inline dest bytes must be recoverable per link.
+namespace boris
+
+pub fn slice_of(src: str, span: md.Span) -> str {
+    src[span.start..span.end]
+}
+
+pub fn bytes_to_str(bs: [u8]) -> str {
+    try { std.text.from_utf8_slice(bs)? } catch {
+        std.Malformed { .. } => "<malformed-dest>"
+    }
+}
+
+test "para span maps LF source exactly" {
+    let src = "alpha\nbeta\n"
+    let mapped: Vec<md.Span> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
+        assert batch.sources.len() == batch.events.len()
+        for ev in batch.events {
+            if ev is .Para { text } { mapped.push(batch.source_span(text)) }
+        }
+    }
+    assert mapped.len() == 1
+    assert slice_of(src, mapped[0]) == "alpha\nbeta"
+}
+
+test "para span maps CRLF list item to original bytes" {
+    let src = "- alpha\r\n  beta\r\n"
+    let mapped: Vec<md.Span> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
+        for ev in batch.events {
+            if ev is .Para { text } { mapped.push(batch.source_span(text)) }
+        }
+    }
+    assert mapped.len() == 1
+    assert mapped[0] == md.Span { start: 2, end: 15 }
+    assert slice_of(src, mapped[0]) == "alpha\r\n  beta"
+}
+
+test "heading block source includes marker, text span excludes it" {
+    let src = "# Hi \u{65e5}\u{672c}\n"
+    let spans: Vec<md.Span> = []
+    let texts: Vec<md.Span> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
+        for i in 0..batch.events.len() {
+            spans.push(batch.sources[i])
+            match batch.events[i] {
+                .Heading { text, .. } => texts.push(batch.source_span(text)),
+                _ => {}
+            }
+        }
+    }
+    assert texts.len() == 1
+    assert slice_of(src, spans[0]) == "# Hi \u{65e5}\u{672c}"
+    assert slice_of(src, texts[0]) == "Hi \u{65e5}\u{672c}"
+}
+
+test "repeated link destinations stay recoverable in order" {
+    let src = "[x](/a) and [x](/a)\n"
+    let dests: Vec<str> = []
+    md.parse_events(src, .Document) { batch, mut inlines =>
+        for ev in batch.events {
+            if ev is .Para { text } {
+                assert slice_of(src, batch.source_span(text)) == "[x](/a) and [x](/a)"
+                inlines.parse(text.slice(batch.text)) { inline =>
+                    match inline {
+                        .Link { dest, .. } => dests.push(bytes_to_str(dest)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    assert dests.len() == 2
+    assert dests[0] == "/a" && dests[1] == "/a"
+}
+
+test "escaped syntax and code spans do not shift the para range" {
+    let src = "\\*not em\\* and \x60code [x](/a)\x60 end\n"
+    let mapped: Vec<str> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
+        for ev in batch.events {
+            if ev is .Para { text } { mapped.push(slice_of(src, batch.source_span(text)).clone()) }
+        }
+    }
+    assert mapped.len() == 1
+    assert mapped[0] == "\\*not em\\* and \x60code [x](/a)\x60 end"
+}
+
+test "wikilink source text survives verbatim in the mapped para" {
+    let src = "See [[probe#Hello]] now\n"
+    let mapped: Vec<str> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
+        for ev in batch.events {
+            if ev is .Para { text } { mapped.push(slice_of(src, batch.source_span(text)).clone()) }
+        }
+    }
+    assert mapped.len() == 1
+    assert mapped[0].contains("[[probe#Hello]]")
+}
