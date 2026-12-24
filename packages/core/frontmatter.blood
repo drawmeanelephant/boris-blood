@@ -44,13 +44,19 @@ pub struct Diagnostic {
     pub col: u64
     pub message: str
     pub hint: str
+    pub page_id: Option<str>
 }
 
 pub fn make_diag(path: str, code: str, line: u64, col: u64, msg: str, hint: str) -> Diagnostic {
     Diagnostic {
         code: code.clone(), path: path.clone(), line: line, col: col,
-        message: msg.clone(), hint: hint.clone(),
+        message: msg.clone(), hint: hint.clone(), page_id: .None,
     }
+}
+
+pub fn with_page(move d: Diagnostic, id: str) -> Diagnostic {
+    d.page_id = .Some(id.clone())
+    d
 }
 
 pub fn render_diag(d: Diagnostic) -> str {

@@ -161,6 +161,7 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
                 code: "EINVALIDPATH", path: inp.path.clone(),
                 line: 0, col: 0, message: msg,
                 hint: "Rename the file; page paths cannot contain spaces, '..', or absolute segments",
+                page_id: .None,
             }
             return Compiled {
                 pages: [], diagnostics: [diag], parse_failed: false,
@@ -179,12 +180,14 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
                 code: "ETEXTILE", path: "", line: 0, col: 0,
                 message: "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode",
                 hint: "Pass --textile for a .textile-only tree",
+                page_id: .None,
             }
         } else {
             Diagnostic {
                 code: "ECOOKLANG", path: "", line: 0, col: 0,
                 message: "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode",
                 hint: "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input",
+                page_id: .None,
             }
         }
         return Compiled {
@@ -232,8 +235,8 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         if is_dup {
             let first_path: str = claimed_paths[dup_at].clone()
             let msg: str = "duplicate id \"${id}\" (also ${first_path})"
-            diagnostics.push(make_diag(disc.source_path, "EDUPLICATEID", 1, 1, msg,
-                "Give each document a unique id (path-derived or id: override)"))
+            diagnostics.push(with_page(make_diag(disc.source_path, "EDUPLICATEID", 1, 1, msg,
+                "Give each document a unique id (path-derived or id: override)"), id.clone()))
             continue
         }
         claimed_ids.push(id.clone())
@@ -259,17 +262,17 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         let own_path: str = pages[pi].source_path.clone()
         let pline: u64 = pages[pi].parent_line
         if parent == own_id {
-            diagnostics.push(make_diag(own_path, "EPARENTSELF", pline, 1,
+            diagnostics.push(with_page(make_diag(own_path, "EPARENTSELF", pline, 1,
                 "parent \"${parent}\" refers to this document",
-                "Remove parent or point it at a different document id"))
+                "Remove parent or point it at a different document id"), own_id.clone()))
             continue
         }
         match find_page(pages, parent) {
             .Some(pidx) => { pages[pi].parent_index = .Some(pidx) }
             .None => {
-                diagnostics.push(make_diag(own_path, "EPARENTMISSING", pline, 1,
+                diagnostics.push(with_page(make_diag(own_path, "EPARENTMISSING", pline, 1,
                     "parent \"${parent}\" does not exist",
-                    "Create the parent document or fix the parent id"))
+                    "Create the parent document or fix the parent id"), own_id.clone()))
             }
         }
     }
@@ -286,8 +289,8 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             cycle_done.push(member.clone())
             match find_page(pages, member) {
                 .Some(mi) => {
-                    diagnostics.push(make_diag(pages[mi].source_path, "EPARENTCYCLE", pages[mi].parent_line, 1,
-                        msg, "Break the cycle by changing or removing a parent link"))
+                    diagnostics.push(with_page(make_diag(pages[mi].source_path, "EPARENTCYCLE", pages[mi].parent_line, 1,
+                        msg, "Break the cycle by changing or removing a parent link"), member.clone()))
                 }
                 .None => {}
             }
