@@ -1,0 +1,155 @@
+namespace boris.core
+
+pub fn diag_or_body(path: str, src: str) -> str {
+    match parse_frontmatter(path, src) {
+        .Ok(fm) => fm.body,
+        .Err(d) => render_diag(d),
+    }
+}
+
+pub fn summary_of(path: str, src: str) -> str {
+    match parse_frontmatter(path, src) {
+        .Err(d) => render_diag(d),
+        .Ok(fm) => {
+            let id: str = fm.id ?? "-"
+            let parent: str = fm.parent ?? "-"
+            let title: str = fm.title ?? "-"
+            let status: str = match fm.status {
+                .Some(s) => status_name(s),
+                .None => "-",
+            }
+            let tags: str = std.text.join(fm.tags, ",")
+            "id=$id parent=$parent title=$title status=$status tags=$tags servings=${fm.servings_count} rels=${fm.relations.len()}"
+        }
+    }
+}
+
+test "parentEntry rejected at 2:1 with oracle bytes" {
+    let src = "---\nparentEntry: home\n---\nBody\n"
+    assert diag_or_body("child.md", src) == "error: EFRONTMATTER: child.md:2:1: unsupported frontmatter key [Use only the supported keys: id, title, parent, status, tags, relations, published_at, summary, servings]"
+}
+
+test "parent_entry rejected at 2:1 with oracle bytes" {
+    let src = "---\nparent_entry: home\n---\nBody\n"
+    assert diag_or_body("child.md", src) == "error: EFRONTMATTER: child.md:2:1: unsupported frontmatter key [Use only the supported keys: id, title, parent, status, tags, relations, published_at, summary, servings]"
+}
+
+test "duplicate title key diagnostic matches oracle" {
+    let src = "---\ntitle: First Title\ntitle: Second Title\n---\n\n# Duplicate key\n"
+    assert diag_or_body("duplicate-key.md", src) == "error: EFRONTMATTER: duplicate-key.md:3:1: duplicate frontmatter key \"title\" [Keep each frontmatter key at most once]"
+}
+
+test "unclosed frontmatter diagnostic matches oracle" {
+    let src = "---\ntitle: Unclosed\nstatus: draft\n\n# Body without closing fence\n"
+    assert diag_or_body("unclosed-frontmatter.md", src) == "error: EFRONTMATTER: unclosed-frontmatter.md:1:1: unclosed frontmatter: missing closing --- [Add a closing --- line after the last field]"
+}
+
+test "empty value (nested mapping form) diagnostic matches oracle" {
+    let src = "---\ntitle:\n  en: Hello\n---\n\n# Nested mapping\n"
+    assert diag_or_body("nested-mapping.md", src) == "error: EFRONTMATTER: nested-mapping.md:2:1: frontmatter value must be a non-empty plain or double-quoted string [Give the field a non-empty plain or double-quoted value]"
+}
+
+test "trunk root fixture parses with body after fence" {
+    let src = "---\nid: home\ntitle: Home Trunk\nstatus: published\ntags: [home]\n---\n\n# Home\n"
+    assert summary_of("trunk-root.md", src) == "id=home parent=- title=Home Trunk status=published tags=home servings=0 rels=0"
+    assert diag_or_body("trunk-root.md", src) == "\n# Home\n"
+}
+
+test "satellite parent and draft status parse" {
+    let src = "---\ntitle: Child Satellite\nparent: home\nstatus: draft\ntags: [satellite]\n---\n\n# Child\n"
+    assert summary_of("s.md", src) == "id=- parent=home title=Child Satellite status=draft tags=satellite servings=0 rels=0"
+}
+
+test "parent line is recorded for graph validation" {
+    let src = "---\ntitle: T\nparent: home\n---\nBody\n"
+    let parent_line: u64 = match parse_frontmatter("s.md", src) {
+        .Ok(fm) => fm.parent_line,
+        .Err(_) => 0,
+    }
+    assert parent_line == 3
+}
+
+test "quoted title and quoted tags parse" {
+    let src = "---\ntitle: \"Hi there\"\ntags: [a, \"b c\"]\n---\nBody\n"
+    assert summary_of("s.md", src) == "id=- parent=- title=Hi there status=- tags=a,b c servings=0 rels=0"
+}
+
+test "single-quoted value diagnostic" {
+    let src = "---\ntitle: 'Nope'\n---\nBody\n"
+    assert diag_or_body("s.md", src).contains("single-quoted values are not supported")
+}
+
+test "bad status diagnostic" {
+    let src = "---\nstatus: live\n---\nBody\n"
+    assert diag_or_body("s.md", src) == "error: EFRONTMATTER: s.md:2:1: status must be draft, published, or archived [Use draft, published, or archived]"
+}
+
+test "invalid parent id uses EINVALIDPATH" {
+    let src = "---\nparent: ../evil\n---\nBody\n"
+    assert diag_or_body("s.md", src) == "error: EINVALIDPATH: s.md:2:1: parent is not a valid canonical entity id [Use a canonical entity id for parent]"
+}
+
+test "invalid explicit id uses EINVALIDPATH" {
+    let src = "---\nid: page.md\n---\nBody\n"
+    assert diag_or_body("s.md", src).starts_with("error: EINVALIDPATH: s.md:2:1: id is not a valid canonical entity id")
+}
+
+test "tags trailing comma is a bad tags diagnostic" {
+    let src = "---\ntags: [a, ]\n---\nBody\n"
+    assert diag_or_body("s.md", src).contains("tags must be a simple list")
+}
+
+test "relations parse kind and target" {
+    let src = "---\nrelations: [supersedes=guides/old, depends_on=home]\n---\nBody\n"
+    assert summary_of("s.md", src).ends_with("rels=2")
+}
+
+test "relations unknown kind diagnostic" {
+    let src = "---\nrelations: [BadKind=home]\n---\nBody\n"
+    assert diag_or_body("s.md", src).contains("relations contains an unknown relation kind")
+}
+
+test "servings aliases share one field" {
+    let src = "---\nyield: 15 cups worth\n---\nBody\n"
+    assert summary_of("s.md", src).contains("servings=15")
+    let dup = "---\nservings: 4\nyield: 2\n---\nBody\n"
+    assert diag_or_body("s.md", dup).contains("duplicate servings field")
+}
+
+test "published_at requires summary at closing fence line" {
+    let src = "---\npublished_at: 2026-01-02T03:04:05Z\n---\nBody\n"
+    assert diag_or_body("s.md", src) == "error: EFRONTMATTER: s.md:3:1: published_at requires a non-empty summary [Add a summary field or remove published_at]"
+}
+
+test "published_at with summary parses; bad calendar date rejected" {
+    let ok = "---\npublished_at: 2028-02-29T03:04:05Z\nsummary: released\n---\nBody\n"
+    assert summary_of("s.md", ok) == "id=- parent=- title=- status=- tags= servings=0 rels=0"
+    let bad = "---\npublished_at: 2025-02-29T03:04:05Z\nsummary: x\n---\nBody\n"
+    assert diag_or_body("s.md", bad).contains("published_at must be exactly")
+}
+
+test "no frontmatter and empty source pass through as body" {
+    assert diag_or_body("plain.md", "# Just a heading\n") == "# Just a heading\n"
+    assert diag_or_body("empty.md", "") == ""
+}
+
+test "CRLF frontmatter parses" {
+    let src = "---\r\nid: home\r\ntitle: T\r\n---\r\nBody\r\n"
+    assert summary_of("s.md", src) == "id=home parent=- title=T status=- tags= servings=0 rels=0"
+    assert diag_or_body("s.md", src) == "Body\r\n"
+}
+
+test "entity id validation mirrors oracle cases" {
+    assert validate_entity_id("home")
+    assert validate_entity_id("nested/deep/page")
+    assert !validate_entity_id("")
+    assert !validate_entity_id("/abs")
+    assert !validate_entity_id("a//b")
+    assert !validate_entity_id("a/./b")
+    assert !validate_entity_id("a/../b")
+    assert !validate_entity_id("a\\b")
+    assert !validate_entity_id("has space")
+    assert !validate_entity_id("page.md")
+    assert !validate_entity_id("a/b.md")
+    assert validate_entity_id("a/b-c_d")
+}
