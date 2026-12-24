@@ -11,48 +11,52 @@ pub fn slice_of(src: str, span: md.Span) -> str {
 
 pub fn bytes_to_str(bs: [u8]) -> str {
     try { std.text.from_utf8_slice(bs)? } catch {
-        std.Malformed { .. } => ""
+        std.Malformed { .. } => "<malformed-dest>"
     }
 }
 
 test "para span maps LF source exactly" {
-    md.parse_events("alpha\nbeta\n", .Document) { batch, mut _inlines =>
+    let src = "alpha\nbeta\n"
+    let mapped: Vec<md.Span> = []
+    md.parse_events(src, .Document) { batch, mut _inlines =>
         assert batch.sources.len() == batch.events.len()
-        let found: bool = false
         for ev in batch.events {
-            if ev is .Para { text } {
-                assert slice_of("alpha\nbeta\n", batch.source_span(text)) == "alpha\nbeta"
-                found = true
-            }
+            if ev is .Para { text } { mapped.push(batch.source_span(text)) }
         }
-        assert found
     }
+    assert mapped.len() == 1
+    assert slice_of(src, mapped[0]) == "alpha\nbeta"
 }
 
 test "para span maps CRLF list item to original bytes" {
     let src = "- alpha\r\n  beta\r\n"
+    let mapped: Vec<md.Span> = []
     md.parse_events(src, .Document) { batch, mut _inlines =>
-        let found: bool = false
         for ev in batch.events {
-            if ev is .Para { text } {
-                assert batch.source_span(text) == md.Span { start: 2, end: 15 }
-                found = true
-            }
+            if ev is .Para { text } { mapped.push(batch.source_span(text)) }
         }
-        assert found
     }
+    assert mapped.len() == 1
+    assert mapped[0] == md.Span { start: 2, end: 15 }
+    assert slice_of(src, mapped[0]) == "alpha\r\n  beta"
 }
 
 test "heading block source includes marker, text span excludes it" {
     let src = "# Hi \u{65e5}\u{672c}\n"
+    let spans: Vec<md.Span> = []
+    let texts: Vec<md.Span> = []
     md.parse_events(src, .Document) { batch, mut _inlines =>
         for i in 0..batch.events.len() {
-            if batch.events[i] is .Heading { text, .. } {
-                assert slice_of(src, batch.sources[i]) == "# Hi \u{65e5}\u{672c}"
-                assert slice_of(src, batch.source_span(text)) == "Hi \u{65e5}\u{672c}"
+            spans.push(batch.sources[i])
+            match batch.events[i] {
+                .Heading { text, .. } => texts.push(batch.source_span(text)),
+                _ => {}
             }
         }
     }
+    assert texts.len() == 1
+    assert slice_of(src, spans[0]) == "# Hi \u{65e5}\u{672c}"
+    assert slice_of(src, texts[0]) == "Hi \u{65e5}\u{672c}"
 }
 
 test "repeated link destinations stay recoverable in order" {
@@ -77,26 +81,24 @@ test "repeated link destinations stay recoverable in order" {
 
 test "escaped syntax and code spans do not shift the para range" {
     let src = "\\*not em\\* and \x60code [x](/a)\x60 end\n"
+    let mapped: Vec<str> = []
     md.parse_events(src, .Document) { batch, mut _inlines =>
         for ev in batch.events {
-            if ev is .Para { text } {
-                let mapped = slice_of(src, batch.source_span(text))
-                assert mapped == "\\*not em\\* and \x60code [x](/a)\x60 end"
-            }
+            if ev is .Para { text } { mapped.push(slice_of(src, batch.source_span(text)).clone()) }
         }
     }
+    assert mapped.len() == 1
+    assert mapped[0] == "\\*not em\\* and \x60code [x](/a)\x60 end"
 }
 
 test "wikilink source text survives verbatim in the mapped para" {
     let src = "See [[probe#Hello]] now\n"
+    let mapped: Vec<str> = []
     md.parse_events(src, .Document) { batch, mut _inlines =>
-        let found: bool = false
         for ev in batch.events {
-            if ev is .Para { text } {
-                assert slice_of(src, batch.source_span(text)).contains("[[probe#Hello]]")
-                found = true
-            }
+            if ev is .Para { text } { mapped.push(slice_of(src, batch.source_span(text)).clone()) }
         }
-        assert found
     }
+    assert mapped.len() == 1
+    assert mapped[0].contains("[[probe#Hello]]")
 }
