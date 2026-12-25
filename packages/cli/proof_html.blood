@@ -1,0 +1,649 @@
+/// Proof Pack HTML presentation (port of Zig renderHtml sections).
+namespace boris
+
+pub const PROOF_CSS: str = """
+  /* Embedded bounded CSS. No external fonts, scripts, images, or stylesheets. */
+  :root {
+    color-scheme: light;
+    --ink: #1a1a1a;
+    --muted: #555;
+    --line: #ccc;
+    --bg: #ffffff;
+    --panel: #fafafa;
+    --accent: #0b5cad;
+    --pass-bg: #eaf6ec;
+    --pass-ink: #1f6b2f;
+    --warn-bg: #fdf3e3;
+    --warn-ink: #8a5a00;
+    --bad-bg: #fdecea;
+    --bad-ink: #a3261e;
+    --na-bg: #eef0f2;
+    --na-ink: #444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 1000px;
+    padding: 1.5rem 1.25rem 3rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  header h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
+  .meta { color: var(--muted); font-size: 0.85rem; }
+  .banner {
+    margin: 1rem 0 1.5rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-weight: 600;
+  }
+  .banner.verified { background: var(--pass-bg); color: var(--pass-ink); }
+  .banner.attention { background: var(--bad-bg); color: var(--bad-ink); }
+  .banner.incomplete { background: var(--warn-bg); color: var(--warn-ink); }
+  .banner.na { background: var(--na-bg); color: var(--na-ink); }
+  nav { margin: 0 0 1.5rem; }
+  nav ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+  nav a { color: var(--accent); text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+  h2 {
+    font-size: 1.25rem;
+    margin: 2.25rem 0 0.6rem;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--line);
+  }
+  h3 { font-size: 1.05rem; margin: 1.25rem 0 0.4rem; }
+  .table-wrap { overflow-x: auto; margin: 0.5rem 0 1rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td {
+    text-align: left;
+    padding: 0.45rem 0.5rem;
+    border: 1px solid var(--line);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  th { background: #f4f4f4; font-weight: 600; }
+  code, .mono {
+    font-family: var(--mono);
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .status-passed, .status-verified { color: var(--pass-ink); font-weight: 600; }
+  .status-failed, .status-attention { color: var(--bad-ink); font-weight: 600; }
+  .status-incomplete { color: var(--warn-ink); font-weight: 600; }
+  .status-na { color: var(--na-ink); font-weight: 600; }
+  .empty { color: var(--muted); font-style: italic; margin: 0.25rem 0 1rem; }
+  ul.plain { margin: 0.25rem 0 1rem; padding-left: 1.25rem; }
+  .src { color: var(--muted); font-size: 0.8rem; }
+  details { margin: 0.75rem 0 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  details > summary {
+    cursor: pointer;
+    padding: 0.55rem 0.75rem;
+    font-weight: 600;
+  }
+  details[open] > summary { border-bottom: 1px solid var(--line); }
+  details > summary:hover { background: #f0f0f0; }
+  .edge-explain { color: var(--muted); font-size: 0.9rem; margin: 0 0.75rem 0.5rem; }
+  footer { margin-top: 2.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8rem; }
+  @media print {
+    nav { display: none; }
+    body { max-width: none; padding: 0.5rem; }
+    a { color: inherit; text-decoration: none; }
+    details,
+    details > summary { display: block; }
+    details::details-content { content-visibility: visible !important; display: block !important; }
+    details > :not(summary) { display: block !important; }
+    .table-wrap { overflow: visible; }
+    h2, h3 { break-after: avoid; }
+    tr, li { break-inside: avoid; }
+  }
+"""
+
+fn h_esc(mut b: std.bytes.Bytes, s: str) {
+    let bs: [u8] = s
+    for c in bs {
+        if c == 38 { b.push_str("&amp;") }
+        else if c == 60 { b.push_str("&lt;") }
+        else if c == 62 { b.push_str("&gt;") }
+        else if c == 34 { b.push_str("&quot;") }
+        else if c == 39 { b.push_str("&#39;") }
+        else { b.push_byte(c) }
+    }
+}
+
+fn h_code(mut b: std.bytes.Bytes, s: str) {
+    b.push_str("<code>")
+    h_esc(mut b, s)
+    b.push_str("</code>")
+}
+
+fn h_join(mut b: std.bytes.Bytes, items: Vec<str>) {
+    if items.is_empty() {
+        b.push_str("—")
+        return
+    }
+    let first: bool = true
+    for item in items.view_of() {
+        if !first { b.push_str(", ") }
+        first = false
+        h_esc(mut b, item)
+    }
+}
+
+fn status_class(status: str) -> str {
+    if status == "verified" || status == "committed" || status == "passed" { return "status-verified" }
+    if status == "failed" || status == "error" { return "status-failed" }
+    if status == "incomplete" || status == "warning" { return "status-incomplete" }
+    "status-na"
+}
+
+fn banner_class(status: str) -> str {
+    if status == "verified" { return "verified" }
+    if status == "attention-required" { return "attention" }
+    if status == "incomplete" { return "incomplete" }
+    "na"
+}
+
+fn title_suffix(status: str) -> str {
+    if status == "verified" { return "(clean)" }
+    if status == "attention-required" { return "(attention required)" }
+    if status == "incomplete" { return "(incomplete)" }
+    "(not applicable)"
+}
+
+fn edge_count_of(records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) -> u64 {
+    let n: u64 = records.len() + 3 + findings.len()
+    for r in records.view_of() {
+        for line in lines.view_of() {
+            if selected(r.kind, line.subj_statuses, line.subj_kinds) { n += 1 }
+            if selected(r.kind, line.supp_statuses, line.supp_kinds) { n += 1 }
+        }
+    }
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    for i in 0..3 { n += limitation_ids_for(claim_ids[i]).len() }
+    n
+}
+
+fn node_count_of(records: Vec<ArtifactRecord>, findings: Vec<Finding>) -> u64 {
+    1 + records.len() + 3 + findings.len() + 3 + 6
+}
+
+pub fn proof_html(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let overall: str = overall_status(lines)
+    let pbs: [u8] = pack_text
+    w_lit(mut b, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"proof-pack-sha256\" content=\"")
+    b.push_str(sha256_hex(pbs))
+    w_lit(mut b, "\">\n<title>Publication Proof Pack \u{2014} default ")
+    h_esc(mut b, title_suffix(overall))
+    w_lit(mut b, "</title>\n<style>\n")
+    b.push_str(PROOF_CSS)
+    w_lit(mut b, "\n</style>\n</head>\n<body>\n<header>\n  <h1>Publication Proof Pack</h1>\n  <p class=\"meta\">\n    <code>format: boris-publication-proof-pack</code> \u{b7}\n    <code>schema_version: 1</code> \u{b7}\n    target <code>default</code>\n  </p>\n  <div class=\"banner ")
+    b.push_str(banner_class(overall))
+    w_lit(mut b, "\" id=\"banner\">Overall presentation status: ")
+    h_esc(mut b, overall)
+    w_lit(mut b, "</div>\n")
+    if overall == "attention-required" {
+        write_attention(mut b, lines, findings)
+    } else if overall == "incomplete" {
+        w_lit(mut b, "  <p>At least one check is incomplete, so this publication's evidence does not cover every declared scope.</p>\n")
+    } else if overall == "not-applicable" {
+        w_lit(mut b, "  <p>Every check is not-applicable for this target; no checks ran and no claim is certified.</p>\n")
+    }
+    w_lit(mut b, "</header>\n\n<nav aria-label=\"Contents\">\n  <ul>\n    <li><a href=\"#summary\">Summary</a></li>\n    <li><a href=\"#claims\">Claims</a></li>\n    <li><a href=\"#limitations\">Limitations</a></li>\n    <li><a href=\"#findings\">Findings</a></li>\n    <li><a href=\"#checks\">Checks</a></li>\n    <li><a href=\"#artifacts\">Artifacts</a></li>\n    <li><a href=\"#relationships\">Relationships</a></li>\n    <li><a href=\"#inputs\">Inputs</a></li>\n  </ul>\n</nav>\n\n<main>\n")
+    write_html_summary(mut b, records, lines, findings)
+    write_html_claims(mut b, lines)
+    write_html_limitations(mut b, overall)
+    write_html_findings(mut b, lines, findings)
+    write_html_checks(mut b, records, lines)
+    write_html_artifacts(mut b, records, lines)
+    write_html_relationships(mut b, records, lines, findings)
+    write_html_inputs(mut b, artifacts_text, checks_text, claims_text, touches_text)
+    w_lit(mut b, "</main>\n\n<footer>\n  <p>\n    This page is a deterministic static rendering of <code>_boris/proof/proof-pack.json</code>\n    (target <code>default</code>). It requires no JavaScript, loads no remote resources,\n    and is printable. A rendered page is not a new verification claim.\n  </p>\n</footer>\n</body>\n</html>\n")
+    finish(mut b)
+}
+
+fn write_attention(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+    let failed_checks: u64 = 0
+    let failed_claims: u64 = 0
+    let not_verified: u64 = 0
+    let search_na: bool = false
+    for line in lines.view_of() {
+        if line.status == "failed" { failed_checks += 1 }
+        if line.id == "rendered-search\" && line.status == \"not-applicable" { search_na = true }
+        let (cstatus, _, _) = claim_for(line.clone())
+        if cstatus == "failed" { failed_claims += 1 }
+        if cstatus == "not-verified" { not_verified += 1 }
+    }
+    w_lit(mut b, "  <p>")
+    let first: bool = true
+    if failed_checks > 0 {
+        w_lit(mut b, "At least one check failed")
+        if !findings.is_empty() { w_lit(mut b, " and reported findings; review the findings below") }
+        first = false
+    }
+    if failed_claims > 0 {
+        if !first { w_lit(mut b, ". ") }
+        w_lit(mut b, "At least one claim is not supported")
+        first = false
+    }
+    if not_verified > 0 {
+        if !first { w_lit(mut b, ". ") }
+        if search_na {
+            w_lit(mut b, "A claim could not be verified because the rendered-search check is not-applicable for this target")
+        } else {
+            w_lit(mut b, "At least one claim could not be verified")
+        }
+        first = false
+    }
+    if first { w_lit(mut b, "This publication's evidence requires attention before it should be relied upon") }
+    w_lit(mut b, ".</p>\n")
+    let _ = first
+}
+
+fn count_kind_h(records: Vec<ArtifactRecord>, kind: str) -> u64 {
+    let n: u64 = 0
+    for r in records.view_of() {
+        if r.kind == kind { n += 1 }
+    }
+    n
+}
+
+fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+    let passed: u64 = 0
+    let failed: u64 = 0
+    let incomplete_c: u64 = 0
+    let na_c: u64 = 0
+    let cov_complete: u64 = 0
+    let cov_incomplete: u64 = 0
+    let cov_na: u64 = 0
+    let verified: u64 = 0
+    let claims_failed: u64 = 0
+    let claims_nv: u64 = 0
+    for line in lines.view_of() {
+        if line.status == "passed" { passed += 1 }
+        if line.status == "failed" { failed += 1 }
+        if line.status == "incomplete" { incomplete_c += 1 }
+        if line.status == "not-applicable" { na_c += 1 }
+        if line.coverage == "complete" { cov_complete += 1 }
+        if line.coverage == "incomplete" { cov_incomplete += 1 }
+        if line.coverage == "not-applicable" { cov_na += 1 }
+        let (cstatus, _, _) = claim_for(line.clone())
+        if cstatus == "verified" { verified += 1 }
+        if cstatus == "failed" { claims_failed += 1 }
+        if cstatus == "not-verified" { claims_nv += 1 }
+    }
+    w_lit(mut b, "  <section id=\"summary\">\n    <h2>Summary</h2>\n    <div class=\"table-wrap\">\n    <table>\n      <tbody>\n        <tr><th>Artifacts</th><td>")
+    b.push_u64(records.len())
+    w_lit(mut b, " total \u{2014} committed ")
+    b.push_u64(records.len())
+    w_lit(mut b, ", omitted-by-plan 0, not-applicable 0 (html-page ")
+    b.push_u64(count_kind_h(records, "html-page"))
+    w_lit(mut b, ", theme-asset ")
+    b.push_u64(count_kind_h(records, "theme-asset"))
+    w_lit(mut b, ", content-asset ")
+    b.push_u64(count_kind_h(records, "content-asset"))
+    w_lit(mut b, ", rendered-search ")
+    b.push_u64(count_kind_h(records, "rendered-search"))
+    w_lit(mut b, ", sitemap ")
+    b.push_u64(count_kind_h(records, "sitemap"))
+    w_lit(mut b, ", rss ")
+    b.push_u64(count_kind_h(records, "rss"))
+    w_lit(mut b, ", llms ")
+    b.push_u64(count_kind_h(records, "llms"))
+    w_lit(mut b, ", static-file ")
+    b.push_u64(count_kind_h(records, "static-file"))
+    w_lit(mut b, ")</td></tr>\n        <tr><th>Checks</th><td>3 total \u{2014} passed ")
+    b.push_u64(passed)
+    w_lit(mut b, ", failed ")
+    b.push_u64(failed)
+    w_lit(mut b, ", incomplete ")
+    b.push_u64(incomplete_c)
+    w_lit(mut b, ", not-applicable ")
+    b.push_u64(na_c)
+    w_lit(mut b, " (coverage complete ")
+    b.push_u64(cov_complete)
+    w_lit(mut b, ", coverage incomplete ")
+    b.push_u64(cov_incomplete)
+    w_lit(mut b, ", coverage not-applicable ")
+    b.push_u64(cov_na)
+    w_lit(mut b, ")</td></tr>\n        <tr><th>Findings</th><td>")
+    b.push_u64(findings.len())
+    w_lit(mut b, " total \u{2014} error ")
+    b.push_u64(count_sev(findings, 0, findings.len(), "error"))
+    w_lit(mut b, ", warning ")
+    b.push_u64(count_sev(findings, 0, findings.len(), "warning"))
+    w_lit(mut b, ", info ")
+    b.push_u64(count_sev(findings, 0, findings.len(), "info"))
+    w_lit(mut b, "</td></tr>\n        <tr><th>Claims</th><td>3 total \u{2014} verified ")
+    b.push_u64(verified)
+    w_lit(mut b, ", failed ")
+    b.push_u64(claims_failed)
+    w_lit(mut b, ", not-verified ")
+    b.push_u64(claims_nv)
+    w_lit(mut b, "</td></tr>\n        <tr><th>Limitations</th><td>6</td></tr>\n        <tr><th>Relationship graph</th><td>")
+    b.push_u64(node_count_of(records, findings))
+    w_lit(mut b, " nodes, ")
+    b.push_u64(edge_count_of(records, lines, findings))
+    w_lit(mut b, " edges</td></tr>\n        <tr><th>Overall presentation status</th><td class=\"")
+    b.push_str(status_class(overall_status(lines)))
+    w_lit(mut b, "\">")
+    h_esc(mut b, overall_status(lines))
+    w_lit(mut b, "</td></tr>\n      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
+}
+
+fn write_html_claims(mut b: std.bytes.Bytes, lines: Vec<CheckLine>) {
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    let statements: [str; 3] = [
+        "Every committed artifact record selected by the artifact-integrity check was inspected and matched its declared byte count and SHA-256 digest.",
+        "Every committed HTML page selected by the rendered-html check completed the declared structural, route, fragment, and duplicate-ID audit within that check's scope.",
+        "The single selected rendered-search artifact matched the committed HTML page set and derived rendered-search content inspected by the rendered-search check.",
+    ]
+    w_lit(mut b, "  <section id=\"claims\">\n    <h2>Claims</h2>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>#</th><th>Claim</th><th>Status</th><th>Evidence check</th><th>Statement</th><th>Limitations</th></tr>\n      </thead>\n      <tbody>\n")
+    for i in 0..3 {
+        let (cstatus, _, _) = claim_for(lines[i].clone())
+        w_lit(mut b, "        <tr>\n          <td>")
+        b.push_u64(i)
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, claim_ids[i])
+        w_lit(mut b, "</td>\n          <td class=\"")
+        b.push_str(status_class(cstatus))
+    w_lit(mut b, "\">")
+        h_esc(mut b, cstatus)
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, lines[i].id)
+        w_lit(mut b, "</td>\n          <td>")
+        h_esc(mut b, statements[i])
+        w_lit(mut b, "</td>\n          <td>")
+        b.push_u64(limitation_ids_for(claim_ids[i]).len())
+        w_lit(mut b, "</td>\n        </tr>\n")
+    }
+    w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
+}
+
+fn write_html_limitations(mut b: std.bytes.Bytes, overall: str) {
+    let lim_ids: [str; 6] = ["target-local-only", "no-deployment-verification", "no-accessibility-verification", "no-prose-quality-verification", "no-universal-reproducibility-claim", "omitted-projections-not-certified"]
+    let lim_statements: [str; 6] = [
+        "These claims describe one selected local HTML target after its commit and say nothing about any other target or environment.",
+        "No deployment was performed or verified; local generation cannot verify deployed behavior.",
+        "No accessibility audit was performed for any page or artifact in this target.",
+        "No prose, writing, or documentation-quality judgment was made.",
+        "Deterministic bytes on one recorded environment are not universal reproducibility.",
+        "An omitted or unselected projection remains explicitly unverified and is not certified by this report.",
+    ]
+    let lim_sources: [str; 6] = [
+        "docs/contracts/publication-checks.md#authority-and-transaction-boundary",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#projections",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#the-conductor-rule",
+    ]
+    w_lit(mut b, "  <section id=\"limitations\">\n    <h2>Limitations</h2>\n")
+    if overall == "verified" {
+        w_lit(mut b, "    <p>Limitations remain visible even though all claims are verified. Each claim is bounded by the limitations below; a verified claim inherits their scope.</p>\n")
+    } else {
+        w_lit(mut b, "    <p>The failed claims are still bounded by their limitations. A failed or unverified claim inherits the same scope limits as any other claim.</p>\n")
+    }
+    w_lit(mut b, "    <ul class=\"plain\">\n")
+    for i in 0..6 {
+        w_lit(mut b, "      <li><strong>")
+        h_code(mut b, lim_ids[i])
+        w_lit(mut b, "</strong> \u{2014} ")
+        h_esc(mut b, lim_statements[i])
+        w_lit(mut b, " <span class=\"src\">source: ")
+        h_esc(mut b, lim_sources[i])
+        w_lit(mut b, "</span></li>\n")
+    }
+    w_lit(mut b, "    </ul>\n  </section>\n\n")
+}
+
+fn finding_owner_check(lines: Vec<CheckLine>, findings: Vec<Finding>, fi: u64) -> (u64, u64) {
+    let check_idx: u64 = 2
+    if fi < lines[0].findings_count { check_idx = 0 }
+    else if fi < lines[0].findings_count + lines[1].findings_count { check_idx = 1 }
+    let within: u64 = if check_idx == 0 { fi } else if check_idx == 1 { fi - lines[0].findings_count } else { fi - lines[0].findings_count - lines[1].findings_count }
+    let _ = findings
+    (check_idx, within)
+}
+
+fn write_html_findings(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+    w_lit(mut b, "  <section id=\"findings\">\n    <h2>Findings</h2>\n")
+    if findings.is_empty() {
+        w_lit(mut b, "    <p class=\"empty\">No findings were recorded for this target. This section is intentionally empty; the absence of findings is not a claim of excellence.</p>\n  </section>\n\n")
+        return
+    }
+    w_lit(mut b, "    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>#</th><th>Finding</th><th>Check</th><th>Code</th><th>Severity</th><th>Subject</th></tr>\n      </thead>\n      <tbody>\n")
+    for fi in 0..findings.len() {
+        let f: Finding = findings[fi]
+        let (ci, within) = finding_owner_check(lines, findings, fi)
+        w_lit(mut b, "        <tr>\n          <td>")
+        b.push_u64(fi)
+        w_lit(mut b, "</td>\n          <td class=\"mono\">")
+        h_esc(mut b, "finding:${lines[ci].id}:${within}")
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, lines[ci].id)
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, f.code)
+        w_lit(mut b, "</td>\n          <td class=\"")
+        b.push_str(status_class(f.severity))
+    w_lit(mut b, "\">")
+        h_esc(mut b, f.severity)
+        w_lit(mut b, "</td>\n          <td>")
+        h_esc(mut b, f.subject_kind)
+        w_lit(mut b, " <code>")
+        h_esc(mut b, f.subject_id)
+        w_lit(mut b, "</code> (target ")
+        match f.subject_target.clone() {
+            .Some(t) => h_esc(mut b, t),
+            .None => b.push_str("\u{2014}"),
+        }
+        w_lit(mut b, ")</td>\n        </tr>\n")
+    }
+    w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n    <p>No finding-to-artifact relationship is inferred from path resemblance; the subjects above are copied verbatim from the checks evidence.</p>\n  </section>\n\n")
+}
+
+fn write_html_checks(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>) {
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    w_lit(mut b, "  <section id=\"checks\">\n    <h2>Checks</h2>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr>\n          <th>#</th><th>Check</th><th>Status</th><th>Coverage</th><th>Eligible</th><th>Ran</th><th>Counts (eligible / checked / findings)</th><th>Subject artifacts</th><th>Supporting artifacts</th><th>Supported claims</th>\n        </tr>\n      </thead>\n      <tbody>\n")
+    for ci in 0..3 {
+        let line: CheckLine = lines[ci]
+        let subject_ids: Vec<str> = []
+        let supporting_ids: Vec<str> = []
+        for r in records.view_of() {
+            if selected(r.kind, line.subj_statuses, line.subj_kinds) { subject_ids.push("artifact:${r.path}") }
+            if selected(r.kind, line.supp_statuses, line.supp_kinds) { supporting_ids.push("artifact:${r.path}") }
+        }
+        w_lit(mut b, "        <tr>\n          <td>")
+        b.push_u64(ci)
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, line.id)
+        w_lit(mut b, "</td>\n          <td class=\"")
+        b.push_str(status_class(line.status))
+    w_lit(mut b, "\">")
+        h_esc(mut b, line.status)
+        w_lit(mut b, "</td>\n          <td>")
+        h_esc(mut b, line.coverage)
+        w_lit(mut b, "</td>\n          <td>yes</td>\n          <td>yes</td>\n          <td>")
+        b.push_u64(line.eligible)
+        w_lit(mut b, " / ")
+        b.push_u64(line.checked)
+        w_lit(mut b, " / ")
+        b.push_u64(line.findings_count)
+        w_lit(mut b, "</td>\n          <td>")
+        h_join(mut b, subject_ids)
+        w_lit(mut b, "</td>\n          <td>")
+        h_join(mut b, supporting_ids)
+        w_lit(mut b, "</td>\n          <td>claim:${claim_ids[ci]}</td>\n        </tr>\n")
+    }
+    w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
+}
+
+fn write_html_artifacts(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>) {
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    w_lit(mut b, "  <section id=\"artifacts\">\n    <h2>Artifacts</h2>\n    <details>\n      <summary>Artifact inventory (")
+    b.push_u64(records.len())
+    w_lit(mut b, " records)</summary>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr>\n          <th>#</th><th>Path</th><th>Kind</th><th>Status</th><th>Required</th><th>Bytes</th><th>SHA-256</th><th>Related checks</th><th>Related claims</th>\n        </tr>\n      </thead>\n      <tbody>\n")
+    for i in 0..records.len() {
+        let r: ArtifactRecord = records[i]
+        let related_checks: Vec<str> = []
+        let related_claims: Vec<str> = []
+        for ci in 0..3 {
+            if selected(r.kind, lines[ci].subj_statuses, lines[ci].subj_kinds) {
+                related_checks.push(lines[ci].id.clone())
+                related_claims.push(claim_ids[ci].clone())
+            }
+        }
+        for ci in 0..3 {
+            if selected(r.kind, lines[ci].supp_statuses, lines[ci].supp_kinds) {
+                related_checks.push(lines[ci].id.clone())
+                related_claims.push(claim_ids[ci].clone())
+            }
+        }
+        w_lit(mut b, "        <tr>\n          <td>")
+        b.push_u64(i)
+        w_lit(mut b, "</td>\n          <td>")
+        h_code(mut b, r.path)
+        w_lit(mut b, "</td>\n          <td>")
+        h_esc(mut b, r.kind)
+        w_lit(mut b, "</td>\n          <td class=\"status-verified\">committed</td>\n          <td>yes</td>\n          <td>")
+        b.push_u64(r.bytes)
+        w_lit(mut b, "</td>\n          <td class=\"mono\">")
+        h_esc(mut b, r.sha256)
+        w_lit(mut b, "</td>\n          <td>")
+        h_join(mut b, related_checks)
+        w_lit(mut b, "</td>\n          <td>")
+        h_join(mut b, related_claims)
+        w_lit(mut b, "</td>\n        </tr>\n")
+    }
+    w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n    <p>Records that are not committed carry no committed-byte properties; no zero values are invented for them.</p>\n    </details>\n  </section>\n\n")
+}
+
+fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    let node_ids: Vec<str> = ["target"]
+    for r in records.view_of() { node_ids.push("artifact:${r.path}") }
+    for line in lines.view_of() { node_ids.push("check:${line.id}") }
+    for fi in 0..findings.len() {
+        let (ci, within) = finding_owner_check(lines, findings, fi)
+        node_ids.push("finding:${lines[ci].id}:${within}")
+    }
+    for cid in claim_ids { node_ids.push("claim:${cid}") }
+    let lim_ids: [str; 6] = ["target-local-only", "no-deployment-verification", "no-accessibility-verification", "no-prose-quality-verification", "no-universal-reproducibility-claim", "omitted-projections-not-certified"]
+    for lim in lim_ids { node_ids.push("limitation:${lim}") }
+    w_lit(mut b, "  <section id=\"relationships\">\n    <h2>Relationships</h2>\n    <p>")
+    b.push_u64(node_ids.len())
+    w_lit(mut b, " nodes and ")
+    b.push_u64(edge_count_of(records, lines, findings))
+    w_lit(mut b, " edges, grouped by Touch Atlas edge kind. Every edge below is an exact Touch Atlas edge; nothing is inferred.</p>\n")
+    w_lit(mut b, "    <details>\n      <summary>Relationship nodes (")
+    b.push_u64(node_ids.len())
+    w_lit(mut b, ")</summary>\n      <ul class=\"plain\">\n")
+    for nid in node_ids.view_of() {
+        w_lit(mut b, "        <li>")
+        h_esc(mut b, nid)
+        w_lit(mut b, "</li>\n")
+    }
+    w_lit(mut b, "      </ul>\n    </details>\n")
+    let kinds: [str; 6] = ["target-owns-artifact", "artifact-subject-of-check", "artifact-supports-check", "check-reported-finding", "check-supports-claim", "claim-limited-by"]
+    let explains: [str; 6] = [
+        "The target includes this artifact inventory record.",
+        "The artifact is part of the check's declared subject scope.",
+        "The artifact is supporting evidence used by the check.",
+        "The finding was reported by this check.",
+        "The claim is bound to evidence from this check. This does not imply the check passed.",
+        "The limitation restricts the scope of this claim.",
+    ]
+    for gi in 0..6 {
+        let edges: Vec<str> = []
+        if gi == 0 {
+            for r in records.view_of() { edges.push("target\x01artifact:${r.path}") }
+        }
+        if gi == 1 {
+            for r in records.view_of() {
+                for line in lines.view_of() {
+                    if selected(r.kind, line.subj_statuses, line.subj_kinds) {
+                        edges.push("artifact:${r.path}\x01check:${line.id}")
+                    }
+                }
+            }
+        }
+        if gi == 2 {
+            for r in records.view_of() {
+                for line in lines.view_of() {
+                    if selected(r.kind, line.supp_statuses, line.supp_kinds) {
+                        edges.push("artifact:${r.path}\x01check:${line.id}")
+                    }
+                }
+            }
+        }
+        if gi == 3 {
+            for fi in 0..findings.len() {
+                let (ci, within) = finding_owner_check(lines, findings, fi)
+                edges.push("check:${lines[ci].id}\x01finding:${lines[ci].id}:${within}")
+            }
+        }
+        if gi == 4 {
+            for i in 0..3 { edges.push("check:${lines[i].id}\x01claim:${claim_ids[i]}") }
+        }
+        if gi == 5 {
+            for i in 0..3 {
+                for lim in limitation_ids_for(claim_ids[i]).view_of() {
+                    edges.push("claim:${claim_ids[i]}\x01limitation:${lim}")
+                }
+            }
+        }
+        w_lit(mut b, "    <details>\n      <summary>")
+        h_esc(mut b, kinds[gi])
+        w_lit(mut b, " (")
+        b.push_u64(edges.len())
+        w_lit(mut b, " edges)</summary>\n      <p class=\"edge-explain\">")
+        h_esc(mut b, explains[gi])
+        w_lit(mut b, "</p>\n")
+        if edges.is_empty() {
+            w_lit(mut b, "      <p class=\"empty\">No edges are present in this relationship group.</p>\n    </details>\n")
+            continue
+        }
+        w_lit(mut b, "      <ul class=\"plain\">\n")
+        for e in edges.view_of() {
+            let parts: Vec<str> = e.split("\x01")
+            w_lit(mut b, "        <li>")
+            h_esc(mut b, parts[0])
+            w_lit(mut b, " \u{2192} ")
+            h_esc(mut b, parts[1])
+            w_lit(mut b, "</li>\n")
+        }
+        w_lit(mut b, "      </ul>\n    </details>\n")
+    }
+    w_lit(mut b, "  </section>\n\n")
+}
+
+fn write_html_inputs(mut b: std.bytes.Bytes, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str) {
+    w_lit(mut b, "  <section id=\"inputs\">\n    <h2>Inputs</h2>\n    <p>The Proof Pack is derived exclusively from the exact committed bytes of the four evidence reports below; nothing is reread or re-derived from source, payload, or deployment state.</p>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>input</th><th>path</th><th>bytes</th><th>sha256</th><th>format</th><th>schema</th><th>target</th></tr>\n      </thead>\n      <tbody>\n")
+    let labels: [str; 4] = ["artifacts", "checks", "claims", "touches"]
+    let paths: [str; 4] = ["_boris/proof/artifacts.json", "_boris/proof/checks.json", "_boris/proof/claims.json", "_boris/proof/touches.json"]
+    let formats: [str; 4] = ["boris-publication-artifacts", "boris-publication-checks", "boris-publication-claims", "boris-publication-touches"]
+    let texts: [str; 4] = [artifacts_text.clone(), checks_text.clone(), claims_text.clone(), touches_text.clone()]
+    for i in 0..4 {
+        let bs: [u8] = texts[i]
+        w_lit(mut b, "        <tr><td>")
+        h_esc(mut b, labels[i])
+        w_lit(mut b, "</td><td>")
+        h_code(mut b, paths[i])
+        w_lit(mut b, "</td><td>")
+        b.push_u64(bs.len())
+        w_lit(mut b, "</td><td>")
+        h_code(mut b, sha256_hex(bs))
+        w_lit(mut b, "</td><td>")
+        h_code(mut b, formats[i])
+        w_lit(mut b, "</td><td>1</td><td>")
+        h_code(mut b, "default")
+        w_lit(mut b, "</td></tr>\n")
+    }
+    w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
+}

@@ -642,6 +642,9 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     let outcome: ProofOutcome = run_proof_checks(config.html_dir, records, pages, artifacts, search_json)?
     std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
+    std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
+    std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
+    std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
     if !config.quiet {
         for page in pages.view_of() {
             std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${page.route}")
