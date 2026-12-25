@@ -300,18 +300,93 @@ fn render_heading(level: u64, text: [u8], mut inlines: md.Inlines, mut out: std.
 pub fn render_boris_body(body: str) -> Option<str> {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let supported: bool = true
+    let list_stack: Vec<md.ListKind> = []
     md.parse_events(body, .Document) { batch, mut inlines =>
         for event in batch.events {
             match event {
                 .Heading { level, text } => {
                     render_heading(level, text.slice(batch.text), mut inlines, mut out, mut supported)
                 }
-                .Para { text, parent: .None } => {
-                    out.push_str("<p>")
-                    render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
-                    out.push_str("</p>\n")
+                .Para { text, parent } => {
+                    match parent {
+                        .Some(_) => {
+                            render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
+                        }
+                        .None => {
+                            out.push_str("<p>")
+                            render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
+                            out.push_str("</p>\n")
+                        }
+                    }
                 }
-                _ => { supported = false }
+                .Quote { .. } => {
+                    out.push_str("<blockquote>\n")
+                }
+                .EndQuote { .. } => {
+                    out.push_str("</blockquote>\n")
+                }
+                .Item { kind, task, .. } => {
+                    if list_stack.is_empty() || list_stack[list_stack.len() - 1] != kind {
+                        let is_ordered: bool = match kind { .Bullet => false, .Ordered { .. } => true }
+                        if is_ordered {
+                            out.push_str("<ol>\n")
+                        } else {
+                            out.push_str("<ul>\n")
+                        }
+                        list_stack.push(kind)
+                    }
+                    out.push_str("<li>")
+                    match task {
+                        .Checked => out.push_str("[x] "),
+                        .Unchecked => out.push_str("[ ] "),
+                        .None => {},
+                    }
+                }
+                .EndItem => {
+                    out.push_str("</li>\n")
+                }
+                .EndList { .. } => {
+                    // EndList closes the last item implicitly (no separate EndItem for final)
+                    out.push_str("</li>\n")
+                    if !list_stack.is_empty() {
+                        let kind: md.ListKind = list_stack.pop() catch { std.NotFound { .. } => md.ListKind.Bullet }
+                        let is_ordered: bool = match kind { .Bullet => false, .Ordered { .. } => true }
+                        if is_ordered { out.push_str("</ol>\n") } else { out.push_str("</ul>\n") }
+                    }
+                }
+                .Code { info, text } => {
+                    let info_s: str = std.text.from_utf8_lossy(info.slice(batch.text)).trim()
+                    let lang_end: u64 = 0
+                    let tbs: [u8] = info_s
+                    while lang_end < tbs.len() && !(tbs[lang_end] == 32 || tbs[lang_end] == 9) { lang_end += 1 }
+                    let lang: str = info_s[0..lang_end]
+                    out.push_str("<pre><code")
+                    if !lang.is_empty() {
+                        out.push_str(" class=\"language-")
+                        push_escaped(mut out, lang)
+                        out.push_byte(34)
+                    }
+                    out.push_byte(62)
+                    push_escaped(mut out, text.slice(batch.text))
+                    let body_bs: [u8] = text.slice(batch.text)
+                    if body_bs.len() > 0 && body_bs[body_bs.len() - 1] != 10 {
+                        out.push_byte(10)
+                    }
+                    out.push_str("</code></pre>\n")
+                }
+                .Raw { text } => {
+                    push_bytes(mut out, text.slice(batch.text))
+                    let raw_bs: [u8] = text.slice(batch.text)
+                    if raw_bs.len() > 0 && raw_bs[raw_bs.len() - 1] != 10 {
+                        out.push_byte(10)
+                    }
+                }
+                .Rule => {
+                    out.push_str("<hr>\n")
+                }
+                .Table { .. } => {
+                    supported = false
+                }
             }
         }
     }
