@@ -1,0 +1,78 @@
+namespace boris
+
+@derive(Copy, Eq)
+pub enum LayoutError {
+    MissingContentMarker
+    DuplicateContentMarker
+    UnknownLayoutMarker
+    UnsupportedLayoutMarker
+    InvalidUtf8
+}
+
+pub struct ContentLayout {
+    pub prefix: str
+    pub suffix: str
+}
+
+fn find_token(bytes: [u8], from: u64, token: str) -> Option<u64> {
+    let needle: [u8] = token
+    loop (at: u64 = from) {
+        if at + needle.len > bytes.len { return .None }
+        let matched: bool = true
+        for index in 0..needle.len {
+            if bytes[at + index] != needle[index] { matched = false }
+        }
+        if matched { return .Some(at) }
+        if at + needle.len == bytes.len { return .None }
+        continue(at + 1)
+    }
+}
+
+fn known_optional_marker(token: str) -> bool {
+    let markers: [str; 13] = ["{{nav}}", "{{breadcrumb}}", "{{title}}", "{{toc}}", "{{children}}", "{{metadata}}", "{{tags}}", "{{parent}}", "{{page-status}}", "{{relations}}", "{{backlinks}}", "{{footer}}", "{{head}}"]
+    for marker in markers {
+        if token == marker { return true }
+    }
+    token.starts_with("{{nav ") || token.starts_with("{{asset-url ")
+}
+
+pub fn parse_content_layout(raw: str) -> Result<ContentLayout, LayoutError> {
+    let bytes: [u8] = raw
+    let content_start: u64 = 0
+    let content_end: u64 = 0
+    let seen_content: bool = false
+    loop (at: u64 = 0) {
+        if at >= bytes.len { break }
+        let open: u64 = match find_token(bytes, at, "{{") {
+            .Some(found) => found,
+            .None => break,
+        }
+        let close: u64 = match find_token(bytes, open + 2, "}}") {
+            .Some(found) => found,
+            .None => return .Err(.UnknownLayoutMarker),
+        }
+        let token: str = raw[open..close + 2].clone()
+        if token != "{{content}}" {
+            if known_optional_marker(token) { return .Err(.UnsupportedLayoutMarker) }
+            return .Err(.UnknownLayoutMarker)
+        }
+        if seen_content { return .Err(.DuplicateContentMarker) }
+        seen_content = true
+        content_start = open
+        content_end = close + 2
+        continue(close + 2)
+    }
+    if !seen_content { return .Err(.MissingContentMarker) }
+    .Ok(ContentLayout {
+        prefix: raw[0..content_start].clone(),
+        suffix: raw[content_end..raw.len()].clone(),
+    })
+}
+
+pub fn splice_content(layout: ContentLayout, body: str) -> str {
+    "${layout.prefix}${body}${layout.suffix}"
+}
+
+pub fn html_route(page_id: str) -> str {
+    "${page_id}.html"
+}

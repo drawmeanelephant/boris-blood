@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential parity runner (M1, issues #2/#3/#4).
+"""Differential parity runner for graph/IR/check and explicit HTML slices.
 
 Compares two boris binaries on identical inputs in isolated temporary
 sites. The oracle is a reviewed Zig revision built from a clean export
@@ -37,8 +37,12 @@ COMMANDS = {
     "check-fail-draft": ["check", "--fail-on-draft"],
     "check-fail-stale": ["check", "--fail-on-stale"],
     "build": [],
+    "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
+    "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
 }
-M2_COMMANDS = [name for name in COMMANDS if name != "build"]
+HTML_COMMANDS = ["html", "html-nonquiet"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS]
+M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
 def corpus_cases(corpus):
@@ -103,6 +107,38 @@ def synthetic_cases():
     ]
 
 
+def html_cases(corpus):
+    fixture = os.path.join(corpus, "test/fixtures/html")
+    routes = ["dist/guides/note.html", "dist/index.html"]
+    def make(name, commands):
+        return {
+            "name": "html-" + name,
+            "content": os.path.join(fixture, "content"),
+            "layout": os.path.join(fixture, "layouts/main.html"),
+            "page_routes": routes,
+            "commands": commands,
+        }
+    cases = [make("explicit", ["html", "html-nonquiet"])]
+    for name, data in [
+        ("missing-marker", b"<html></html>\n"),
+        ("duplicate-marker", b"{{content}}\n{{content}}\n"),
+        ("unknown-marker", b"{{content}}\n{{wat}}\n"),
+        ("unclosed-marker", b"{{content}}\n{{"),
+        ("invalid-utf8", b"{{content}}\n\xff"),
+    ]:
+        case = make(name, ["html"])
+        case["layout"] = None
+        case["layout_bytes"] = data
+        cases.append(case)
+    missing = make("missing-file", ["html"])
+    missing["layout"] = None
+    cases.append(missing)
+    content = make("content-diagnostic", ["html"])
+    content["overrides"] = [("index.md", b"# Home\n\n[[missing]]\n")]
+    cases.append(content)
+    return cases
+
+
 def probe_case(blood_root):
     return {"name": "probe", "content": None,
             "probe_md": os.path.join(blood_root, "spike/probe.md")}
@@ -127,6 +163,16 @@ def assemble_site(dest, case, corpus):
         shutil.copyfile(case["content"], os.path.join(dest, "content", os.path.basename(case["content"])))
     shutil.copytree(os.path.join(corpus, "themes"), os.path.join(dest, "themes"))
     shutil.copytree(os.path.join(corpus, "static"), os.path.join(dest, "static"))
+    if case.get("layout"):
+        os.makedirs(os.path.join(dest, "layouts"))
+        shutil.copyfile(case["layout"], os.path.join(dest, "layouts/main.html"))
+    if "layout_bytes" in case:
+        os.makedirs(os.path.join(dest, "layouts"), exist_ok=True)
+        with open(os.path.join(dest, "layouts/main.html"), "wb") as f:
+            f.write(case["layout_bytes"])
+    for rel, data in case.get("overrides", []):
+        with open(os.path.join(dest, "content", rel), "wb") as f:
+            f.write(data)
     for target, rel in case.get("symlinks", []):
         os.symlink(target, os.path.join(dest, "content", rel))
 
@@ -165,7 +211,7 @@ def first_line_diff(a, b, label):
     return None
 
 
-def compare_results(oracle, cand):
+def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
     diffs = []
     if oracle["exit"] != cand["exit"]:
         diffs.append("exit: oracle=%d candidate=%d" % (oracle["exit"], cand["exit"]))
@@ -176,6 +222,15 @@ def compare_results(oracle, cand):
     if d:
         diffs.append(d)
     ot, ct = oracle["tree"], cand["tree"]
+    if case and case.get("page_routes"):
+        routes = set(case["page_routes"])
+        if strict_candidate_pages:
+            for p in sorted(set(ct) - routes):
+                if p.startswith("dist/"):
+                    diffs.append("tree: extra in candidate: " + p)
+                    break
+        ot = {p: value for p, value in ot.items() if p in routes}
+        ct = {p: value for p, value in ct.items() if p in routes}
     for p in sorted(set(ot) - set(ct)):
         diffs.append("tree: missing in candidate: " + p)
         break
@@ -207,11 +262,13 @@ def run_one(binary, case, corpus, cmd_name, work):
 def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
     failures = 0
     total = 0
-    selected = commands or list(COMMANDS)
-    unknown = set(selected) - set(COMMANDS)
+    requested = commands
+    unknown = set(requested or []) - set(COMMANDS)
     if unknown:
         raise ValueError("unknown commands: " + ", ".join(sorted(unknown)))
     for case in cases:
+        available = case.get("commands", DEFAULT_COMMANDS)
+        selected = [name for name in (requested or available) if name in available]
         for cmd in selected:
             total += 1
             td = tempfile.mkdtemp(prefix="parity-")
@@ -219,7 +276,7 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
             try:
                 o = run_one(oracle_bin, case, corpus, cmd, os.path.join(td, "o"))
                 c = run_one(cand_bin, case, corpus, cmd, os.path.join(td, "c"))
-                diffs = compare_results(o, c)
+                diffs = compare_results(o, c, case, oracle_bin != cand_bin)
                 tag = "PASS" if not diffs else "FAIL"
                 if diffs:
                     failures += 1
@@ -239,6 +296,7 @@ def self_test(oracle_bin, corpus, blood_root):
     ok = True
     cases = [c for c in corpus_cases(corpus) if c["name"] in ("fixtures-valid", "contract-valid")]
     cases.extend(c for c in synthetic_cases() if c["name"] == "inline-asides")
+    cases.extend(html_cases(corpus))
     cases.append(probe_case(blood_root))
     print("self-test 1: oracle vs oracle (must all pass)")
     fails = run_parity(oracle_bin, oracle_bin, corpus, cases)
@@ -251,6 +309,14 @@ def self_test(oracle_bin, corpus, blood_root):
     ok = ok and any(d.startswith("exit:") for d in compare_results(a, b2))
     b3 = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64, "extra.txt": "0" * 64}}
     ok = ok and any("extra" in d for d in compare_results(a, b3))
+    page_case = {"page_routes": ["dist/index.html"]}
+    a4 = dict(a)
+    a4["tree"] = {"dist/index.html": "0" * 64, "dist/_boris/proof/artifacts.json": "1" * 64}
+    b4 = dict(a4)
+    b4["tree"] = dict(a4["tree"])
+    b4["tree"]["dist/extra.html"] = "2" * 64
+    ok = ok and compare_results(a4, a4, page_case, False) == []
+    ok = ok and any("extra" in d for d in compare_results(a4, b4, page_case, True))
     print("self-test:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -274,7 +340,7 @@ def main():
         return self_test(args.oracle, args.corpus, blood_root)
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
-    cases = corpus_cases(args.corpus) + synthetic_cases() + [probe_case(blood_root)]
+    cases = corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) + [probe_case(blood_root)]
     if args.cases:
         want = set(args.cases.split(","))
         cases = [c for c in cases if c["name"] in want]

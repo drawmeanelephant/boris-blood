@@ -3,8 +3,11 @@
 [![CI](https://github.com/drawmeanelephant/boris-blood/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/drawmeanelephant/boris-blood/actions/workflows/ci.yml)
 
 An experimental Blood port of Boris, a graph-native publication compiler.
-The current CLI renders Markdown bodies. It does **not** yet validate a
-site, build a publication or replace Zig Boris.
+The CLI compiles deterministic graph/IR artifacts, validates content, and
+reports graph health. It also builds explicit content-only HTML layouts.
+Default themes, complete output trees, shared HTML preflight, and full
+Boris Markdown compatibility remain under M3; this is not yet a Zig Boris
+replacement.
 
 **Start here:** [pin the oracle and corpus](https://github.com/drawmeanelephant/boris-blood/issues/2)
 or [test renderer source ranges](https://github.com/drawmeanelephant/boris-blood/issues/12) in parallel.
@@ -25,6 +28,20 @@ From the repository root:
 
 Choose `plain`, `commonmark` or `gfm` (default). Omit the file to read stdin.
 Use trusted input only. The spike passes raw HTML through.
+
+## Compile and build
+
+    ./boris-blood validate --input content
+    ./boris-blood check --input content
+    ./boris-blood --input content --out ir --no-rag
+    ./boris-blood build --input content --html-dir dist --html-layout layouts/main.html --quiet
+
+The explicit HTML build currently accepts a layout with exactly one
+`{{content}}` marker and no other slots. Its EventStream renderer supports
+top-level headings and paragraphs with basic inline formatting; unsupported
+Markdown structures and known optional layout slots fail closed without
+publishing pages. Search, proof, navigation, theme, and asset outputs are
+not implemented yet.
 
 ## Contributing
 

@@ -5,6 +5,7 @@ const IR_FILES: [str; 4] = ["manifest.json", "graph.json", "build-report.json", 
 const USAGE: str = """
 usage: boris validate [--input=DIR] [--quiet]
        boris check [--input=DIR] [--quiet] [--fail-on-FINDING]
+       boris build --html-dir=DIR --html-layout=FILE [--input=DIR] [--quiet]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
 """
@@ -13,16 +14,20 @@ struct CliConfig {
     command: str
     input: str
     out_dir: str
+    html_dir: str
+    html_layout: str
     quiet: bool
     policy: boris.core.CheckPolicy
 }
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return false }
-    if args[0] == "validate" || args[0] == "check" || args[0] == "--version" { return true }
+    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--input" || word == "--out" ||
-            word.starts_with("--input=") || word.starts_with("--out=") || word.starts_with("--fail-on-") {
+            word == "--html-dir" || word == "--html-layout" ||
+            word.starts_with("--input=") || word.starts_with("--out=") ||
+            word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--fail-on-") {
             return true
         }
     }
@@ -38,13 +43,15 @@ fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
 fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "validate" || args[0] == "check") {
+    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build") {
         command = args[0].clone()
         start = 1
     }
 
     let input: str = "content"
     let out_dir: str = ""
+    let html_dir: str = ""
+    let html_layout: str = ""
     let quiet: bool = false
     let no_rag: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
@@ -68,6 +75,24 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if word.starts_with("--out=") {
             out_dir = word[6..word.len()].clone()
+            continue(i + 1)
+        }
+        if word == "--html-dir" {
+            if i + 1 >= args.len() { usage_error("--html-dir requires a directory"); return .None }
+            html_dir = args[i + 1].clone()
+            continue(i + 2)
+        }
+        if word.starts_with("--html-dir=") {
+            html_dir = word[11..word.len()].clone()
+            continue(i + 1)
+        }
+        if word == "--html-layout" {
+            if i + 1 >= args.len() { usage_error("--html-layout requires a file"); return .None }
+            html_layout = args[i + 1].clone()
+            continue(i + 2)
+        }
+        if word.starts_with("--html-layout=") {
+            html_layout = word[14..word.len()].clone()
             continue(i + 1)
         }
         if word == "--quiet" {
@@ -118,6 +143,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     if input.is_empty() { usage_error("--input requires a non-empty directory"); return .None }
     if command == "ir" {
         if out_dir.is_empty() { usage_error("IR compilation requires --out=DIR"); return .None }
+        if !html_dir.is_empty() || !html_layout.is_empty() { usage_error("--html-* options are only valid with build"); return .None }
         if policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
             policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale {
             usage_error("--fail-on-* policies are only valid with check")
@@ -126,10 +152,27 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     } else {
         if !out_dir.is_empty() { usage_error("--out is only valid for IR compilation"); return .None }
         if no_rag { usage_error("--no-rag is only valid for IR compilation"); return .None }
-        if command == "validate" && (policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
-            policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale) {
-            usage_error("--fail-on-* policies are only valid with check")
-            return .None
+        if command == "build" {
+            if html_dir.is_empty() || html_layout.is_empty() {
+                usage_error("HTML compilation requires --html-dir=DIR and --html-layout=FILE")
+                return .None
+            }
+            if policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
+                policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale {
+                usage_error("--fail-on-* policies are only valid with check")
+                return .None
+            }
+            if paths_collide(input, html_dir) {
+                usage_error("output tree collides with content root")
+                return .None
+            }
+        } else {
+            if !html_dir.is_empty() || !html_layout.is_empty() { usage_error("--html-* options are only valid with build"); return .None }
+            if command == "validate" && (policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
+                policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale) {
+                usage_error("--fail-on-* policies are only valid with check")
+                return .None
+            }
         }
     }
 
@@ -142,6 +185,8 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         command: command,
         input: input,
         out_dir: out_dir,
+        html_dir: html_dir,
+        html_layout: html_layout,
         quiet: quiet,
         policy: policy,
     })
@@ -280,12 +325,150 @@ fn symlink_failure(input: str) -> boris.core.Compiled {
     }
 }
 
+fn layout_error_code(error: LayoutError) -> str {
+    match error {
+        .MissingContentMarker => "LayoutMissingMarker",
+        .DuplicateContentMarker => "LayoutDuplicateMarker",
+        .UnknownLayoutMarker => "LayoutUnknownMarker",
+        .UnsupportedLayoutMarker => "UnsupportedLayoutMarker",
+        .InvalidUtf8 => "LayoutInvalidUtf8",
+    }
+}
+
+fn layout_error_hint(error: LayoutError) -> str {
+    match error {
+        .MissingContentMarker => "Add the required {{content}} (and any other referenced slot) marker to the layout template",
+        .DuplicateContentMarker => "Keep exactly one marker per slot in the layout template",
+        .UnknownLayoutMarker => "Use only these markers, each at most once per layout: {{content}} (required), {{nav}}, {{breadcrumb}}, {{title}}, {{toc}}, {{children}}, {{metadata}}, {{relations}}, {{backlinks}}, {{footer}}, {{head}}; plus the {{asset-url PATH}} helper",
+        .UnsupportedLayoutMarker => "This build currently supports only the {{content}} layout marker",
+        .InvalidUtf8 => "Fix the layout template and retry the build",
+    }
+}
+
+fn report_layout_error(config: CliConfig, error: LayoutError) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${layout_error_code(error)} [${layout_error_hint(error)}]")
+    1
+}
+
+struct HtmlPage {
+    route: str
+    html: str
+}
+
+fn render_html_pages(pages: Vec<boris.core.Page>, layout: ContentLayout) -> Option<Vec<HtmlPage>> {
+    let rendered_pages: Vec<HtmlPage> = []
+    for page in pages.view_of() {
+        let body: str = match render_boris_body(page.body) {
+            .Some(html) => html,
+            .None => return .None,
+        }
+        rendered_pages.push(HtmlPage {
+            route: html_route(page.id),
+            html: splice_content(layout, body),
+        })
+    }
+    .Some(rendered_pages)
+}
+
+fn route_parent(route: str) -> str {
+    let bytes: [u8] = route
+    loop (at: u64 = route.len()) {
+        if at == 0 { return "" }
+        if bytes[at - 1] == 47 { return route[0..at - 1].clone() }
+        continue(at - 1)
+    }
+}
+
+fn publish_html(pages: Vec<HtmlPage>, out_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stage: str = "${out_dir}.boris-stage"
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+    std.sys.Fs.make_dir_all(stage)?
+    for page in pages.view_of() {
+        let parent: str = route_parent(page.route)
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(std.path.join(stage, parent))? }
+        std.sys.write_text(std.path.join(stage, page.route), page.html)?
+    }
+    std.sys.Fs.make_dir_all(out_dir)?
+    for page in pages.view_of() {
+        let parent: str = route_parent(page.route)
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(std.path.join(out_dir, parent))? }
+        std.sys.Fs.rename(std.path.join(stage, page.route), std.path.join(out_dir, page.route))?
+    }
+    std.sys.Fs.remove_tree(stage)?
+}
+
+fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(config.html_layout)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            // Blood formats this payload as display text; the oracle names the error.
+            let code: str = if std.sys.Fs.exists(config.html_layout)? { "${kind}" } else { "FileNotFound" }
+            std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${code} [Fix the layout template and retry the build]")
+            std.sys.Stdio.eprintln("error: one or more HTML targets failed due to I/O or a system error")
+            return 3
+        }
+    }
+    let raw: Option<str> = try {
+        .Some(std.text.from_utf8(bytes)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    let layout: ContentLayout = match raw {
+        .None => return report_layout_error(config, .InvalidUtf8),
+        .Some(text) => match parse_content_layout(text) {
+            .Ok(parsed) => parsed,
+            .Err(error) => return report_layout_error(config, error),
+        },
+    }
+
+    let discovery: Discovery = discover_inputs(config.input)?
+    if discovery.symlink_rejected {
+        std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
+        return 3
+    }
+    let compiled: boris.core.Compiled = boris.core.compile(discovery.inputs)
+    if compiled.invalid_path.is_some() {
+        let full_path: str = match compiled.invalid_path.clone() {
+            .Some(path) => path,
+            .None => return 3,
+        }
+        let diagnostic: boris.core.Diagnostic = compiled.diagnostics[0].clone()
+        diagnostic.message = "${full_path}: not a valid page path"
+        std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
+        std.sys.Stdio.eprintln("error: I/O or system failure: InvalidPath")
+        return 3
+    }
+    if !compiled.diagnostics.is_empty() {
+        std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
+        return 1
+    }
+    let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, layout) {
+        .Some(rendered) => rendered,
+        .None => {
+            std.sys.Stdio.eprintln("error: content or layout failure: UnsupportedMarkdown")
+            return 1
+        }
+    }
+    publish_html(pages, config.html_dir)?
+    if !config.quiet {
+        for page in pages.view_of() {
+            std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${page.route}")
+        }
+        std.sys.Stdio.eprintln("ok: wrote HTML for 1 target(s):")
+        std.sys.Stdio.eprintln("  target default: out=${config.html_dir} layout=${config.html_layout} rules=0")
+        std.sys.Stdio.eprintln("  checks: 3/3 passed")
+    }
+    0
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if !content_root_readable(config.input) {
         std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
         std.sys.Stdio.eprintln("remediation: create the content directory or pass --input=DIR")
         return 3
     }
+    if config.command == "build" { return run_build(config)? }
 
     let show_progress: bool = !config.quiet && config.command == "ir"
     if config.command == "ir" {

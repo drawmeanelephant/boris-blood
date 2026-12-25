@@ -1,0 +1,81 @@
+namespace boris
+
+fn write_html_fixture(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let content: str = std.path.join(root, "content")
+    let layouts: str = std.path.join(root, "layouts")
+    std.sys.Fs.make_dir_all(std.path.join(content, "guides"))?
+    std.sys.Fs.make_dir_all(layouts)?
+    std.sys.write_text(std.path.join(content, "index.md"), "---\ntitle: Home\nstatus: published\n---\n\n# Home\n\nWelcome to the HTML fixture.\n")?
+    std.sys.write_text(std.path.join(content, "guides/note.md"), "---\ntitle: Note\nparent: index\nstatus: published\n---\n\n# Note\n\nA **nested** guide page (satellite of Home).\n")?
+    std.sys.write_text(std.path.join(layouts, "main.html"), "<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n")?
+}
+
+fn html_args(content: str, out: str, layout: str) -> Vec<str> {
+    ["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]
+}
+
+test "real CLI publishes exactly the two oracle HTML golden pages" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-golden")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        assert run_compiler(html_args(content, out, layout)) == 0
+        assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n\n</body>\n</html>\n"
+        assert std.sys.Fs.read_text(std.path.join(out, "guides/note.html"))? == "<!doctype html>\n<html>\n<body>\n<h1 id=\"note\">Note</h1>\n<p>A <strong>nested</strong> guide page (satellite of Home).</p>\n\n</body>\n</html>\n"
+        assert std.sys.Fs.list(out)?.len() == 2
+        assert std.sys.Fs.list(std.path.join(out, "guides"))?.len() == 1
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
+
+test "HTML content and layout failures publish nothing and allow retry" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-retry")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        std.sys.write_text(layout, "<html></html>\n")?
+        assert run_compiler(html_args(content, out, layout)) == 1
+        assert !std.sys.Fs.exists(out)?
+
+        std.sys.write_text(layout, "{{content}}\n")?
+        let index: str = std.path.join(content, "index.md")
+        std.sys.write_text(index, "# Home\n\n[[missing]]\n")?
+        assert run_compiler(html_args(content, out, layout)) == 1
+        assert !std.sys.Fs.exists(out)?
+
+        std.sys.write_text(index, "# Home\n")?
+        assert run_compiler(html_args(content, out, layout)) == 0
+        assert std.sys.Fs.exists(std.path.join(out, "index.html"))?
+
+        let unsupported_out: str = std.path.join(root, "unsupported-dist")
+        std.sys.write_text(index, "- unsupported\n")?
+        assert run_compiler(html_args(content, unsupported_out, layout)) == 1
+        assert !std.sys.Fs.exists(unsupported_out)?
+    }
+}
+
+test "HTML layout I/O and UTF-8 failures preserve the output boundary" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-layout-io")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        std.sys.Fs.write(layout, [255, 254])?
+        assert run_compiler(html_args(content, out, layout)) == 1
+        assert !std.sys.Fs.exists(out)?
+        std.sys.Fs.remove(layout)?
+        assert run_compiler(html_args(content, out, layout)) == 3
+        assert !std.sys.Fs.exists(out)?
+    }
+}
