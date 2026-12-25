@@ -275,6 +275,23 @@ def first_line_diff(a, b, label):
     return None
 
 
+def first_tree_line_diff(oracle, cand, path):
+    try:
+        if os.path.islink(os.path.join(oracle["root"], path)) or os.path.islink(os.path.join(cand["root"], path)):
+            return None
+        with open(os.path.join(oracle["root"], path), "rb") as f:
+            oracle_bytes = f.read()
+        with open(os.path.join(cand["root"], path), "rb") as f:
+            cand_bytes = f.read()
+        if b"\0" in oracle_bytes or b"\0" in cand_bytes:
+            return None
+        oracle_text = oracle_bytes.decode("utf-8")
+        cand_text = cand_bytes.decode("utf-8")
+    except (KeyError, OSError, UnicodeDecodeError):
+        return None
+    return first_line_diff(oracle_text, cand_text, "tree " + path)
+
+
 def compare_results(oracle, cand, case=None):
     diffs = []
     if case and case.get("preserve_tree"):
@@ -301,7 +318,9 @@ def compare_results(oracle, cand, case=None):
     for p in sorted(set(ot) & set(ct)):
         if ot[p] != ct[p]:
             diffs.append("tree: bytes differ: " + p)
-            break
+            d = first_tree_line_diff(oracle, cand, p)
+            if d:
+                diffs.append(d)
     return diffs
 
 
@@ -315,9 +334,10 @@ def run_one(binary, case, corpus, cmd_name, work):
         result = {"exit": proc.returncode,
                   "stdout": proc.stdout.decode("utf-8", "replace"),
                   "stderr": proc.stderr.decode("utf-8", "replace"),
-                  "tree": snapshot(site)}
+                  "tree": snapshot(site), "root": site}
     except subprocess.TimeoutExpired:
-        result = {"exit": -99, "stdout": "", "stderr": "<timeout>", "tree": snapshot(site)}
+        result = {"exit": -99, "stdout": "", "stderr": "<timeout>",
+                  "tree": snapshot(site), "root": site}
     if before is not None:
         result["before"] = before
     return result
@@ -379,6 +399,18 @@ def self_test(oracle_bin, corpus, blood_root):
     ok = ok and any(d.startswith("exit:") for d in compare_results(a, b2))
     b3 = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64, "extra.txt": "0" * 64}}
     ok = ok and any("extra" in d for d in compare_results(a, b3))
+    with tempfile.TemporaryDirectory(prefix="parity-self-test-") as td:
+        text_results = []
+        for label, text, digest in (("oracle", "same\noracle\n", "0" * 64),
+                                    ("candidate", "same\ncandidate\n", "1" * 64)):
+            root = os.path.join(td, label)
+            os.makedirs(root)
+            with open(os.path.join(root, "x.txt"), "w", encoding="utf-8") as f:
+                f.write(text)
+            text_results.append({"exit": 0, "stdout": "ok\n", "stderr": "",
+                                 "tree": {"x.txt": digest}, "root": root})
+        diagnostic = compare_results(text_results[0], text_results[1])
+        ok = ok and "tree x.txt line 2: oracle='oracle' candidate='candidate'" in diagnostic
     preserve_case = {"preserve_tree": True}
     unchanged = dict(a)
     unchanged["before"] = dict(a["tree"])
