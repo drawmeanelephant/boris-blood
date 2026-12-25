@@ -50,6 +50,25 @@ with the export. Fixture import into this repo is a separate reviewed
 change (see REPLACEMENT.md first work package); the runner reads the
 corpus from the export dir until then.
 
+## M3 validate preflight evidence (2026-12-24)
+
+Issue #15 increment on darwin-arm64 against the pinned oracle above:
+
+- 110/110 uncached Blood tests passed; `blood check` and `blood build` passed.
+  `blood lint` reported only the known `boris.core.KindCounts` and `md.Entities`
+  advisories.
+- 46/46 full `validate` comparisons passed, including repository content and
+  every pinned invalid input unit.
+- 8/8 targeted default/explicit/missing/bad-layout, wiki-fragment, and output
+  collision comparisons passed with before/after sentinel-tree preservation.
+- 9/9 explicit HTML comparisons passed.
+- Runner self-validation passed 83/83 oracle comparisons and mutation detection,
+  including identical unwanted writes during read-only validation.
+
+Local results are from macOS. Linux Blood and Parity CI passed on 2026-12-25;
+the macOS CI jobs were cancelled before starting. Default-theme publication
+and full Markdown rendering remain separate open work.
+
 ## M1 spike validate CI probe (issue #5)
 
 Evidence from 2026-12-25 on darwin-arm64:

@@ -114,9 +114,15 @@ jobs:
       - name: Parity runner self-test (required)
         run: python3 scripts/parity.py --self-test --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --corpus "$GITHUB_WORKSPACE/oracle-src"
       - name: M2 graph and IR parity (required)
-        run: python3 scripts/parity.py --m2 --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m2-parity-report.txt
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/parity.py --m2 --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m2-parity-report.txt
       - name: M3 explicit HTML slice (required)
-        run: python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m3-html-parity-report.txt
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m3-html-parity-report.txt
       - name: Full parity report (informational until M3)
         continue-on-error: true
         run: python3 scripts/parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee parity-report.txt

@@ -127,6 +127,10 @@ pub fn parse_layout_plan(raw: str) -> Result<LayoutPlan, LayoutError> {
     .Ok(LayoutPlan { segments: segments })
 }
 
+pub fn parse_validation_layout(raw: str) -> Result<LayoutPlan, LayoutError> {
+    parse_layout_plan(raw)
+}
+
 pub fn html_route(page_id: str) -> str {
     boris.core.html_output_path(page_id)
 }

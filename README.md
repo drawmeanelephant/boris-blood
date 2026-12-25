@@ -39,13 +39,18 @@ HTML build instead. Use trusted input only. The spike passes raw HTML through.
     ./boris-blood build --input content --html-dir dist --html-layout layouts/main.html --quiet
 
 Bare and flag-only HTML invocations default to `dist/` and
-`themes/boris/layouts/main.html`. The explicit HTML build currently accepts a
-layout with exactly one `{{content}}` marker and no other slots. Its EventStream
-renderer supports top-level headings and paragraphs, basic inline formatting,
-includes, and wiki links. Unsupported Markdown structures, a missing default
-theme, and known optional layout slots fail closed without publishing pages.
-Valid default-theme publication, search, proof, navigation, and asset outputs
-are not implemented yet.
+`themes/boris/layouts/main.html`. `validate` accepts the same `--html-dir` and
+`--html-layout` options, shares graph, include, layout, and wiki-fragment
+preflight with `build`, and never creates or changes output trees. Validation
+recognizes known optional slots in the shipped default theme.
+
+The explicit HTML build currently accepts a layout with exactly one
+`{{content}}` marker and no other slots. Its EventStream renderer supports
+top-level headings and paragraphs, heading attributes, basic inline formatting,
+includes, and wiki links. Unsupported Markdown structures and known optional
+layout slots fail closed during publication without publishing pages. Valid
+default-theme publication, search, proof, navigation, and asset outputs are not
+implemented yet.
 
 ## Contributing
 

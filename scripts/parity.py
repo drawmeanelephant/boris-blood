@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Differential parity runner for graph/IR/check and explicit HTML slices.
+"""Differential parity runner for graph/IR/check, validation, and HTML slices.
 
 Compares two boris binaries on identical inputs in isolated temporary
 sites. The oracle is a reviewed Zig revision built from a clean export
 (see docs/ORACLE.md); this runner never writes into either source tree.
 
 Per case and command it captures exit code, stdout, stderr, and the
-full output tree (relative paths + sha256). Any difference fails with
-the first differing item named. Inputs are copied byte-for-byte,
-including invalid UTF-8 fixtures.
+full output tree (relative paths + sha256). Read-only validation cases
+also compare before/after snapshots so identical unwanted writes fail.
+Any difference fails with the first differing item named. Inputs are
+copied byte-for-byte, including invalid UTF-8 fixtures.
 
 Usage:
   scripts/parity.py --oracle BIN --candidate BIN --corpus EXPORT_DIR
@@ -25,6 +26,8 @@ import tempfile
 COMMANDS = {
     "validate": ["validate"],
     "validate-quiet": ["validate", "--quiet"],
+    "validate-explicit": ["validate", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
+    "validate-collision": ["validate", "--html-dir", "content", "--quiet"],
     "ir": ["--out", "ir", "--no-rag"],
     "ir-quiet": ["--out", "ir", "--no-rag", "--quiet"],
     "check": ["check"],
@@ -42,8 +45,9 @@ COMMANDS = {
     "spike-validate": ["--flavor=gfm", "validate"],
 }
 HTML_COMMANDS = ["html", "html-nonquiet"]
+AUXILIARY_COMMANDS = ["validate-explicit", "validate-collision"]
 SPIKE_COMMANDS = ["spike-validate"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + SPIKE_COMMANDS]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -111,13 +115,11 @@ def synthetic_cases():
 
 def html_cases(corpus):
     fixture = os.path.join(corpus, "test/fixtures/html")
-    routes = ["dist/guides/note.html", "dist/index.html"]
     def make(name, commands):
         return {
             "name": "html-" + name,
             "content": os.path.join(fixture, "content"),
             "layout": os.path.join(fixture, "layouts/main.html"),
-            "page_routes": routes,
             "commands": commands,
         }
     cases = [make("explicit", ["html", "html-nonquiet"])]
@@ -138,6 +140,44 @@ def html_cases(corpus):
     content = make("content-diagnostic", ["html"])
     content["overrides"] = [("index.md", b"# Home\n\n[[missing]]\n")]
     cases.append(content)
+    return cases
+
+
+def validation_cases(corpus):
+    valid = os.path.join(corpus, "docs/contracts/fixtures/valid/content")
+    wiki_missing = os.path.join(corpus, "docs/contracts/fixtures/wiki-heading-missing/content")
+
+    def make(name, content=valid, commands=None):
+        return {
+            "name": "validate-" + name,
+            "content": content,
+            "commands": commands or ["validate"],
+            "preserve_tree": True,
+            "existing_files": [("dist/sentinel.txt", b"keep-me\n")],
+        }
+
+    missing = make("missing-layout")
+    missing["omit_themes"] = True
+    bad = make("bad-layout")
+    bad["default_layout_bytes"] = b"<html></html>\n"
+    missing_wiki_layout = make("wiki-missing-layout", content=wiki_missing)
+    missing_wiki_layout["omit_themes"] = True
+    explicit = make("explicit-layout", commands=["validate-explicit"])
+    explicit["layout"] = os.path.join(corpus, "test/fixtures/html/layouts/main.html")
+    collision = make("output-collision", commands=["validate-collision"])
+    cases = [
+        make("valid", commands=["validate", "validate-quiet"]),
+        missing,
+        bad,
+        make("wiki-missing", content=wiki_missing),
+        missing_wiki_layout,
+        explicit,
+        collision,
+    ]
+    invalid = os.path.join(corpus, "fixtures/content/invalid")
+    for entry in sorted(os.listdir(invalid)):
+        cases.append(make("invalid-" + entry.replace(".md", ""),
+                          content=os.path.join(invalid, entry)))
     return cases
 
 
@@ -173,8 +213,10 @@ def assemble_site(dest, case, corpus):
     else:
         os.makedirs(os.path.join(dest, "content"))
         shutil.copyfile(case["content"], os.path.join(dest, "content", os.path.basename(case["content"])))
-    shutil.copytree(os.path.join(corpus, "themes"), os.path.join(dest, "themes"))
-    shutil.copytree(os.path.join(corpus, "static"), os.path.join(dest, "static"))
+    if not case.get("omit_themes"):
+        shutil.copytree(os.path.join(corpus, "themes"), os.path.join(dest, "themes"))
+    if not case.get("omit_static"):
+        shutil.copytree(os.path.join(corpus, "static"), os.path.join(dest, "static"))
     if case.get("layout"):
         os.makedirs(os.path.join(dest, "layouts"))
         shutil.copyfile(case["layout"], os.path.join(dest, "layouts/main.html"))
@@ -182,11 +224,21 @@ def assemble_site(dest, case, corpus):
         os.makedirs(os.path.join(dest, "layouts"), exist_ok=True)
         with open(os.path.join(dest, "layouts/main.html"), "wb") as f:
             f.write(case["layout_bytes"])
+    if "default_layout_bytes" in case:
+        layout = os.path.join(dest, "themes/boris/layouts/main.html")
+        os.makedirs(os.path.dirname(layout), exist_ok=True)
+        with open(layout, "wb") as f:
+            f.write(case["default_layout_bytes"])
     for rel, data in case.get("overrides", []):
         with open(os.path.join(dest, "content", rel), "wb") as f:
             f.write(data)
     for target, rel in case.get("symlinks", []):
         os.symlink(target, os.path.join(dest, "content", rel))
+    for rel, data in case.get("existing_files", []):
+        path = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
 
 
 def snapshot(root):
@@ -223,8 +275,14 @@ def first_line_diff(a, b, label):
     return None
 
 
-def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
+def compare_results(oracle, cand, case=None):
     diffs = []
+    if case and case.get("preserve_tree"):
+        for label, result in (("oracle", oracle), ("candidate", cand)):
+            if "before" not in result:
+                diffs.append(label + " tree: missing before snapshot")
+            elif result["before"] != result["tree"]:
+                diffs.append(label + " tree changed during read-only command")
     if oracle["exit"] != cand["exit"]:
         diffs.append("exit: oracle=%d candidate=%d" % (oracle["exit"], cand["exit"]))
     d = first_line_diff(oracle["stdout"], cand["stdout"], "stdout")
@@ -234,15 +292,6 @@ def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
     if d:
         diffs.append(d)
     ot, ct = oracle["tree"], cand["tree"]
-    if case and case.get("page_routes"):
-        routes = set(case["page_routes"])
-        if strict_candidate_pages:
-            for p in sorted(set(ct) - routes):
-                if p.startswith("dist/"):
-                    diffs.append("tree: extra in candidate: " + p)
-                    break
-        ot = {p: value for p, value in ot.items() if p in routes}
-        ct = {p: value for p, value in ct.items() if p in routes}
     for p in sorted(set(ot) - set(ct)):
         diffs.append("tree: missing in candidate: " + p)
         break
@@ -259,6 +308,7 @@ def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
 def run_one(binary, case, corpus, cmd_name, work):
     site = os.path.join(work, "site")
     assemble_site(site, case, corpus)
+    before = snapshot(site) if case.get("preserve_tree") else None
     try:
         proc = subprocess.run([binary] + COMMANDS[cmd_name], cwd=site,
                               capture_output=True, timeout=120)
@@ -268,6 +318,8 @@ def run_one(binary, case, corpus, cmd_name, work):
                   "tree": snapshot(site)}
     except subprocess.TimeoutExpired:
         result = {"exit": -99, "stdout": "", "stderr": "<timeout>", "tree": snapshot(site)}
+    if before is not None:
+        result["before"] = before
     return result
 
 
@@ -290,7 +342,7 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
                 candidate_cmd = case.get("candidate_command", cmd)
                 o = run_one(oracle_bin, case, corpus, oracle_cmd, os.path.join(td, "o"))
                 c = run_one(cand_bin, case, corpus, candidate_cmd, os.path.join(td, "c"))
-                diffs = compare_results(o, c, case, oracle_bin != cand_bin)
+                diffs = compare_results(o, c, case)
                 tag = "PASS" if not diffs else "FAIL"
                 if diffs:
                     failures += 1
@@ -314,6 +366,7 @@ def self_test(oracle_bin, corpus, blood_root):
     cases = [c for c in corpus_cases(corpus) if c["name"] in ("fixtures-valid", "contract-valid")]
     cases.extend(c for c in synthetic_cases() if c["name"] == "inline-asides")
     cases.extend(html_cases(corpus))
+    cases.extend(validation_cases(corpus))
     cases.append(probe_case(blood_root))
     print("self-test 1: oracle vs oracle (must all pass)")
     fails = run_parity(oracle_bin, oracle_bin, corpus, cases)
@@ -326,14 +379,14 @@ def self_test(oracle_bin, corpus, blood_root):
     ok = ok and any(d.startswith("exit:") for d in compare_results(a, b2))
     b3 = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64, "extra.txt": "0" * 64}}
     ok = ok and any("extra" in d for d in compare_results(a, b3))
-    page_case = {"page_routes": ["dist/index.html"]}
-    a4 = dict(a)
-    a4["tree"] = {"dist/index.html": "0" * 64, "dist/_boris/proof/artifacts.json": "1" * 64}
-    b4 = dict(a4)
-    b4["tree"] = dict(a4["tree"])
-    b4["tree"]["dist/extra.html"] = "2" * 64
-    ok = ok and compare_results(a4, a4, page_case, False) == []
-    ok = ok and any("extra" in d for d in compare_results(a4, b4, page_case, True))
+    preserve_case = {"preserve_tree": True}
+    unchanged = dict(a)
+    unchanged["before"] = dict(a["tree"])
+    changed = dict(a)
+    changed["before"] = dict(a["tree"])
+    changed["tree"] = {"x.txt": "1" * 64}
+    ok = ok and compare_results(unchanged, unchanged, preserve_case) == []
+    ok = ok and any("tree changed" in d for d in compare_results(changed, changed, preserve_case))
     print("self-test:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -357,7 +410,8 @@ def main():
         return self_test(args.oracle, args.corpus, blood_root)
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
-    cases = corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) + [probe_case(blood_root)]
+    cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
+             validation_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:
