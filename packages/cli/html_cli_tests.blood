@@ -297,3 +297,49 @@ test "validate creates nothing and leaves existing output intact on success and 
         assert !std.sys.Fs.exists("${out}.boris-stage")?
     }
 }
+
+
+test "build stages complete tree: layout nav breadcrumb children, theme assets, content-local assets, no extras" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-complete-tree")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout_path: str = std.path.join(root, "themes/boris/layouts/main.html")
+        // content-local asset: image alongside page
+        std.sys.write_text(std.path.join(content, "logo.png"), "PNGFAKE")?
+        std.sys.Fs.make_dir_all(std.path.join(content, "guides"))?
+        std.sys.write_text(std.path.join(content, "guides/asset.txt"), "hello asset")?
+        // theme assets
+        let theme_assets: str = std.path.join(root, "themes/boris/assets")
+        std.sys.Fs.make_dir_all(theme_assets)?
+        std.sys.write_text(std.path.join(theme_assets, "style.css"), "body{}")?
+        // rich layout exercising slots
+        std.sys.Fs.make_dir_all(std.path.join(root, "themes/boris/layouts"))?
+        std.sys.write_text(layout_path, "<html><head>{{head}}</head><body>{{breadcrumb}}{{nav}}{{content}}{{children}}{{footer}}</body></html>")?
+        std.sys.write_text(std.path.join(root, "themes/boris/layouts/footer.html"), "<footer>foot</footer>")?
+        assert run_compiler(html_args(content, out, layout_path)) == 0
+        // content-local assets passthrough
+        assert std.sys.Fs.read_text(std.path.join(out, "logo.png"))? == "PNGFAKE"
+        assert std.sys.Fs.read_text(std.path.join(out, "guides/asset.txt"))? == "hello asset"
+        // includes not copied
+        assert !std.sys.Fs.exists(std.path.join(out, "includes"))?
+        // theme assets
+        assert std.sys.Fs.read_text(std.path.join(out, "assets/style.css"))? == "body{}"
+        // navigation/breadcrumb/children rendered via slots
+        let index_html: str = std.sys.Fs.read_text(std.path.join(out, "index.html"))?
+        assert index_html.contains("site-nav")
+        assert index_html.contains("Home")
+        // proof pack present, no extra stage dir
+        assert std.sys.Fs.exists(std.path.join(out, "_boris/proof/artifacts.json"))?
+        assert std.sys.Fs.exists(std.path.join(out, "_boris/search/search-index.json"))?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+        // second run from modified output (stale file should be removed)
+        std.sys.write_text(std.path.join(out, "stale.html"), "stale")?
+        assert run_compiler(html_args(content, out, layout_path)) == 0
+        assert !std.sys.Fs.exists(std.path.join(out, "stale.html"))?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
