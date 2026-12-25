@@ -368,6 +368,7 @@ fn report_layout_error(config: CliConfig, error: LayoutError) -> u8 needs { std.
 }
 
 struct HtmlPage {
+    source_path: str
     route: str
     html: str
 }
@@ -380,7 +381,8 @@ enum HtmlRenderFailure {
 fn render_html_pages(
     pages: Vec<boris.core.Page>,
     sources: Vec<boris.core.SourceInput>,
-    layout: ContentLayout,
+    layout: LayoutPlan,
+    footer: str,
 ) -> Result<Vec<HtmlPage>, HtmlRenderFailure> {
     let plans: Vec<boris.core.WikiPlan> = []
     let bootstrap_bodies: Vec<str> = []
@@ -425,10 +427,12 @@ fn render_html_pages(
             .None => return .Err(.UnsupportedMarkdown),
         }
         rendered_pages.push(HtmlPage {
+            source_path: pages[index].source_path.clone(),
             route: html_route(pages[index].id),
-            html: splice_content(layout, body),
+            html: render_plan(layout, build_slot_values(pages, index, body, footer, layout)),
         })
     }
+    rendered_pages.sort_by(|a: HtmlPage, b: HtmlPage| -> Ordering { boris.core.cmp_str(a.source_path, b.source_path) })
     .Ok(rendered_pages)
 }
 
@@ -457,6 +461,35 @@ fn publish_html(pages: Vec<HtmlPage>, out_dir: str) needs { std.sys.Fs } fails {
         std.sys.Fs.rename(std.path.join(stage, page.route), std.path.join(out_dir, page.route))?
     }
     std.sys.Fs.remove_tree(stage)?
+}
+
+fn theme_footer_path(layout_path: str) -> str {
+    let bytes: [u8] = layout_path
+    let last1: u64 = 999999999
+    let at1: u64 = last1
+    loop (at: u64 = bytes.len()) {
+        if at == 0 { return "" }
+        if bytes[at - 1] == 47 {
+            if at1 == last1 { at1 = at - 1; continue(at - 1) }
+            return "${layout_path[0..at - 1]}/footer.html"
+        }
+        continue(at - 1)
+    }
+}
+
+fn load_theme_footer(layout_path: str) -> Option<str> needs { std.sys.Fs } {
+    let path: str = theme_footer_path(layout_path)
+    if path.is_empty() { return .Some("") }
+    let found: bool = try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => return .Some(""),
+    }
+    if !found { return .Some("") }
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => return .Some(""),
+    }
+    try { .Some(std.text.from_utf8(bytes)?) } catch {
+        std.Malformed { .. } => .None,
+    }
 }
 
 fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -502,15 +535,19 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     } catch {
         std.Malformed { .. } => .None
     }
-    let layout: ContentLayout = match raw {
+    let layout: LayoutPlan = match raw {
         .None => return report_layout_error(config, .InvalidUtf8),
-        .Some(text) => match parse_content_layout(text) {
+        .Some(text) => match parse_layout_plan(text) {
             .Ok(parsed) => parsed,
             .Err(error) => return report_layout_error(config, error),
         },
     }
+    let footer: str = match load_theme_footer(config.html_layout) {
+        .Some(f) => f,
+        .None => return report_layout_error(config, .InvalidUtf8),
+    }
 
-    let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, compiled.sources, layout) {
+    let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, compiled.sources, layout, footer) {
         .Ok(rendered) => rendered,
         .Err(.Diagnostics(diagnostics)) => {
             std.sys.Stdio.write_err_bytes(diagnostics_text(diagnostics))?
