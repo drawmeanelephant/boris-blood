@@ -562,14 +562,25 @@ fn duplicate_id_findings(page: HtmlPage) -> Vec<Finding> {
 pub struct ProofOutcome {
     pub checks_json: str
     pub verdict: str
+    pub claims_json: str
 }
 
 struct CheckLine {
     id: str
     status: str
+    coverage: str
+    eligible: u64
+    checked: u64
+    findings_count: u64
     errors: u64
     warnings: u64
     infos: u64
+    subject_digest: str
+    supporting_digest: str
+    subj_statuses: Vec<str>
+    subj_kinds: Vec<str>
+    supp_statuses: Vec<str>
+    supp_kinds: Vec<str>
 }
 
 pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search_json: str) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -647,16 +658,19 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
     let search_digest: str = scope_digest(records, committed, search_kinds)
     let empty_d: str = empty_digest()
 
+    let html_coverage_v: str = "complete"
+    let search_coverage_v: str = "complete"
     let lines: Vec<CheckLine> = [
-        CheckLine { id: "artifact-integrity", status: integrity_status.clone(), errors: count_sev(findings, 0, integrity_count, "error"), warnings: count_sev(findings, 0, integrity_count, "warning"), infos: count_sev(findings, 0, integrity_count, "info") },
-        CheckLine { id: "rendered-html", status: html_status.clone(), errors: count_sev(findings, html_offset, html_count, "error"), warnings: count_sev(findings, html_offset, html_count, "warning"), infos: count_sev(findings, html_offset, html_count, "info") },
-        CheckLine { id: "rendered-search", status: search_status.clone(), errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info") },
+        CheckLine { id: "artifact-integrity", status: integrity_status.clone(), coverage: integrity_coverage.clone(), eligible: records.len(), checked: checked_count, findings_count: integrity_count, errors: count_sev(findings, 0, integrity_count, "error"), warnings: count_sev(findings, 0, integrity_count, "warning"), infos: count_sev(findings, 0, integrity_count, "info"), subject_digest: all_digest.clone(), supporting_digest: empty_d.clone(), subj_statuses: ["committed"], subj_kinds: [], supp_statuses: [], supp_kinds: [] },
+        CheckLine { id: "rendered-html", status: html_status.clone(), coverage: html_coverage_v, eligible: pages.len(), checked: pages.len(), findings_count: html_count, errors: count_sev(findings, html_offset, html_count, "error"), warnings: count_sev(findings, html_offset, html_count, "warning"), infos: count_sev(findings, html_offset, html_count, "info"), subject_digest: html_digest.clone(), supporting_digest: all_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["html-page"], supp_statuses: ["committed"], supp_kinds: [] },
+        CheckLine { id: "rendered-search", status: search_status.clone(), coverage: search_coverage_v, eligible: 1, checked: 1, findings_count: search_count, errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info"), subject_digest: search_digest.clone(), supporting_digest: html_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["rendered-search"], supp_statuses: ["committed"], supp_kinds: ["html-page"] },
     ]
 
     let checks_text: str = checks_json(records, artifacts_text, lines, findings,
         integrity_coverage, all_digest, html_digest, search_digest, empty_d, records.len(), checked_count, html_count, search_count, pages.len(), integrity_count, search_offset, written_search, search_json)
     let verdict: str = verdict_line(lines)
-    ProofOutcome { checks_json: checks_text, verdict: verdict }
+    let claims_text: str = claims_json(records, artifacts_text, checks_text, lines, findings.len())
+    ProofOutcome { checks_json: checks_text, verdict: verdict, claims_json: claims_text }
 }
 
 fn count_sev(findings: Vec<Finding>, offset: u64, count: u64, severity: str) -> u64 {
@@ -767,3 +781,119 @@ fn verdict_line(lines: Vec<CheckLine>) -> str {
     "${head} — ${std.text.join(failing, "; ")} — ${tail}"
 }
 
+fn claim_for(line: CheckLine) -> (str, str, str) {
+    if line.status == "passed" { return ("verified", "", "") }
+    if line.status == "failed" { return ("failed", "check-failed", "") }
+    if line.status == "incomplete" { return ("not-verified", "check-incomplete", "") }
+    ("not-verified", "check-not-applicable", "")
+}
+
+fn limitation_ids_for(claim_id: str) -> Vec<str> {
+    let ids: Vec<str> = ["target-local-only", "no-deployment-verification", "no-accessibility-verification", "no-prose-quality-verification", "no-universal-reproducibility-claim"]
+    if claim_id == "rendered-search-matches-selected-html" { ids.push("omitted-projections-not-certified") }
+    ids
+}
+
+fn claims_json(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, lines: Vec<CheckLine>, finding_count: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let abs: [u8] = artifacts_text
+    let cbs: [u8] = checks_text
+    let checks_sha: str = sha256_hex(cbs)
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-claims\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
+    b.push_u64(abs.len())
+    w_lit(mut b, ",\n    \"sha256\": ")
+    w_json_str_p(mut b, sha256_hex(abs))
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"artifact_count\": ")
+    b.push_u64(records.len())
+    w_lit(mut b, "\n  },\n  \"publication_checks\": {\n    \"path\": \"_boris/proof/checks.json\",\n    \"bytes\": ")
+    b.push_u64(cbs.len())
+    w_lit(mut b, ",\n    \"sha256\": ")
+    w_json_str_p(mut b, checks_sha.clone())
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-checks\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"check_count\": 3,\n    \"finding_count\": ")
+    b.push_u64(finding_count)
+    w_lit(mut b, "\n  },\n  \"claims\": [")
+    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    let statements: [str; 3] = [
+        "Every committed artifact record selected by the artifact-integrity check was inspected and matched its declared byte count and SHA-256 digest.",
+        "Every committed HTML page selected by the rendered-html check completed the declared structural, route, fragment, and duplicate-ID audit within that check's scope.",
+        "The single selected rendered-search artifact matched the committed HTML page set and derived rendered-search content inspected by the rendered-search check.",
+    ]
+    for i in 0..3 {
+        let line: CheckLine = lines[i]
+        let (status, reason, _) = claim_for(line.clone())
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"id\": ")
+        w_json_str_p(mut b, claim_ids[i])
+        w_lit(mut b, ",\n      \"statement\": ")
+        w_json_str_p(mut b, statements[i])
+        w_lit(mut b, ",\n      \"status\": ")
+        w_json_str_p(mut b, status)
+        w_lit(mut b, ",\n      \"evidence\": {\n        \"check_id\": ")
+        w_json_str_p(mut b, line.id)
+        w_lit(mut b, ",\n        \"check_status\": ")
+        w_json_str_p(mut b, line.status)
+        w_lit(mut b, ",\n        \"coverage\": ")
+        w_json_str_p(mut b, line.coverage)
+        w_lit(mut b, ",\n        \"counts\": {\"eligible\": ")
+        b.push_u64(line.eligible)
+        w_lit(mut b, ", \"checked\": ")
+        b.push_u64(line.checked)
+        w_lit(mut b, ", \"findings\": ")
+        b.push_u64(line.findings_count)
+        w_lit(mut b, "},\n        \"subject_sha256\": ")
+        w_json_str_p(mut b, line.subject_digest)
+        w_lit(mut b, ",\n        \"supporting_sha256\": ")
+        w_json_str_p(mut b, line.supporting_digest)
+        w_lit(mut b, ",\n        \"checks_report_sha256\": ")
+        w_json_str_p(mut b, checks_sha)
+        w_lit(mut b, ",\n        \"reason\": ")
+        if reason.is_empty() { w_lit(mut b, "null") } else { w_json_str_p(mut b, reason) }
+        w_lit(mut b, "\n      },\n      \"scope\": {\n        \"subject_statuses\": ")
+        w_json_str_array(mut b, line.subj_statuses)
+        w_lit(mut b, ",\n        \"subject_kinds\": ")
+        w_json_str_array(mut b, line.subj_kinds)
+        w_lit(mut b, ",\n        \"supporting_statuses\": ")
+        w_json_str_array(mut b, line.supp_statuses)
+        w_lit(mut b, ",\n        \"supporting_kinds\": ")
+        w_json_str_array(mut b, line.supp_kinds)
+        w_lit(mut b, "\n      },\n      \"limitation_ids\": ")
+        w_json_str_array(mut b, limitation_ids_for(claim_ids[i]))
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ],\n  \"limitations\": [")
+    let lim_ids: [str; 6] = ["target-local-only", "no-deployment-verification", "no-accessibility-verification", "no-prose-quality-verification", "no-universal-reproducibility-claim", "omitted-projections-not-certified"]
+    let lim_statements: [str; 6] = [
+        "These claims describe one selected local HTML target after its commit and say nothing about any other target or environment.",
+        "No deployment was performed or verified; local generation cannot verify deployed behavior.",
+        "No accessibility audit was performed for any page or artifact in this target.",
+        "No prose, writing, or documentation-quality judgment was made.",
+        "Deterministic bytes on one recorded environment are not universal reproducibility.",
+        "An omitted or unselected projection remains explicitly unverified and is not certified by this report.",
+    ]
+    let lim_sources: [str; 6] = [
+        "docs/contracts/publication-checks.md#authority-and-transaction-boundary",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#projections",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#verification-vocabulary-and-claims",
+        "docs/contracts/publication-model.md#the-conductor-rule",
+    ]
+    for i in 0..6 {
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"id\": ")
+        w_json_str_p(mut b, lim_ids[i])
+        w_lit(mut b, ",\n      \"statement\": ")
+        w_json_str_p(mut b, lim_statements[i])
+        w_lit(mut b, ",\n      \"applies_to_claims\": ")
+        if i < 5 {
+            w_json_str_array(mut b, ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"])
+        } else {
+            w_json_str_array(mut b, ["rendered-search-matches-selected-html"])
+        }
+        w_lit(mut b, ",\n      \"source\": ")
+        w_json_str_p(mut b, lim_sources[i])
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
