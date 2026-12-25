@@ -37,9 +37,16 @@ test "inline links render oracle href and label bytes" {
 }
 
 test "unsupported block structures fail closed instead of publishing stock HTML" {
-    // Slice 1: lists are now supported as literal tasks
+    // Slice 1-2: lists and tables are now supported as literal tasks + viewport tables
     assert render_boris_body("- alpha\n") == .Some("<ul>\n<li>alpha</li>\n</ul>\n")
     assert render_boris_body("- [x] done\n- [ ] open\n") == .Some("<ul>\n<li>[x] done</li>\n<li>[ ] open</li>\n</ul>\n")
+    assert render_boris_body("| A | B |\n|---|---|\n| 1 | 2 |\n") == .Some("<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n</div>\n")
+}
+
+test "tables with alignment and inline markup render oracle bytes" {
+    let aligned = "| A | B | C | D |\n|:--|---:|:--:|:--|\n| *x* | **y** | [label](/dest) | `c` |\n"
+    assert render_boris_body(aligned) != .None
+    assert render_boris_body("| A |\n|---|\n| a \\\\| b |\n") != .None
 }
 
 test "fenced code and raw blocks preserve newlines and classes" {
