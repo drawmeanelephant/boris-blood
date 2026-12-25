@@ -1,0 +1,769 @@
+/// Publication proof (port of Zig artifact_inventory + publication_checks
+/// for the default HTML target): artifact inventory, integrity,
+/// rendered-html duplicate-id, and rendered-search checks, plus the
+/// checks.json report and verdict line.
+namespace boris
+
+pub struct Dims {
+    pub width: u64
+    pub height: u64
+}
+
+pub struct ArtifactRecord {
+    pub path: str
+    pub kind: str
+    pub producer: str
+    pub bytes: u64
+    pub sha256: str
+    pub format_version: Option<str>
+    pub dims: Option<Dims>
+    pub semantics: Option<str>
+    pub advertised: Option<bool>
+}
+
+pub struct ThemeAsset {
+    pub rel_path: str
+    pub bytes: Vec<u8>
+}
+
+pub struct Loc {
+    pub path: str
+    pub line: u64
+    pub col: u64
+}
+
+pub struct Finding {
+    pub code: str
+    pub domain: str
+    pub severity: str
+    pub confidence: str
+    pub owner: str
+    pub subject_kind: str
+    pub subject_id: str
+    pub subject_target: Option<str>
+    pub source_location: Option<Loc>
+    pub output_location: Option<Loc>
+    pub configuration_location: Option<Loc>
+    pub observed: str
+    pub expected: str
+    pub related: Vec<str>
+    pub remediation: str
+    pub fixability: str
+}
+
+pub fn sha256_hex(data: [u8]) -> str {
+    let digest: [u8; 32] = std.crypto.sha256(data)
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for byte in digest {
+        let hi: u8 = byte / 16
+        let lo: u8 = byte % 16
+        b.push_byte(if hi < 10 { 48 + hi } else { 87 + hi })
+        b.push_byte(if lo < 10 { 48 + lo } else { 87 + lo })
+    }
+    finish(mut b)
+}
+
+fn be32_at(bytes: [u8], at: u64) -> u64 {
+    (bytes[at].to_u64() * 16777216) + (bytes[at + 1].to_u64() * 65536) + (bytes[at + 2].to_u64() * 256) + bytes[at + 3].to_u64()
+}
+
+fn be16_at(bytes: [u8], at: u64) -> u64 {
+    (bytes[at].to_u64() * 256) + bytes[at + 1].to_u64()
+}
+
+fn le16_at(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() + (bytes[at + 1].to_u64() * 256)
+}
+
+fn le32_at(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() + (bytes[at + 1].to_u64() * 256) + (bytes[at + 2].to_u64() * 65536) + (bytes[at + 3].to_u64() * 16777216)
+}
+
+fn sanitize_dims(width: u64, height: u64) -> Option<Dims> {
+    if width == 0 || height == 0 { return .None }
+    .Some(Dims { width: width, height: height })
+}
+
+fn starts_with_bytes(bytes: [u8], prefix: str) -> bool {
+    let pb: [u8] = prefix
+    if bytes.len < pb.len() { return false }
+    for i in 0..pb.len() {
+        if bytes[i] != pb[i] { return false }
+    }
+    true
+}
+
+fn slice_eq(bytes: [u8], at: u64, text: str) -> bool {
+    let tb: [u8] = text
+    if at + tb.len > bytes.len { return false }
+    for i in 0..tb.len() {
+        if bytes[at + i] != tb[i] { return false }
+    }
+    true
+}
+
+fn dims_png(bytes: [u8]) -> Option<Dims> {
+    if bytes.len < 24 { return .None }
+    let sig: [u8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    for i in 0..8 {
+        if bytes[i] != sig[i] { return .None }
+    }
+    if !slice_eq(bytes, 12, "IHDR") { return .None }
+    sanitize_dims(be32_at(bytes, 16), be32_at(bytes, 20))
+}
+
+fn dims_gif(bytes: [u8]) -> Option<Dims> {
+    if bytes.len < 10 { return .None }
+    if !starts_with_bytes(bytes, "GIF87a") && !starts_with_bytes(bytes, "GIF89a") { return .None }
+    sanitize_dims(le16_at(bytes, 6), le16_at(bytes, 8))
+}
+
+fn dims_jpeg(bytes: [u8]) -> Option<Dims> {
+    if bytes.len < 4 || bytes[0] != 255 || bytes[1] != 216 { return .None }
+    loop (i: u64 = 2) {
+        if i + 4 > bytes.len { return .None }
+        if bytes[i] != 255 { return .None }
+        let at: u64 = i
+        while at < bytes.len && bytes[at] == 255 { at += 1 }
+        if at >= bytes.len { return .None }
+        let marker: u8 = bytes[at]
+        if marker == 217 || marker == 218 { return .None }
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            if at + 8 > bytes.len { return .None }
+            return sanitize_dims(be16_at(bytes, at + 6), be16_at(bytes, at + 4))
+        }
+        if at + 3 > bytes.len { return .None }
+        let seg_len: u64 = be16_at(bytes, at + 1)
+        if seg_len < 2 { return .None }
+        continue(at + 1 + seg_len)
+    }
+}
+
+fn dims_webp(bytes: [u8]) -> Option<Dims> {
+    if bytes.len < 20 { return .None }
+    if !starts_with_bytes(bytes, "RIFF") || !slice_eq(bytes, 8, "WEBP") { return .None }
+    let chunk_size: u64 = le32_at(bytes, 16)
+    if 20 + chunk_size > bytes.len { return .None }
+    if slice_eq(bytes, 12, "VP8 ") {
+        if chunk_size < 10 { return .None }
+        if bytes[23] != 157 || bytes[24] != 1 || bytes[25] != 42 { return .None }
+        let w: u64 = (bytes[26].to_u64() | (bytes[27].to_u64() * 256)) & 16383
+        let h: u64 = (bytes[28].to_u64() | (bytes[29].to_u64() * 256)) & 16383
+        return sanitize_dims(w, h)
+    }
+    if slice_eq(bytes, 12, "VP8L") {
+        if chunk_size < 5 || bytes[20] != 47 { return .None }
+        let w: u64 = (bytes[21].to_u64() | ((bytes[22].to_u64() & 63) * 256)) + 1
+        let h: u64 = (((bytes[22].to_u64() & 192) / 64) | (bytes[23].to_u64() * 4) | ((bytes[24].to_u64() & 15) * 1024)) + 1
+        return sanitize_dims(w, h)
+    }
+    if slice_eq(bytes, 12, "VP8X") {
+        if chunk_size < 10 { return .None }
+        let w: u64 = (bytes[24].to_u64() | (bytes[25].to_u64() * 256) | (bytes[26].to_u64() * 65536)) + 1
+        let h: u64 = (bytes[27].to_u64() | (bytes[28].to_u64() * 256) | (bytes[29].to_u64() * 65536)) + 1
+        return sanitize_dims(w, h)
+    }
+    .None
+}
+
+fn dims_bmp(bytes: [u8]) -> Option<Dims> {
+    if bytes.len < 26 || !starts_with_bytes(bytes, "BM") { return .None }
+    let w: u64 = le32_at(bytes, 18)
+    let h_raw: u64 = le32_at(bytes, 22)
+    let h: u64 = if h_raw > 2147483647 { 4294967296 - h_raw } else { h_raw }
+    sanitize_dims(w, h)
+}
+
+fn numeric_attr_value(tag: str, attr: str) -> Option<u64> {
+    let value: str = match attr_find(tag, attr) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let bs: [u8] = value
+    let end: u64 = boris.core.digit_run_end(bs, 0)
+    if end == 0 { return .None }
+    let rest_at: u64 = end
+    if rest_at < bs.len() && bs[rest_at] == 46 {
+        rest_at += 1
+        while rest_at < bs.len() && bs[rest_at] >= 48 && bs[rest_at] <= 57 { rest_at += 1 }
+    }
+    let rest: str = value[rest_at..value.len()]
+    if !(rest.is_empty() || rest == "px") { return .None }
+    try { .Some(std.num.parse_u64(value[0..end])?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+fn dims_svg(bytes: [u8]) -> Option<Dims> {
+    let text: str = std.text.from_utf8_lossy(bytes)
+    let tag_at: u64 = match find_sub(bytes, 0, "<svg") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let tbs: [u8] = text
+    let _ = tbs
+    let start: u64 = tag_at
+    let end: u64 = match find_sub(bytes, start, ">") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let open_tag: str = text[start..end]
+    let w: Option<u64> = numeric_attr_value(open_tag, "width")
+    let h: Option<u64> = numeric_attr_value(open_tag, "height")
+    match w {
+        .Some(wv) => match h {
+            .Some(hv) => return sanitize_dims(wv, hv),
+            .None => {}
+        },
+        .None => {}
+    }
+    let vb: str = match attr_find(open_tag, "viewBox") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let nums: Vec<u64> = []
+    let vbs: [u8] = vb
+    let at: u64 = 0
+    loop (at: u64 = 0) {
+        while at < vbs.len() && is_space_byte(vbs[at]) { at += 1 }
+        if at >= vbs.len() { break }
+        let end_num: u64 = boris.core.digit_run_end(vbs, at)
+        if end_num == at { return .None }
+        let frac_end: u64 = end_num
+        if frac_end < vbs.len() && vbs[frac_end] == 46 {
+            frac_end += 1
+            while frac_end < vbs.len() && vbs[frac_end] >= 48 && vbs[frac_end] <= 57 { frac_end += 1 }
+        }
+        let n: u64 = try { std.num.parse_u64(vb[at..end_num])? } catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+        nums.push(n)
+        at = frac_end
+        continue(at)
+    }
+    let _ = at
+    if nums.len() != 4 { return .None }
+    if nums[0] > 4294967295 - nums[2] || nums[1] > 4294967295 - nums[3] { return .None }
+    sanitize_dims(nums[2], nums[3])
+}
+
+fn lower_str(s: str) -> str {
+    let bs: [u8] = s
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for c in bs {
+        b.push_byte(if c >= 65 && c <= 90 { c + 32 } else { c })
+    }
+    finish(mut b)
+}
+
+pub fn image_dimensions(path: str, bytes: [u8]) -> Option<Dims> {
+    let lower: str = lower_str(path)
+    if lower.ends_with(".png") { return dims_png(bytes) }
+    if lower.ends_with(".gif") { return dims_gif(bytes) }
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { return dims_jpeg(bytes) }
+    if lower.ends_with(".webp") { return dims_webp(bytes) }
+    if lower.ends_with(".bmp") { return dims_bmp(bytes) }
+    if lower.ends_with(".svg") { return dims_svg(bytes) }
+    .None
+}
+
+fn jesc(mut b: std.bytes.Bytes, s: str) {
+    let bs: [u8] = s
+    let hex: str = "0123456789abcdef"
+    for c in bs {
+        if c == 34 { w_lit(mut b, "\\\"") }
+        else if c == 92 { w_lit(mut b, "\\\\") }
+        else if c == 10 { w_lit(mut b, "\\n") }
+        else if c == 13 { w_lit(mut b, "\\r") }
+        else if c == 9 { w_lit(mut b, "\\t") }
+        else if c < 32 {
+            w_lit(mut b, "\\u00")
+            let hi: u64 = (c / 16).to_u64()
+            let lo: u64 = (c % 16).to_u64()
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else {
+            b.push_byte(c)
+        }
+    }
+}
+
+fn w_json_str_p(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(34)
+    jesc(mut b, s)
+    b.push_byte(34)
+}
+
+fn w_json_opt_str(mut b: std.bytes.Bytes, o: Option<str>) {
+    match o {
+        .Some(v) => w_json_str_p(mut b, v),
+        .None => b.push_str("null"),
+    }
+}
+
+fn record_for_page(page: HtmlPage) -> ArtifactRecord {
+    let bs: [u8] = page.html
+    ArtifactRecord {
+        path: page.route.clone(), kind: "html-page", producer: "html-render",
+        bytes: bs.len(), sha256: sha256_hex(bs), format_version: .None,
+        dims: .None, semantics: .None, advertised: .Some(!page.draft),
+    }
+}
+
+pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, search_json: str) -> Vec<ArtifactRecord> {
+    let records: Vec<ArtifactRecord> = []
+    let sbs: [u8] = search_json
+    records.push(ArtifactRecord {
+        path: "_boris/search/search-index.json", kind: "rendered-search",
+        producer: "rendered-search", bytes: sbs.len(), sha256: sha256_hex(sbs),
+        format_version: .Some("1"), dims: .None, semantics: .None, advertised: .None,
+    })
+    for asset in assets.view_of() {
+        let abs: [u8] = asset.bytes.view_of()
+        records.push(ArtifactRecord {
+            path: asset.rel_path.clone(), kind: "theme-asset", producer: "theme-assets",
+            bytes: abs.len(), sha256: sha256_hex(abs), format_version: .None,
+            dims: image_dimensions(asset.rel_path, abs), semantics: .Some("static"), advertised: .None,
+        })
+    }
+    for page in pages.view_of() {
+        records.push(record_for_page(page.clone()))
+    }
+    records.sort_by(|a: ArtifactRecord, b: ArtifactRecord| -> Ordering { boris.core.cmp_str(a.path, b.path) })
+    records
+}
+
+pub fn artifacts_json(records: Vec<ArtifactRecord>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-artifacts\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifacts\": [")
+    for i in 0..records.len() {
+        let r: ArtifactRecord = records[i]
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"path\": ")
+        w_json_str_p(mut b, r.path)
+        w_lit(mut b, ",\n      \"kind\": ")
+        w_json_str_p(mut b, r.kind)
+        w_lit(mut b, ",\n      \"producer\": ")
+        w_json_str_p(mut b, r.producer)
+        w_lit(mut b, ",\n      \"required\": true,\n      \"status\": \"committed\",\n      \"bytes\": ")
+        b.push_u64(r.bytes)
+        w_lit(mut b, ",\n      \"sha256\": ")
+        w_json_str_p(mut b, r.sha256)
+        w_lit(mut b, ",\n      \"format_version\": ")
+        w_json_opt_str(mut b, r.format_version)
+        w_lit(mut b, ",\n      \"dimensions\": ")
+        match r.dims {
+            .Some(d) => {
+                w_lit(mut b, "{\n        \"width\": ")
+                b.push_u64(d.width)
+                w_lit(mut b, ",\n        \"height\": ")
+                b.push_u64(d.height)
+                w_lit(mut b, "\n      }")
+            }
+            .None => w_lit(mut b, "null"),
+        }
+        w_lit(mut b, ",\n      \"semantics\": ")
+        w_json_opt_str(mut b, r.semantics)
+        w_lit(mut b, ",\n      \"advertised\": ")
+        match r.advertised {
+            .Some(v) => w_lit(mut b, if v { "true" } else { "false" }),
+            .None => w_lit(mut b, "null"),
+        }
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
+
+pub fn scope_digest(records: Vec<ArtifactRecord>, statuses: Vec<str>, kinds: Vec<str>) -> str {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..records.len() {
+        let status_ok: bool = statuses.is_empty() || statuses.contains("committed")
+        let kind_ok: bool = kinds.is_empty() || kinds.contains(records[i].kind)
+        if statuses.is_empty() && kinds.is_empty() { continue }
+        if !status_ok || !kind_ok { continue }
+        buf.push_str(records[i].path)
+        buf.push_byte(0)
+        buf.push_str(records[i].kind)
+        buf.push_byte(0)
+        buf.push_u64(records[i].bytes)
+        buf.push_byte(0)
+        buf.push_str(records[i].sha256)
+        buf.push_byte(10)
+    }
+    sha256_hex(buf.view_of())
+}
+
+fn empty_digest() -> str {
+    sha256_hex("")
+}
+
+fn finding_json(f: Finding) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\"code\":")
+    w_json_str_p(mut b, f.code)
+    w_lit(mut b, ",\"domain\":")
+    w_json_str_p(mut b, f.domain)
+    w_lit(mut b, ",\"severity\":")
+    w_json_str_p(mut b, f.severity)
+    w_lit(mut b, ",\"confidence\":")
+    w_json_str_p(mut b, f.confidence)
+    w_lit(mut b, ",\"owner\":")
+    w_json_str_p(mut b, f.owner)
+    w_lit(mut b, ",\"subject\":{\"kind\":")
+    w_json_str_p(mut b, f.subject_kind)
+    w_lit(mut b, ",\"id\":")
+    w_json_str_p(mut b, f.subject_id)
+    w_lit(mut b, ",\"target\":")
+    w_json_opt_str(mut b, f.subject_target)
+    w_lit(mut b, "},\"source_location\":")
+    write_loc(mut b, f.source_location)
+    w_lit(mut b, ",\"output_location\":")
+    write_loc(mut b, f.output_location)
+    w_lit(mut b, ",\"configuration_location\":")
+    write_loc(mut b, f.configuration_location)
+    w_lit(mut b, ",\"evidence\":{\"observed\":")
+    w_json_str_p(mut b, f.observed)
+    w_lit(mut b, ",\"expected\":")
+    w_json_str_p(mut b, f.expected)
+    w_lit(mut b, ",\"related\":[")
+    let first: bool = true
+    for rel in f.related.view_of() {
+        if !first { w_lit(mut b, ",") }
+        first = false
+        w_json_str_p(mut b, rel)
+    }
+    w_lit(mut b, "]},\"remediation\":")
+    w_json_str_p(mut b, f.remediation)
+    w_lit(mut b, ",\"fixability\":")
+    w_json_str_p(mut b, f.fixability)
+    w_lit(mut b, "}")
+    finish(mut b)
+}
+
+fn write_loc(mut b: std.bytes.Bytes, loc: Option<Loc>) {
+    match loc {
+        .Some(l) => {
+            w_lit(mut b, "{\"path\":")
+            w_json_str_p(mut b, l.path)
+            w_lit(mut b, ",\"line\":")
+            b.push_u64(l.line)
+            w_lit(mut b, ",\"column\":")
+            b.push_u64(l.col)
+            w_lit(mut b, "}")
+        }
+        .None => w_lit(mut b, "null"),
+    }
+}
+
+fn make_finding(code: str, domain: str, severity: str, owner: str, subject_kind: str, subject_id: str, move out_loc: Option<Loc>, observed: str, expected: str, move related: Vec<str>, remediation: str, fixability: str) -> Finding {
+    Finding {
+        code: code.clone(), domain: domain.clone(), severity: severity.clone(),
+        confidence: "certain", owner: owner.clone(),
+        subject_kind: subject_kind.clone(), subject_id: subject_id.clone(),
+        subject_target: .Some("default"),
+        source_location: .None, output_location: out_loc, configuration_location: .None,
+        observed: observed.clone(), expected: expected.clone(), related: related,
+        remediation: remediation.clone(), fixability: fixability.clone(),
+    }
+}
+
+struct IdOcc {
+    value: str
+    line: u64
+    col: u64
+    owner: str
+}
+
+fn line_col_of(bytes: [u8], offset: u64) -> (u64, u64) {
+    let line: u64 = 1
+    let last_nl: i64 = -1
+    loop (i: u64 = 0) {
+        if i >= offset || i >= bytes.len { break }
+        if bytes[i] == 10 { line += 1; last_nl = i.to_i64() }
+        continue(i + 1)
+    }
+    let col: u64 = if last_nl < 0 { offset + 1 } else { offset - last_nl.to_u64() }
+    (line, col)
+}
+
+fn duplicate_id_findings(page: HtmlPage) -> Vec<Finding> {
+    let html: str = page.html.clone()
+    let body_html: str = page.body_html.clone()
+    let route: str = page.route.clone()
+    let bs: [u8] = html
+    let body_at: u64 = match find_sub(bs, 0, body_html) {
+        .Some(v) => v,
+        .None => 999999999,
+    }
+    let occs: Vec<IdOcc> = []
+    loop (at: u64 = 0) {
+        if at >= bs.len { break }
+        let open: u64 = match find_sub(bs, at, "<") {
+            .Some(v) => v,
+            .None => break,
+        }
+        let gt: u64 = match tag_end_of(bs, open) {
+            .Some(v) => v,
+            .None => break,
+        }
+        let tag: str = html[open..gt + 1]
+        if !is_closing(tag) {
+            match attr_find(tag, "id") {
+                .Some(idv) => {
+                    if !idv.is_empty() {
+                        let (line, col) = line_col_of(bs, open)
+                        let owner: str = if open >= body_at && open < body_at + body_html.len() { "content" } else { "theme" }
+                        occs.push(IdOcc { value: idv, line: line, col: col, owner: owner })
+                    }
+                }
+                .None => {}
+            }
+        }
+        continue(gt + 1)
+    }
+    occs.sort_by(|a: IdOcc, b: IdOcc| -> Ordering {
+        let c1: Ordering = boris.core.cmp_str(a.value, b.value)
+        if c1 is .Less || c1 is .Greater { return c1 }
+        if a.line != b.line { return if a.line < b.line { .Less } else { .Greater } }
+        if a.col != b.col { return if a.col < b.col { .Less } else { .Greater } }
+        .Equal
+    })
+    let findings: Vec<Finding> = []
+    let page_id: str = route[0..route.len() - 5].clone()
+    loop (i: u64 = 0) {
+        if i >= occs.len() { break }
+        let end: u64 = i + 1
+        while end < occs.len() && occs[end].value == occs[i].value { end += 1 }
+        if end - i > 1 {
+            let related: Vec<str> = []
+            let owner: str = occs[i].owner.clone()
+            for k in i..end {
+                if occs[k].owner != owner { owner = "unknown" }
+                related.push("${route}:${occs[k].line}:${occs[k].col}")
+            }
+            let observed: str = "id=\"${occs[i].value}\" occurs ${end - i} times"
+            let fixability: str = if owner == "unknown" { "not_actionable" }
+                else if owner == "theme" { "layout_edit" }
+                else { "source_edit" }
+            findings.push(make_finding("HTML_DUPLICATE_ID", "rendered_html", "warning", owner,
+                "page", page_id,
+                .Some(Loc { path: route.clone(), line: occs[i].line, col: occs[i].col }),
+                observed, "one rendered element for each non-empty id", related,
+                "Give each rendered element a unique id; do not rely on an ambiguous fragment.", fixability))
+        }
+        continue(end)
+    }
+    findings
+}
+
+pub struct ProofOutcome {
+    pub checks_json: str
+    pub verdict: str
+}
+
+struct CheckLine {
+    id: str
+    status: str
+    errors: u64
+    warnings: u64
+    infos: u64
+}
+
+pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search_json: str) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let findings: Vec<Finding> = []
+    let missing_count: u64 = 0
+    let checked_count: u64 = 0
+    for r in records.view_of() {
+        let path: str = std.path.join(out_dir, r.path)
+        let exists: bool = try { std.sys.Fs.exists(path)? } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !exists {
+            missing_count += 1
+            findings.push(make_finding("ARTIFACT_MISSING", "artifact", "error", "publication",
+                "artifact", r.path.clone(), .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
+                "committed artifact file is missing", "a regular file beneath the target root", [],
+                "Regenerate the selected publication target.", "regenerate"))
+            continue
+        }
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        checked_count += 1
+        let actual_sha: str = sha256_hex(bytes.view_of())
+        if bytes.len() != r.bytes {
+            findings.push(make_finding("ARTIFACT_SIZE_MISMATCH", "artifact", "error", "publication",
+                "artifact", r.path.clone(), .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
+                "${bytes.len()} bytes", "${r.bytes} bytes", [],
+                "Regenerate the selected publication target.", "regenerate"))
+        }
+        if actual_sha != r.sha256 {
+            findings.push(make_finding("ARTIFACT_DIGEST_MISMATCH", "artifact", "error", "publication",
+                "artifact", r.path.clone(), .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
+                actual_sha, r.sha256.clone(), [],
+                "Regenerate the selected publication target.", "regenerate"))
+        }
+    }
+    let integrity_count: u64 = findings.len()
+    let integrity_status: str = if missing_count > 0 { "incomplete" } else if integrity_count > 0 { "failed" } else { "passed" }
+    let integrity_coverage: str = if missing_count > 0 { "incomplete" } else { "complete" }
+
+    let html_offset: u64 = findings.len()
+    for page in pages.view_of() {
+        let owned_page: HtmlPage = page.clone()
+        let found: Vec<Finding> = duplicate_id_findings(owned_page)
+        for fi in 0..found.len() { findings.push(found[fi].clone()) }
+    }
+    let html_count: u64 = findings.len() - html_offset
+    let html_status: str = if html_count > 0 { "failed" } else { "passed" }
+
+    let search_offset: u64 = findings.len()
+    let written_search: Option<str> = try { .Some(std.sys.Fs.read_text(std.path.join(out_dir, "_boris/search/search-index.json"))?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    let search_mismatch: bool = match written_search.clone() {
+        .Some(w) => w != search_json,
+        .None => true,
+    }
+    if search_mismatch {
+        findings.push(make_finding("SEARCH_CONTENT_MISMATCH", "artifact", "error", "publication",
+            "artifact", "_boris/search/search-index.json",
+            .Some(Loc { path: "_boris/search/search-index.json", line: 1, col: 1 }),
+            "rendered search index does not match the selected HTML",
+            "a search index regenerated from the exact selected HTML bytes", [],
+            "Regenerate rendered search from the exact selected HTML bytes.", "regenerate"))
+    }
+    let search_count: u64 = findings.len() - search_offset
+    let search_status: str = if search_count > 0 { "failed" } else { "passed" }
+
+    let committed: Vec<str> = ["committed"]
+    let no_kinds: Vec<str> = []
+    let html_kinds: Vec<str> = ["html-page"]
+    let search_kinds: Vec<str> = ["rendered-search"]
+    let all_digest: str = scope_digest(records, committed, no_kinds)
+    let html_digest: str = scope_digest(records, committed, html_kinds)
+    let search_digest: str = scope_digest(records, committed, search_kinds)
+    let empty_d: str = empty_digest()
+
+    let lines: Vec<CheckLine> = [
+        CheckLine { id: "artifact-integrity", status: integrity_status.clone(), errors: count_sev(findings, 0, integrity_count, "error"), warnings: count_sev(findings, 0, integrity_count, "warning"), infos: count_sev(findings, 0, integrity_count, "info") },
+        CheckLine { id: "rendered-html", status: html_status.clone(), errors: count_sev(findings, html_offset, html_count, "error"), warnings: count_sev(findings, html_offset, html_count, "warning"), infos: count_sev(findings, html_offset, html_count, "info") },
+        CheckLine { id: "rendered-search", status: search_status.clone(), errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info") },
+    ]
+
+    let checks_text: str = checks_json(records, artifacts_text, lines, findings,
+        integrity_coverage, all_digest, html_digest, search_digest, empty_d, records.len(), checked_count, html_count, search_count, pages.len(), integrity_count, search_offset, written_search, search_json)
+    let verdict: str = verdict_line(lines)
+    ProofOutcome { checks_json: checks_text, verdict: verdict }
+}
+
+fn count_sev(findings: Vec<Finding>, offset: u64, count: u64, severity: str) -> u64 {
+    let n: u64 = 0
+    for i in offset..offset + count {
+        if findings[i].severity == severity { n += 1 }
+    }
+    n
+}
+
+fn checks_json(records: Vec<ArtifactRecord>, artifacts_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>, integrity_coverage: str, all_digest: str, html_digest: str, search_digest: str, empty_d: str, eligible_all: u64, checked_all: u64, html_findings: u64, search_findings: u64, html_eligible: u64, integrity_count: u64, search_offset: u64, written_search: Option<str>, search_json: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let abs: [u8] = artifacts_text
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-checks\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
+    b.push_u64(abs.len())
+    w_lit(mut b, ",\n    \"sha256\": ")
+    w_json_str_p(mut b, sha256_hex(abs))
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"artifact_count\": ")
+    b.push_u64(records.len())
+    w_lit(mut b, "\n  },\n  \"checks\": [\n")
+    write_check(mut b, lines[0], ["committed"], [], all_digest, [], [], empty_d, eligible_all, checked_all, 0, 0)
+    w_lit(mut b, ",\n")
+    write_check(mut b, lines[1], ["committed"], ["html-page"], html_digest, ["committed"], [], all_digest, html_eligible, html_eligible, html_findings, integrity_count)
+    w_lit(mut b, ",\n")
+    write_check(mut b, lines[2], ["committed"], ["rendered-search"], search_digest, ["committed"], ["html-page"], html_digest, 1, 1, search_findings, search_offset)
+    w_lit(mut b, "\n  ],\n  \"findings\": [")
+    if findings.is_empty() {
+        w_lit(mut b, "  ]\n}\n")
+        return finish(mut b)
+    }
+    for i in 0..findings.len() {
+        if i == 0 { w_lit(mut b, "\n") }
+        if i > 0 { w_lit(mut b, ",\n") }
+        w_lit(mut b, "    ")
+        w_lit(mut b, finding_json(findings[i]))
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
+
+fn w_json_str_array(mut b: std.bytes.Bytes, items: Vec<str>) {
+    b.push_byte(91)
+    let first: bool = true
+    for item in items.view_of() {
+        if !first { b.push_byte(44) }
+        first = false
+        w_json_str_p(mut b, item)
+    }
+    b.push_byte(93)
+}
+
+fn write_check(mut b: std.bytes.Bytes, line: CheckLine, subj_statuses: Vec<str>, subj_kinds: Vec<str>, subj_digest: str, supp_statuses: Vec<str>, supp_kinds: Vec<str>, supp_digest: str, eligible: u64, checked: u64, nfindings: u64, offset: u64) {
+    w_lit(mut b, "    {\n      \"id\": ")
+    w_json_str_p(mut b, line.id)
+    w_lit(mut b, ",\n      \"eligible\": true,\n      \"ran\": true,\n      \"status\": ")
+    w_json_str_p(mut b, line.status)
+    let coverage: str = if line.id == "artifact-integrity" && line.status == "incomplete" { "incomplete" } else { "complete" }
+    w_lit(mut b, ",\n      \"coverage\": ")
+    w_json_str_p(mut b, coverage)
+    w_lit(mut b, ",\n      \"scope\": {\n        \"subject_statuses\": ")
+    w_json_str_array(mut b, subj_statuses)
+    w_lit(mut b, ",\n        \"subject_kinds\": ")
+    w_json_str_array(mut b, subj_kinds)
+    w_lit(mut b, ",\n        \"subject_sha256\": ")
+    w_json_str_p(mut b, subj_digest)
+    w_lit(mut b, ",\n        \"supporting_statuses\": ")
+    w_json_str_array(mut b, supp_statuses)
+    w_lit(mut b, ",\n        \"supporting_kinds\": ")
+    w_json_str_array(mut b, supp_kinds)
+    w_lit(mut b, ",\n        \"supporting_sha256\": ")
+    w_json_str_p(mut b, supp_digest)
+    w_lit(mut b, "\n      },\n      \"counts\": {\"eligible\": ")
+    b.push_u64(eligible)
+    w_lit(mut b, ", \"checked\": ")
+    b.push_u64(checked)
+    w_lit(mut b, ", \"findings\": ")
+    b.push_u64(nfindings)
+    w_lit(mut b, "},\n      \"finding_offset\": ")
+    b.push_u64(offset)
+    w_lit(mut b, "\n    }")
+}
+
+fn severity_words(errors: u64, warnings: u64, infos: u64) -> str {
+    let parts: Vec<str> = []
+    if errors == 1 { parts.push("1 error") }
+    if errors > 1 { parts.push("${errors} errors") }
+    if warnings == 1 { parts.push("1 warning") }
+    if warnings > 1 { parts.push("${warnings} warnings") }
+    if infos == 1 { parts.push("1 info") }
+    if infos > 1 { parts.push("${infos} infos") }
+    if parts.is_empty() { return "no findings" }
+    std.text.join(parts, ", ")
+}
+
+fn verdict_line(lines: Vec<CheckLine>) -> str {
+    let passed: u64 = 0
+    let errors: u64 = 0
+    let failing: Vec<str> = []
+    for line in lines.view_of() {
+        if line.status == "passed" { passed += 1; continue }
+        errors += line.errors
+        failing.push("${line.id} ${line.status}: ${severity_words(line.errors, line.warnings, line.infos)}")
+    }
+    let head: str = "checks: ${passed}/3"
+    if passed == lines.len() { return "${head} passed" }
+    let tail: str = if errors > 0 { "deploy blocks" } else { "deploy passes" }
+    if failing.is_empty() { return "${head} — ${tail}" }
+    "${head} — ${std.text.join(failing, "; ")} — ${tail}"
+}
+

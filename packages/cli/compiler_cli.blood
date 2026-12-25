@@ -511,7 +511,7 @@ fn theme_root_of(layout_path: str) -> str {
     }
 }
 
-fn walk_assets(src_root: str, relative: str, dest_root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+fn walk_assets(src_root: str, relative: str, dest_root: str, mut collected: Vec<ThemeAsset>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let directory: str = if relative.is_empty() { src_root.clone() } else { std.path.join(src_root, relative) }
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(directory)?
     entries.sort_by(|a, b| boris.core.cmp_str(a.name, b.name))
@@ -524,10 +524,11 @@ fn walk_assets(src_root: str, relative: str, dest_root: str) -> bool needs { std
                 let parent: str = std.path.parent(dest) ?? dest_fallback
                 std.sys.Fs.make_dir_all(parent)?
                 let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(src_root, child_relative))?
+                collected.push(ThemeAsset { rel_path: std.path.join("assets", child_relative), bytes: bytes.clone() })
                 std.sys.Fs.write(dest, bytes)?
             }
             .Dir => {
-                if walk_assets(src_root, child_relative, dest_root)? { return true }
+                if walk_assets(src_root, child_relative, dest_root, mut collected)? { return true }
             }
             .Symlink => { return true }
             .Other => {}
@@ -536,7 +537,7 @@ fn walk_assets(src_root: str, relative: str, dest_root: str) -> bool needs { std
     false
 }
 
-fn copy_theme_assets(layout_path: str, out_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn copy_theme_assets(layout_path: str, out_dir: str, mut collected: Vec<ThemeAsset>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let root: str = theme_root_of(layout_path)
     if root.is_empty() { return 0 }
     let assets: str = std.path.join(root, "assets")
@@ -544,11 +545,11 @@ fn copy_theme_assets(layout_path: str, out_dir: str) -> u8 needs { std.sys.Fs, s
         std.sys.IoError { .. } => return 3,
     }
     if !present { return 0 }
-    if walk_assets(assets, "", std.path.join(out_dir, "assets"))? { return 3 }
+    if walk_assets(assets, "", std.path.join(out_dir, "assets"), mut collected)? { return 3 }
     0
 }
 
-fn publish_search_index(pages: Vec<HtmlPage>, out_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn publish_search_index(pages: Vec<HtmlPage>, out_dir: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let documents: Vec<SearchDocument> = []
     for page in pages.view_of() {
         if page.draft { continue }
@@ -557,8 +558,9 @@ fn publish_search_index(pages: Vec<HtmlPage>, out_dir: str) -> u8 needs { std.sy
     documents.sort_by(|a: SearchDocument, b: SearchDocument| -> Ordering { boris.core.cmp_str(a.path, b.path) })
     let dir: str = std.path.join(out_dir, "_boris/search")
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text(std.path.join(dir, "search-index.json"), render_search_index(documents))?
-    0
+    let rendered: str = render_search_index(documents)
+    std.sys.write_text(std.path.join(dir, "search-index.json"), rendered.clone())?
+    rendered
 }
 
 fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -628,17 +630,24 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         }
     }
     publish_html(pages, config.html_dir)?
-    let asset_code: u8 = copy_theme_assets(config.html_layout, config.html_dir)?
+    let theme_assets: Vec<ThemeAsset> = []
+    let asset_code: u8 = copy_theme_assets(config.html_layout, config.html_dir, mut theme_assets)?
     if asset_code != 0 { return asset_code }
-    let search_code: u8 = publish_search_index(pages, config.html_dir)?
-    if search_code != 0 { return search_code }
+    let search_json: str = publish_search_index(pages, config.html_dir)?
+    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, search_json)
+    let artifacts: str = artifacts_json(records)
+    let proof_dir: str = std.path.join(config.html_dir, "_boris/proof")
+    std.sys.Fs.make_dir_all(proof_dir)?
+    std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
+    let outcome: ProofOutcome = run_proof_checks(config.html_dir, records, pages, artifacts, search_json)?
+    std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     if !config.quiet {
         for page in pages.view_of() {
             std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${page.route}")
         }
         std.sys.Stdio.eprintln("ok: wrote HTML for 1 target(s):")
         std.sys.Stdio.eprintln("  target default: out=${config.html_dir} layout=${config.html_layout} rules=0")
-        std.sys.Stdio.eprintln("  checks: 3/3 passed")
+        std.sys.Stdio.eprintln("  ${outcome.verdict}")
     }
     0
 }
