@@ -716,15 +716,6 @@ fn stage_html_pages(pages: Vec<HtmlPage>, stage: str) needs { std.sys.Fs } fails
 }
 
 
-fn find_last_slash(path: str) -> Option<u64> {
-    let bytes: [u8] = path
-    let i: u64 = bytes.len
-    while i > 0 {
-        i -= 1
-        if bytes[i] == 47 { return .Some(i) }
-    }
-    .None
-}
 
 fn stage_content_assets(content_root: str, stage: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let assets: Vec<str> = collect_content_assets(content_root)?
@@ -733,8 +724,6 @@ fn stage_content_assets(content_root: str, stage: str) needs { std.sys.Fs } fail
         let slash: Option<u64> = find_last_slash(dest)
         match slash {
             .Some(pos) => std.sys.Fs.make_dir_all(dest[0..pos])?,
-            .None => {},
-        }
             .None => {},
         }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(content_root, rel))?
