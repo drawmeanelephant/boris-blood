@@ -14,6 +14,10 @@ fn html_args(content: str, out: str, layout: str) -> Vec<str> {
     ["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]
 }
 
+fn validate_html_args(content: str, out: str, layout: str) -> Vec<str> {
+    ["validate", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]
+}
+
 test "real CLI publishes exactly the two oracle HTML golden pages" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-golden")?
@@ -162,5 +166,89 @@ test "real CLI missing wiki heading publishes nothing and allows retry" {
         std.sys.write_text(index, "---\nid: index\ntitle: Home\n---\n\n# Home\n\nBroken: [[guides/target#real-section]].\n")?
         assert run_compiler(html_args(content, out, layout)) == 0
         assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<h1 id=\"home\">Home</h1>\n<p>Broken: <a href=\"guides/target.html#real-section\">Target</a>.</p>\n"
+    }
+}
+
+test "validate accepts HTML target options without touching existing output" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-output")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let sentinel: str = std.path.join(out, "sentinel.txt")
+        std.sys.Fs.make_dir_all(out)?
+        std.sys.write_text(sentinel, "keep-me\n")?
+
+        assert run_compiler(validate_html_args(content, out, layout)) == 0
+        assert std.sys.Fs.read_text(sentinel)? == "keep-me\n"
+        assert std.sys.Fs.list(out)?.len() == 1
+
+        std.sys.write_text(layout, "<html></html>\n")?
+        assert run_compiler(validate_html_args(content, out, layout)) == 1
+        assert std.sys.Fs.read_text(sentinel)? == "keep-me\n"
+        assert std.sys.Fs.list(out)?.len() == 1
+
+        std.sys.Fs.remove(layout)?
+        assert run_compiler(validate_html_args(content, out, layout)) == 3
+        assert std.sys.Fs.read_text(sentinel)? == "keep-me\n"
+        assert std.sys.Fs.list(out)?.len() == 1
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
+
+test "validate checks wiki fragments after layout without rendering unrelated Markdown" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-wiki")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let index: str = std.path.join(content, "index.md")
+        std.sys.write_text(index, "---\ntitle: Home\n---\n\n# Home\n\n[[guides/note#does-not-exist]]\n")?
+        std.sys.write_text(layout, "{{content}}")?
+
+        assert run_compiler(validate_html_args(content, out, layout)) == 1
+        assert !std.sys.Fs.exists(out)?
+
+        std.sys.Fs.remove(layout)?
+        assert run_compiler(validate_html_args(content, out, layout)) == 3
+        assert !std.sys.Fs.exists(out)?
+
+        std.sys.write_text(layout, "{{content}}")?
+        assert run_compiler(validate_html_args(content, out, layout)) == 1
+        std.sys.write_text(index, "- unsupported by the HTML vertical slice\n")?
+        assert run_compiler(validate_html_args(content, out, layout)) == 0
+        assert !std.sys.Fs.exists(out)?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
+
+test "build and validate report source failures before layout loading" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-preflight-order")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let missing_layout: str = std.path.join(root, "layouts/missing.html")
+        std.sys.Fs.make_dir_all(std.path.join(content, "includes"))?
+        std.sys.write_text(std.path.join(content, "index.md"), "{{include includes/a.md}}\n")?
+        std.sys.write_text(std.path.join(content, "includes/a.md"), "{{include includes/b.md}}\n")?
+        std.sys.write_text(std.path.join(content, "includes/b.md"), "{{include includes/a.md}}\n")?
+
+        assert run_compiler(html_args(content, out, missing_layout)) == 1
+        assert run_compiler(validate_html_args(content, out, missing_layout)) == 1
+
+        std.sys.write_text(std.path.join(content, "index.md"), "---\nparent: missing\n---\n# Home\n")?
+        assert run_compiler(html_args(content, out, missing_layout)) == 1
+        assert run_compiler(validate_html_args(content, out, missing_layout)) == 1
+        assert !std.sys.Fs.exists(out)?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
     }
 }

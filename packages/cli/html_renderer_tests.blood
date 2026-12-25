@@ -39,3 +39,14 @@ test "inline links render oracle href and label bytes" {
 test "unsupported block structures fail closed instead of publishing stock HTML" {
     assert render_boris_body("- alpha\n").is_none()
 }
+
+test "heading ids use explicit attributes and decoded inline plain text" {
+    let body = "# -A-\n\n## Exit codes {#exit-codes .important}\n\n## **Bold** and *italic*\n\n## Sub &amp; More\n\n## [Label](/dest)\n"
+    assert rendered_or_empty(body) == "<h1 id=\"-a\">-A-</h1>\n<h2 id=\"exit-codes\" class=\"important\">Exit codes</h2>\n<h2 id=\"bold-and-italic\"><strong>Bold</strong> and <em>italic</em></h2>\n<h2 id=\"sub-more\">Sub &amp; More</h2>\n<h2 id=\"label\"><a href=\"/dest\">Label</a></h2>\n"
+}
+
+test "heading harvest ignores unsupported blocks and fenced raw HTML" {
+    let body = "- list\n\n## Exit codes {#exit-codes}\n\n```md\n<h2 id=\"not-real\">\n```\n\n<h2 id=\"raw-id\">Raw</h2>\n"
+    let expected: Vec<str> = ["exit-codes", "raw-id"]
+    assert harvest_boris_heading_ids(body) == expected
+}

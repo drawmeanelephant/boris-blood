@@ -37,6 +37,17 @@ test "known optional layout markers are unsupported rather than unknown" {
     }
 }
 
+test "validation layout accepts known optional markers but rejects unknown markers" {
+    match parse_validation_layout("{{title}}\n{{content}}\n{{nav}}\n") {
+        .Ok(_) => {},
+        .Err(_) => assert false,
+    }
+    match parse_validation_layout("{{content}}\n{{wat}}\n") {
+        .Err(error) => assert error is .UnknownLayoutMarker,
+        .Ok(_) => assert false,
+    }
+}
+
 test "HTML routes derive from canonical page IDs" {
     assert html_route("index") == "index.html"
     assert html_route("guides/note") == "guides/note.html"
