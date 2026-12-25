@@ -108,6 +108,10 @@ def synthetic_cases():
         {"name": "symlink-dir", "content": None,
          "files": [("real.md", b"# Real\n"), ("actual/page.md", b"# Page\n")],
          "symlinks": [("actual", "linked")]},
+        {"name": "wiki-repeated-via-include", "content": None,
+         "files": [("content/index.md", "---\\nid: index\\ntitle: Home\\n---\\n\\n# Home\\n\\n[[guides/target#section-one]] via direct\\n\\n{{include includes/blurb.md}}\\n".encode()),
+                  ("content/includes/blurb.md", "Repeated via include: [[guides/target#section-one|Section from include]]\\n".encode()),
+                  ("content/guides/target.md", "---\\nid: guides/target\\ntitle: Target\\n---\\n\\n# Target Page\\n\\n## Section One\\n\\nBody\\n".encode())]},
         {"name": "inline-asides", "content": None,
          "files": [("index.md", b"# Home\n\n<Aside kind=\"note\">\nparent: not-a-parent\n</Aside>\n")]},
     ]

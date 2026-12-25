@@ -125,3 +125,22 @@ test "wiki planning rejects tokens assembled across physical sources" {
     assert rewritten.text.is_empty() && rewritten.edits.is_empty()
     assert rewritten.diagnostics.len() == 1
 }
+test "EventStream source ranges satisfy the seven S1b axes via wiki repeat in include" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "---\nid: index\ntitle: Home\n---\n\n# Home\n\n[[guides/target#section-one]] direct\n\n{{include includes/blurb.md}}"),
+        inp("content/includes/blurb.md", "Via include [[guides/target#section-one|Via include]] and [[guides/target#oops|Missing]]"),
+        inp("content/guides/target.md", "---\nid: guides/target\ntitle: Target\n---\n\n# Target\n\n## Section One\n"),
+    ], "index")
+    assert plan.links.len() == 3
+    assert plan.links[0].original.path == "index.md"
+    assert plan.links[1].original.path == "includes/blurb.md"
+    assert plan.links[1].original.path != plan.links[0].original.path
+    assert plan.links[1].original.span.start < plan.links[1].original.span.end
+    let headings: Vec<HeadingPage> = [HeadingPage { page_id: "guides/target", ids: ["section-one"] }]
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, headings, true)
+    assert rewritten.diagnostics.len() == 1
+    assert rewritten.diagnostics[0].code == "EREFERENCEMISSING"
+    assert rewritten.diagnostics[0].path == "includes/blurb.md"
+    assert rewritten.text.is_empty()
+}
+
