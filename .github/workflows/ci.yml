@@ -86,7 +86,12 @@ jobs:
           echo "$PWD/$zigdir" >> "$GITHUB_PATH"
       - name: Build oracle from clean checkout
         shell: bash
-        run: "(cd oracle-src && zig build && ./zig-out/bin/boris --version)"
+        run: |
+          cd oracle-src
+          # Proof packs carry baked provenance; match Blood's unknown-revision sentinel.
+          zig build -Dvcs-revision=
+          ./zig-out/bin/boris --version
+          ./zig-out/bin/boris --build-info | grep -F '"vcsRevision": ""'
       - name: Install Blood 0.0.21
         shell: bash
         working-directory: ${{ runner.temp }}
