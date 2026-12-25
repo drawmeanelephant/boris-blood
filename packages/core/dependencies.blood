@@ -21,13 +21,18 @@ pub struct ResolvedDependencies {
 struct ScanHit {
     target: str
     offset: u64
+    end: u64
     line: u64
     col: u64
+    fragment: Option<str> = .None
+    label: Option<str> = .None
 }
 
 struct ScanResult {
     hits: Vec<ScanHit>
     diagnostic: Option<Diagnostic>
+    error_start: u64 = 0
+    error_end: u64 = 0
 }
 
 @derive(Copy)
@@ -39,6 +44,7 @@ struct Fence {
 
 struct SourceBody {
     body: str
+    offset: u64
     line_base: u64
 }
 
@@ -234,9 +240,30 @@ fn line_col(body: str, offset: u64, line_base: u64) -> (u64, u64) {
     (line, col)
 }
 
-fn hit_at(body: str, target: str, offset: u64, line_base: u64) -> ScanHit {
+fn hit_at(body: str, target: str, offset: u64, end: u64, line_base: u64) -> ScanHit {
     let (line, col) = line_col(body, offset, line_base)
-    ScanHit { target: target.clone(), offset: offset, line: line, col: col }
+    ScanHit { target: target.clone(), offset: offset, end: end, line: line, col: col }
+}
+
+fn reference_hit_at(
+    body: str,
+    target: str,
+    fragment: Option<str>,
+    label: Option<str>,
+    offset: u64,
+    end: u64,
+    line_base: u64,
+) -> ScanHit {
+    let (line, col) = line_col(body, offset, line_base)
+    ScanHit {
+        target: target.clone(),
+        offset: offset,
+        end: end,
+        line: line,
+        col: col,
+        fragment: fragment.clone(),
+        label: label.clone(),
+    }
 }
 
 fn reference_syntax(locus: str, body: str, offset: u64, line_base: u64, detail: str) -> Diagnostic {
@@ -248,6 +275,23 @@ fn reference_syntax(locus: str, body: str, offset: u64, line_base: u64, detail: 
     }
     with_page(make_diag(locus, "EREFERENCESYNTAX", line, col, message,
         "Use [[entity-id]], [[entity-id|label]], [[entity-id#heading-id]], or [[entity-id#heading-id|label]]; heading-id must be non-empty"), detail)
+}
+
+fn reference_scan_error(
+    locus: str,
+    body: str,
+    start: u64,
+    end: u64,
+    line_base: u64,
+    detail: str,
+) -> ScanResult {
+    let bounded_end: u64 = if end > start { end } else { start + 1 }
+    ScanResult {
+        hits: [],
+        diagnostic: .Some(reference_syntax(locus, body, start, line_base, detail)),
+        error_start: start,
+        error_end: if bounded_end > body.len() { body.len() } else { bounded_end },
+    }
 }
 
 fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
@@ -269,12 +313,13 @@ fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
             at += 1
         }
         if at == id_start {
-            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, "")) }
+            return reference_scan_error(locus, body, start, at, line_base, "")
         }
         let entity_id: str = body[id_start..at].clone()
         if !validate_entity_id(entity_id) {
-            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+            return reference_scan_error(locus, body, start, at, line_base, entity_id)
         }
+        let fragment: Option<str> = .None
         if at < bs.len() && bs[at] == 35 {
             at += 1
             let fragment_start: u64 = at
@@ -282,32 +327,35 @@ fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
                 let ch: u8 = bs[at]
                 if ch == 124 || (ch == 93 && at + 1 < bs.len() && bs[at + 1] == 93) { break }
                 if ch == 10 || ch == 13 || ch == 93 {
-                    return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                    return reference_scan_error(locus, body, start, at, line_base, entity_id)
                 }
                 at += 1
             }
             if at == fragment_start {
-                return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                return reference_scan_error(locus, body, start, at, line_base, entity_id)
             }
+            fragment = .Some(body[fragment_start..at].clone())
         }
+        let label: Option<str> = .None
         if at < bs.len() && bs[at] == 124 {
             at += 1
             let label_start: u64 = at
             while at < bs.len() && !(bs[at] == 93 && at + 1 < bs.len() && bs[at + 1] == 93) {
                 if bs[at] == 10 || bs[at] == 13 {
-                    return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                    return reference_scan_error(locus, body, start, at, line_base, entity_id)
                 }
                 at += 1
             }
             if at == label_start {
-                return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+                return reference_scan_error(locus, body, start, at, line_base, entity_id)
             }
+            label = .Some(body[label_start..at].clone())
         }
         if at + 1 >= bs.len() || bs[at] != 93 || bs[at + 1] != 93 {
-            return ScanResult { hits: [], diagnostic: .Some(reference_syntax(locus, body, start, line_base, entity_id)) }
+            return reference_scan_error(locus, body, start, at, line_base, entity_id)
         }
         at += 2
-        hits.push(hit_at(body, entity_id, start, line_base))
+        hits.push(reference_hit_at(body, entity_id, fragment, label, start, at, line_base))
     }
     ScanResult { hits: hits, diagnostic: .None }
 }
@@ -362,7 +410,7 @@ fn scan_includes(body: str, locus: str, line_base: u64) -> ScanResult {
                 "Use content-root-relative non-dotfile segments [A-Za-z0-9._-]; no .., absolute, or backslash"), path)
             return ScanResult { hits: [], diagnostic: .Some(diag) }
         }
-        hits.push(hit_at(body, path, start, line_base))
+        hits.push(hit_at(body, path, start, at, line_base))
     }
     ScanResult { hits: hits, diagnostic: .None }
 }
@@ -486,9 +534,9 @@ fn included_body(path: str, text: str) -> SourceBody {
     match parse_frontmatter(path, text) {
         .Ok(fm) => {
             let offset: u64 = text.len() - fm.body.len()
-            SourceBody { body: fm.body.clone(), line_base: count_line_base(text, offset) }
+            SourceBody { body: fm.body.clone(), offset: offset, line_base: count_line_base(text, offset) }
         }
-        .Err(_) => SourceBody { body: text.clone(), line_base: 0 },
+        .Err(_) => SourceBody { body: text.clone(), offset: 0, line_base: 0 },
     }
 }
 

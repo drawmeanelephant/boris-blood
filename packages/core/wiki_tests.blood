@@ -1,0 +1,127 @@
+namespace boris.core
+
+fn wiki_page(compiled: Compiled, id: str) -> Page {
+    for page in compiled.pages.view_of() {
+        if page.id == id { return page.clone() }
+    }
+    assert false
+    compiled.pages[0]
+}
+
+fn wiki_plan(inputs: Vec<SourceInput>, id: str) -> (Compiled, WikiPlan) {
+    let compiled = compile(inputs)
+    assert diags_of(compiled) == ""
+    let page = wiki_page(compiled, id)
+    let expanded = expand_page(page, compiled.sources)
+    assert expanded.diagnostics.is_empty()
+    let plan = plan_wiki(expanded, compiled.sources)
+    (compiled, plan)
+}
+
+test "wiki relative hrefs cover root nested sibling and same page targets" {
+    assert relative_href("index.html", "guides/target.html") == "guides/target.html"
+    assert relative_href("guides/target.html", "index.html") == "../index.html"
+    assert relative_href("guides/from.html", "guides/target.html") == "target.html"
+    assert relative_href("guides/a.html", "guides/a.html") == "a.html"
+    assert relative_href("a/b/c.html", "x/y.html") == "../../x/y.html"
+}
+
+test "wiki rewriting uses titles labels relative paths and encoded fragments" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "[[guides/target]] [[guides/target#code-x-y|Code heading]] [[guides/café#part/é?&%#|A ] &]]"),
+        inp("content/guides/target.md", "---\ntitle: Target Page\n---\n# Target"),
+        inp("content/guides/café.md", "---\ntitle: Café Notes\n---\n# Café"),
+    ], "index")
+    assert plan.diagnostics.is_empty()
+    assert plan.links.len() == 3
+
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, [], false)
+    assert rewritten.diagnostics.is_empty()
+    assert rewritten.text == "[Target Page](guides/target.html) [Code heading](guides/target.html#code-x-y) [A \\] &](guides/café.html#part%2F%C3%A9%3F%26%25%23)"
+    assert rewritten.edits.len() == 3
+    for edit in rewritten.edits.view_of() {
+        assert edit.original.path == "index.md"
+        assert edit.original.span.start < edit.original.span.end
+    }
+}
+
+test "wiki rewriting escapes structurally unsafe destinations" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "[[x(y#one|wiki]]"),
+        inp("content/x(y.md", "---\ntitle: X\n---\n# X"),
+    ], "index")
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, [], false)
+    assert rewritten.diagnostics.is_empty()
+    assert rewritten.text == "[wiki](<x(y.html#one>)"
+}
+
+test "included wiki links retain physical occurrence ranges and line locations" {
+    let token = "[[guides/target#missing|Included]]"
+    let include_text = "---\ntitle: Part\n---\n\nBefore\n${token}"
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "---\ntitle: Root\n---\n\n{{include includes/part.md}}"),
+        inp("content/includes/part.md", include_text),
+        inp("content/guides/target.md", "# Target"),
+    ], "index")
+    assert plan.diagnostics.is_empty()
+    assert plan.links.len() == 1
+    let link = plan.links[0]
+    assert link.original.path == "includes/part.md"
+    assert link.original.occurrence != 0
+    assert link.original.span == ByteSpan {
+        start: include_text.len() - token.len(),
+        end: include_text.len(),
+    }
+    assert link.line == 6 && link.col == 1
+
+    let headings: Vec<HeadingPage> = [HeadingPage { page_id: "guides/target", ids: ["present"] }]
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, headings, true)
+    assert rewritten.text.is_empty() && rewritten.edits.is_empty()
+    assert rewritten.diagnostics.len() == 1
+    let diagnostic = rewritten.diagnostics[0]
+    assert diagnostic.code == "EREFERENCEMISSING"
+    assert diagnostic.path == "includes/part.md"
+    assert diagnostic.line == 6 && diagnostic.col == 1
+    assert diagnostic.message == "wiki-link heading target \"guides/target#missing\" not found on the page"
+    assert diagnostic.hint == "Point the wiki-link at an existing page entity id, and if using #heading-id match a rendered heading id on that page"
+    assert diagnostic.page_id == .Some("guides/target#missing")
+}
+
+test "wiki heading validation accepts duplicates UTF-8 and punctuation ids byte exactly" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "[[guides/target#dup]] [[guides/target#caf-rsum]] [[guides/target#hello-world]] [[guides/target#nested-deep]]"),
+        inp("content/guides/target.md", "---\ntitle: Target\n---\n# Target"),
+    ], "index")
+    let headings: Vec<HeadingPage> = [HeadingPage {
+        page_id: "guides/target",
+        ids: ["dup", "dup", "caf-rsum", "hello-world", "nested-deep"],
+    }]
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, headings, true)
+    assert rewritten.diagnostics.is_empty()
+    assert rewritten.text == "[Target](guides/target.html#dup) [Target](guides/target.html#caf-rsum) [Target](guides/target.html#hello-world) [Target](guides/target.html#nested-deep)"
+}
+
+test "wiki planning scans expanded code boundaries and excludes fenced code" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "{{include includes/open.md}}[[guides/target]]`\n```md\n[[guides/target]]\n```\n"),
+        inp("content/includes/open.md", "`"),
+        inp("content/guides/target.md", "# Target"),
+    ], "index")
+    assert compiled.pages.len() == 2
+    assert plan.diagnostics.is_empty()
+    assert plan.links.is_empty()
+}
+
+test "wiki planning rejects tokens assembled across physical sources" {
+    let (compiled, plan) = wiki_plan([
+        inp("content/index.md", "[{{include includes/part.md}}guides/target]]"),
+        inp("content/includes/part.md", "["),
+        inp("content/guides/target.md", "# Target"),
+    ], "index")
+    assert plan.links.is_empty()
+    assert plan.diagnostics.len() == 1
+    assert plan.diagnostics[0].code == "EREFERENCESYNTAX"
+    let rewritten = rewrite_wiki(plan, wiki_page(compiled, "index"), compiled.pages, [], false)
+    assert rewritten.text.is_empty() && rewritten.edits.is_empty()
+    assert rewritten.diagnostics.len() == 1
+}

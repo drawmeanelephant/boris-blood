@@ -1,0 +1,308 @@
+namespace boris.core
+
+const MAX_WIKI_DESTINATION_BYTES: u64 = 2048
+const MAX_WIKI_DESTINATION_DEPTH: u64 = 32
+const WIKI_REFERENCE_HINT: str = "Point the wiki-link at an existing page entity id, and if using #heading-id match a rendered heading id on that page"
+
+pub struct HeadingPage {
+    pub page_id: str
+    pub ids: Vec<str>
+}
+
+pub struct WikiLink {
+    pub target: str
+    pub fragment: Option<str>
+    pub label: Option<str>
+    pub expanded: ByteSpan
+    pub original: LocatedSpan
+    pub line: u64
+    pub col: u64
+}
+
+pub struct WikiPlan {
+    pub expanded: ExpansionResult
+    pub links: Vec<WikiLink>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+pub struct WikiEdit {
+    pub expanded: ByteSpan
+    pub original: LocatedSpan
+    pub replacement: str
+}
+
+pub struct WikiRewrite {
+    pub text: str
+    pub edits: Vec<WikiEdit>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+fn physical_line_col(sources: Vec<SourceInput>, path: str, offset: u64, fallback: (u64, u64)) -> (u64, u64) {
+    let input: SourceInput = match find_source(sources, path) {
+        .Some(value) => value,
+        .None => return fallback,
+    }
+    let text: str = match input.text {
+        .Some(value) => value,
+        .None => return fallback,
+    }
+    line_col(text, offset, 0)
+}
+
+fn relocate_diagnostic(
+    expanded: ExpansionResult,
+    sources: Vec<SourceInput>,
+    offset: u64,
+    diagnostic: Diagnostic,
+) -> Diagnostic {
+    let located: LocatedSpan = match expanded.locate_offset(offset) {
+        .Some(value) => value,
+        .None => return diagnostic.clone(),
+    }
+    let (line, col) = physical_line_col(sources, located.path, located.span.start,
+        (diagnostic.line, diagnostic.col))
+    Diagnostic {
+        code: diagnostic.code.clone(),
+        path: located.path.clone(),
+        line: line,
+        col: col,
+        message: diagnostic.message.clone(),
+        hint: diagnostic.hint.clone(),
+        page_id: diagnostic.page_id.clone(),
+    }
+}
+
+fn cross_source_diagnostic(expanded: ExpansionResult, sources: Vec<SourceInput>, hit: ScanHit) -> Diagnostic {
+    let diagnostic: Diagnostic = with_page(make_diag("", "EREFERENCESYNTAX", hit.line, hit.col,
+        "wiki-link crosses include source boundaries",
+        "Keep each wiki-link within one physical source file"), hit.target)
+    relocate_diagnostic(expanded, sources, hit.offset, diagnostic)
+}
+
+pub fn plan_wiki(expanded: ExpansionResult, sources: Vec<SourceInput>) -> WikiPlan {
+    let scanned: ScanResult = scan_references(expanded.text, "", 0)
+    match scanned.diagnostic.clone() {
+        .Some(diagnostic) => {
+            let relocated: Diagnostic = relocate_diagnostic(expanded, sources, scanned.error_start, diagnostic)
+            return WikiPlan { expanded: expanded.clone(), links: [], diagnostics: [relocated] }
+        }
+        .None => {},
+    }
+
+    let links: Vec<WikiLink> = []
+    for hit in scanned.hits.view_of() {
+        let span: ByteSpan = ByteSpan { start: hit.offset, end: hit.end }
+        let expected: str = expanded.text[hit.offset..hit.end].clone()
+        let located: LocatedSpan = match expanded.locate_bytes(sources, span, expected) {
+            .Some(value) => value,
+            .None => {
+                let diagnostic: Diagnostic = cross_source_diagnostic(expanded, sources, hit)
+                return WikiPlan { expanded: expanded.clone(), links: [], diagnostics: [diagnostic] }
+            }
+        }
+        let (line, col) = physical_line_col(sources, located.path, located.span.start, (hit.line, hit.col))
+        links.push(WikiLink {
+            target: hit.target.clone(),
+            fragment: hit.fragment.clone(),
+            label: hit.label.clone(),
+            expanded: span,
+            original: located,
+            line: line,
+            col: col,
+        })
+    }
+    WikiPlan { expanded: expanded.clone(), links: links, diagnostics: [] }
+}
+
+fn page_default_label(pages: Vec<Page>, id: str) -> Option<str> {
+    for page in pages.view_of() {
+        if page.id != id { continue }
+        return .Some(match page.title.clone() {
+            .Some(title) => title,
+            .None => page.id.clone(),
+        })
+    }
+    .None
+}
+
+fn heading_membership(headings: Vec<HeadingPage>, entity_id: str, fragment: str) -> Option<bool> {
+    for page in headings.view_of() {
+        if page.page_id != entity_id { continue }
+        for id in page.ids.view_of() {
+            if id == fragment { return .Some(true) }
+        }
+        return .Some(false)
+    }
+    .None
+}
+
+fn missing_entity_diagnostic(link: WikiLink, pages: Vec<Page>) -> Diagnostic {
+    let base: str = "wiki-link target \"${link.target}\" not found in the page graph"
+    let message: str = match nearest_id(pages, link.target) {
+        .Some(nearest) => "${base} (did you mean \"${nearest}\"?)",
+        .None => base,
+    }
+    with_page(make_diag(link.original.path, "EREFERENCEMISSING", link.line, link.col,
+        message, WIKI_REFERENCE_HINT), link.target)
+}
+
+fn missing_heading_diagnostic(link: WikiLink, fragment: str) -> Diagnostic {
+    let detail: str = "${link.target}#${fragment}"
+    with_page(make_diag(link.original.path, "EREFERENCEMISSING", link.line, link.col,
+        "wiki-link heading target \"${detail}\" not found on the page", WIKI_REFERENCE_HINT), detail)
+}
+
+fn push_escaped_label(mut out: std.bytes.Bytes, label: str) {
+    let bytes: [u8] = label
+    for byte in bytes {
+        if byte == 92 || byte == 93 { out.push_byte(92) }
+        out.push_byte(byte)
+    }
+}
+
+fn push_encoded_fragment(mut out: std.bytes.Bytes, fragment: str) {
+    let hex: [u8] = "0123456789ABCDEF"
+    let bytes: [u8] = fragment
+    for byte in bytes {
+        let unreserved: bool = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
+            (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 || byte == 95 || byte == 126
+        if unreserved {
+            out.push_byte(byte)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex[(byte >> 4) & 15])
+            out.push_byte(hex[byte & 15])
+        }
+    }
+}
+
+fn ascii_punctuation(byte: u8) -> bool {
+    (byte >= 33 && byte <= 47) || (byte >= 58 && byte <= 64) ||
+        (byte >= 91 && byte <= 96) || (byte >= 123 && byte <= 126)
+}
+
+fn bare_destination_safe(bytes: [u8]) -> bool {
+    if bytes.len() == 0 || bytes.len() > MAX_WIKI_DESTINATION_BYTES || bytes[0] == 60 { return false }
+    let depth: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let byte: u8 = bytes[at]
+        if byte == 32 || byte < 32 || byte == 127 { return false }
+        if byte == 92 && at + 1 < bytes.len() && ascii_punctuation(bytes[at + 1]) {
+            at += 2
+            continue
+        }
+        if byte == 40 {
+            depth += 1
+            if depth > MAX_WIKI_DESTINATION_DEPTH { return false }
+        } else if byte == 41 {
+            if depth == 0 { return false }
+            depth -= 1
+        }
+        at += 1
+    }
+    depth == 0
+}
+
+fn escaped_byte(bytes: [u8], at: u64) -> bool {
+    let slashes: u64 = 0
+    loop (cursor: u64 = at) {
+        if cursor == 0 || bytes[cursor - 1] != 92 { return slashes % 2 == 1 }
+        slashes += 1
+        continue(cursor - 1)
+    }
+    false
+}
+
+fn format_destination(href: str) -> Option<str> {
+    let bytes: [u8] = href
+    if bare_destination_safe(bytes) { return .Some(href.clone()) }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(60)
+    for index in 0..bytes.len() {
+        if (bytes[index] == 60 || bytes[index] == 62) && !escaped_byte(bytes, index) {
+            out.push_byte(92)
+        }
+        out.push_byte(bytes[index])
+    }
+    out.push_byte(62)
+    if href.len() > MAX_WIKI_DESTINATION_BYTES { return .None }
+    .Some(out.into_str_lossy())
+}
+
+fn destination_error(link: WikiLink) -> Diagnostic {
+    with_page(make_diag(link.original.path, "EREFERENCESYNTAX", link.line, link.col,
+        "wiki-link destination exceeds the Markdown parser limit",
+        "Shorten the entity id or heading fragment"), link.target)
+}
+
+fn rewrite_failure(diagnostics: Vec<Diagnostic>) -> WikiRewrite {
+    WikiRewrite { text: "", edits: [], diagnostics: diagnostics.clone() }
+}
+
+pub fn rewrite_wiki(
+    plan: WikiPlan,
+    current_page: Page,
+    pages: Vec<Page>,
+    headings: Vec<HeadingPage>,
+    validate_fragments: bool,
+) -> WikiRewrite {
+    if !plan.diagnostics.is_empty() { return rewrite_failure(plan.diagnostics) }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let edits: Vec<WikiEdit> = []
+    let cursor: u64 = 0
+    for link in plan.links.view_of() {
+        let default_label: str = match page_default_label(pages, link.target) {
+            .Some(label) => label,
+            .None => return rewrite_failure([missing_entity_diagnostic(link, pages)]),
+        }
+        if validate_fragments {
+            match link.fragment.clone() {
+                .Some(fragment) => {
+                    match heading_membership(headings, link.target, fragment) {
+                        .Some(true) => {},
+                        .Some(false) => return rewrite_failure([missing_heading_diagnostic(link, fragment)]),
+                        .None => return rewrite_failure([missing_entity_diagnostic(link, pages)]),
+                    }
+                }
+                .None => {},
+            }
+        }
+
+        let label: str = match link.label.clone() {
+            .Some(authored) => authored,
+            .None => default_label,
+        }
+        let href: std.bytes.Bytes = std.bytes.Bytes.new()
+        href.push_str(relative_href(html_output_path(current_page.id), html_output_path(link.target)))
+        match link.fragment.clone() {
+            .Some(fragment) => {
+                href.push_byte(35)
+                push_encoded_fragment(mut href, fragment)
+            }
+            .None => {},
+        }
+        let destination: str = match format_destination(href.into_str_lossy()) {
+            .Some(value) => value,
+            .None => return rewrite_failure([destination_error(link)]),
+        }
+        let replacement: std.bytes.Bytes = std.bytes.Bytes.new()
+        replacement.push_byte(91)
+        push_escaped_label(mut replacement, label)
+        replacement.push_str("](")
+        replacement.push_str(destination)
+        replacement.push_byte(41)
+        let replacement_text: str = replacement.into_str_lossy()
+
+        out.push_str(plan.expanded.text[cursor..link.expanded.start])
+        out.push_str(replacement_text)
+        edits.push(WikiEdit {
+            expanded: link.expanded,
+            original: link.original.clone(),
+            replacement: replacement_text,
+        })
+        cursor = link.expanded.end
+    }
+    out.push_str(plan.expanded.text[cursor..plan.expanded.text.len()])
+    WikiRewrite { text: out.into_str_lossy(), edits: edits, diagnostics: [] }
+}

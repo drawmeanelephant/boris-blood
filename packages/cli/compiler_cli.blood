@@ -3,11 +3,13 @@ namespace boris
 const COMPILER_ID: str = "boris/2026.12.3"
 const IR_FILES: [str; 4] = ["manifest.json", "graph.json", "build-report.json", "completion.json"]
 const USAGE: str = """
-usage: boris validate [--input=DIR] [--quiet]
+usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
+       boris validate [--input=DIR] [--quiet]
        boris check [--input=DIR] [--quiet] [--fail-on-FINDING]
-       boris build --html-dir=DIR --html-layout=FILE [--input=DIR] [--quiet]
+       boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
+       boris [--flavor=plain|commonmark|gfm] [FILE...]
 """
 
 struct CliConfig {
@@ -21,7 +23,7 @@ struct CliConfig {
 }
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
-    if args.is_empty() { return false }
+    if args.is_empty() { return true }
     if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--input" || word == "--out" ||
@@ -54,6 +56,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let html_layout: str = ""
     let quiet: bool = false
     let no_rag: bool = false
+    let out_set: bool = false
+    let html_dir_set: bool = false
+    let html_layout_set: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
 
     loop (i: u64 = start) {
@@ -71,28 +76,34 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         if word == "--out" {
             if i + 1 >= args.len() { usage_error("--out requires a directory"); return .None }
             out_dir = args[i + 1].clone()
+            out_set = true
             continue(i + 2)
         }
         if word.starts_with("--out=") {
             out_dir = word[6..word.len()].clone()
+            out_set = true
             continue(i + 1)
         }
         if word == "--html-dir" {
             if i + 1 >= args.len() { usage_error("--html-dir requires a directory"); return .None }
             html_dir = args[i + 1].clone()
+            html_dir_set = true
             continue(i + 2)
         }
         if word.starts_with("--html-dir=") {
             html_dir = word[11..word.len()].clone()
+            html_dir_set = true
             continue(i + 1)
         }
         if word == "--html-layout" {
             if i + 1 >= args.len() { usage_error("--html-layout requires a file"); return .None }
             html_layout = args[i + 1].clone()
+            html_layout_set = true
             continue(i + 2)
         }
         if word.starts_with("--html-layout=") {
             html_layout = word[14..word.len()].clone()
+            html_layout_set = true
             continue(i + 1)
         }
         if word == "--quiet" {
@@ -133,6 +144,12 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         usage_error("unknown argument: ${word}")
         return .None
+    }
+
+    if start == 0 && !out_set && !no_rag { command = "build" }
+    if command == "build" {
+        if !html_dir_set { html_dir = "dist" }
+        if !html_layout_set { html_layout = "themes/boris/layouts/main.html" }
     }
 
     if command == "check" && policy.fail_on_stale {
@@ -355,19 +372,64 @@ struct HtmlPage {
     html: str
 }
 
-fn render_html_pages(pages: Vec<boris.core.Page>, layout: ContentLayout) -> Option<Vec<HtmlPage>> {
-    let rendered_pages: Vec<HtmlPage> = []
+enum HtmlRenderFailure {
+    Diagnostics(Vec<boris.core.Diagnostic>)
+    UnsupportedMarkdown
+}
+
+fn render_html_pages(
+    pages: Vec<boris.core.Page>,
+    sources: Vec<boris.core.SourceInput>,
+    layout: ContentLayout,
+) -> Result<Vec<HtmlPage>, HtmlRenderFailure> {
+    let plans: Vec<boris.core.WikiPlan> = []
+    let bootstrap_bodies: Vec<str> = []
     for page in pages.view_of() {
-        let body: str = match render_boris_body(page.body) {
+        let expanded: boris.core.ExpansionResult = boris.core.expand_page(page, sources)
+        if !expanded.diagnostics.is_empty() {
+            return .Err(.Diagnostics(expanded.diagnostics))
+        }
+        let plan: boris.core.WikiPlan = boris.core.plan_wiki(expanded, sources)
+        if !plan.diagnostics.is_empty() {
+            return .Err(.Diagnostics(plan.diagnostics))
+        }
+        let bootstrap: boris.core.WikiRewrite = boris.core.rewrite_wiki(plan, page, pages, [], false)
+        if !bootstrap.diagnostics.is_empty() {
+            return .Err(.Diagnostics(bootstrap.diagnostics))
+        }
+        let body: str = match render_boris_body(bootstrap.text) {
             .Some(html) => html,
-            .None => return .None,
+            .None => return .Err(.UnsupportedMarkdown),
+        }
+        plans.push(plan)
+        bootstrap_bodies.push(body)
+    }
+
+    let headings: Vec<boris.core.HeadingPage> = []
+    for index in 0..pages.len() {
+        headings.push(boris.core.HeadingPage {
+            page_id: pages[index].id.clone(),
+            ids: rendered_heading_ids(bootstrap_bodies[index]),
+        })
+    }
+
+    let rendered_pages: Vec<HtmlPage> = []
+    for index in 0..pages.len() {
+        let rewritten: boris.core.WikiRewrite = boris.core.rewrite_wiki(
+            plans[index], pages[index], pages, headings, true)
+        if !rewritten.diagnostics.is_empty() {
+            return .Err(.Diagnostics(rewritten.diagnostics))
+        }
+        let body: str = match render_boris_body(rewritten.text) {
+            .Some(html) => html,
+            .None => return .Err(.UnsupportedMarkdown),
         }
         rendered_pages.push(HtmlPage {
-            route: html_route(page.id),
+            route: html_route(pages[index].id),
             html: splice_content(layout, body),
         })
     }
-    .Some(rendered_pages)
+    .Ok(rendered_pages)
 }
 
 fn route_parent(route: str) -> str {
@@ -404,7 +466,12 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         std.sys.IoError { kind, .. } => {
             // Blood formats this payload as display text; the oracle names the error.
             let code: str = if std.sys.Fs.exists(config.html_layout)? { "${kind}" } else { "FileNotFound" }
-            std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${code} [Fix the layout template and retry the build]")
+            let hint: str = if config.html_layout == "themes/boris/layouts/main.html" {
+                "The default layout path assumes the shipped themes/boris theme; pass --html-layout PATH to select an existing template"
+            } else {
+                "Fix the layout template and retry the build"
+            }
+            std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${code} [${hint}]")
             std.sys.Stdio.eprintln("error: one or more HTML targets failed due to I/O or a system error")
             return 3
         }
@@ -443,9 +510,13 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 1
     }
-    let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, layout) {
-        .Some(rendered) => rendered,
-        .None => {
+    let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, compiled.sources, layout) {
+        .Ok(rendered) => rendered,
+        .Err(.Diagnostics(diagnostics)) => {
+            std.sys.Stdio.write_err_bytes(diagnostics_text(diagnostics))?
+            return 1
+        }
+        .Err(.UnsupportedMarkdown) => {
             std.sys.Stdio.eprintln("error: content or layout failure: UnsupportedMarkdown")
             return 1
         }
@@ -522,6 +593,11 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
 
     if config.command == "validate" {
+        let expansion_diagnostics: Vec<boris.core.Diagnostic> = boris.core.preflight_expansions(compiled.pages, compiled.sources)
+        if !expansion_diagnostics.is_empty() {
+            std.sys.Stdio.write_err_bytes(diagnostics_text(expansion_diagnostics))?
+            return 1
+        }
         if !config.quiet { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
         return 0
     }

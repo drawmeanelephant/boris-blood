@@ -37,3 +37,45 @@ pub fn validate_entity_id(id: str) -> bool {
     if is_page_file(last) { return false }
     true
 }
+
+pub fn html_output_path(page_id: str) -> str {
+    "${page_id}.html"
+}
+
+fn output_dir(path: str) -> str {
+    let bytes: [u8] = path
+    loop (at: u64 = path.len()) {
+        if at == 0 { return "" }
+        if bytes[at - 1] == 47 { return path[0..at - 1].clone() }
+        continue(at - 1)
+    }
+}
+
+fn output_base(path: str) -> str {
+    let dir: str = output_dir(path)
+    if dir.is_empty() && !path.contains("/") { return path.clone() }
+    path[dir.len() + 1..path.len()].clone()
+}
+
+fn output_parts(path: str) -> Vec<str> {
+    let dir: str = output_dir(path)
+    if dir.is_empty() { return [] }
+    dir.split("/")
+}
+
+pub fn relative_href(from_output: str, to_output: str) -> str {
+    let from_parts: Vec<str> = output_parts(from_output)
+    let to_parts: Vec<str> = output_parts(to_output)
+    let common: u64 = 0
+    while common < from_parts.len() && common < to_parts.len() && from_parts[common] == to_parts[common] {
+        common += 1
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in common..from_parts.len() { out.push_str("../") }
+    for index in common..to_parts.len() {
+        out.push_str(to_parts[index])
+        out.push_byte(47)
+    }
+    out.push_str(output_base(to_output))
+    std.text.from_utf8_lossy(out.view_of())
+}

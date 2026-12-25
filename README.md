@@ -26,22 +26,26 @@ From the repository root:
     blood build boris.main -o ./boris-blood
     ./boris-blood --flavor=plain spike/probe.md
 
-Choose `plain`, `commonmark` or `gfm` (default). Omit the file to read stdin.
-Use trusted input only. The spike passes raw HTML through.
+Choose `plain`, `commonmark` or `gfm` (default). After an explicit `--flavor`,
+omit the file to read stdin. Bare invocation without a flavor selects the default
+HTML build instead. Use trusted input only. The spike passes raw HTML through.
 
 ## Compile and build
 
+    ./boris-blood
     ./boris-blood validate --input content
     ./boris-blood check --input content
     ./boris-blood --input content --out ir --no-rag
     ./boris-blood build --input content --html-dir dist --html-layout layouts/main.html --quiet
 
-The explicit HTML build currently accepts a layout with exactly one
-`{{content}}` marker and no other slots. Its EventStream renderer supports
-top-level headings and paragraphs with basic inline formatting; unsupported
-Markdown structures and known optional layout slots fail closed without
-publishing pages. Search, proof, navigation, theme, and asset outputs are
-not implemented yet.
+Bare and flag-only HTML invocations default to `dist/` and
+`themes/boris/layouts/main.html`. The explicit HTML build currently accepts a
+layout with exactly one `{{content}}` marker and no other slots. Its EventStream
+renderer supports top-level headings and paragraphs, basic inline formatting,
+includes, and wiki links. Unsupported Markdown structures, a missing default
+theme, and known optional layout slots fail closed without publishing pages.
+Valid default-theme publication, search, proof, navigation, and asset outputs
+are not implemented yet.
 
 ## Contributing
 

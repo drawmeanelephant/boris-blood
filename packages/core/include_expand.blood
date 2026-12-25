@@ -1,0 +1,278 @@
+namespace boris.core
+
+const MAX_INCLUDE_EXPANSIONS: u64 = 4096
+const MAX_INCLUDE_EXPANDED_BYTES: u64 = 16 * 1024 * 1024
+
+@derive(Copy, Eq, Show)
+pub struct ByteSpan {
+    pub start: u64
+    pub end: u64
+}
+
+pub struct OriginRun {
+    pub occurrence: u64
+    pub path: str
+    pub expanded: ByteSpan
+    pub original: ByteSpan
+}
+
+@derive(Eq, Show)
+pub struct LocatedSpan {
+    pub occurrence: u64
+    pub path: str
+    pub span: ByteSpan
+}
+
+pub struct ExpansionResult {
+    pub text: str
+    pub runs: Vec<OriginRun>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+struct CachedExpansion {
+    path: str
+    expanded_len: u64
+}
+
+struct ExpandState {
+    text: std.bytes.Bytes
+    runs: Vec<OriginRun>
+    diagnostics: Vec<Diagnostic>
+    next_occurrence: u64
+    expansions: u64
+    budget_used: u64
+    cache: Vec<CachedExpansion>
+}
+
+fn cached_expansion(state: ExpandState, path: str) -> Option<u64> {
+    for cached in state.cache.view_of() {
+        if cached.path == path { return .Some(cached.expanded_len) }
+    }
+    .None
+}
+
+fn remember_expansion(mut state: ExpandState, path: str, expanded_len: u64) {
+    if cached_expansion(state, path).is_some() { return }
+    state.cache.push(CachedExpansion { path: path.clone(), expanded_len: expanded_len })
+}
+
+fn append_origin(
+    mut state: ExpandState,
+    occurrence: u64,
+    path: str,
+    original_offset: u64,
+    body: str,
+    from: u64,
+    to: u64,
+) {
+    if from == to { return }
+    let expanded_start: u64 = state.text.len()
+    let original_start: u64 = original_offset + from
+    let original_end: u64 = original_offset + to
+    let expanded_end: u64 = expanded_start + to - from
+    if state.runs.len() > 0 {
+        let last: u64 = state.runs.len() - 1
+        if state.runs[last].occurrence == occurrence && state.runs[last].path == path &&
+            state.runs[last].original.end == original_start && state.runs[last].expanded.end == expanded_start {
+            state.runs[last].original.end = original_end
+            state.runs[last].expanded.end = expanded_end
+            state.text.push_str(body[from..to])
+            return
+        }
+    }
+    state.text.push_str(body[from..to])
+    state.runs.push(OriginRun {
+        occurrence: occurrence,
+        path: path.clone(),
+        expanded: ByteSpan { start: expanded_start, end: expanded_end },
+        original: ByteSpan { start: original_start, end: original_end },
+    })
+}
+
+fn expand_into(
+    body: str,
+    locus: str,
+    line_base: u64,
+    original_offset: u64,
+    occurrence: u64,
+    sources: Vec<SourceInput>,
+    stack: Vec<str>,
+    depth: u64,
+    charging: bool,
+    mut state: ExpandState,
+) -> bool {
+    let scanned: ScanResult = scan_includes(body, locus, line_base)
+    match scanned.diagnostic {
+        .Some(diagnostic) => {
+            state.diagnostics.push(diagnostic)
+            return false
+        }
+        .None => {},
+    }
+
+    let cursor: u64 = 0
+    for hit in scanned.hits.view_of() {
+        append_origin(mut state, occurrence, locus, original_offset, body, cursor, hit.offset)
+        if stack.contains(hit.target) {
+            state.diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include cycle involving \"${hit.target}\"", "Break cycles or reduce nested/fan-out include expansion"))
+            return false
+        }
+        if depth + 1 > 32 {
+            state.diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include nesting depth exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+            return false
+        }
+        if charging {
+            state.expansions += 1
+            if state.expansions > MAX_INCLUDE_EXPANSIONS {
+                state.diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                    "include expansion budget exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+                return false
+            }
+        }
+
+        let input: SourceInput = match find_source(sources, hit.target) {
+            .Some(value) => value,
+            .None => {
+                state.diagnostics.push(include_diag(locus, hit, "EINCLUDEMISSING",
+                    "include target \"${hit.target}\" not found or unreadable",
+                    "Create the include file under the content root or fix the path"))
+                return false
+            }
+        }
+        let text: str = match input.text {
+            .Some(value) => value,
+            .None => {
+                state.diagnostics.push(include_diag(locus, hit, "EINCLUDEMISSING",
+                    "include target \"${hit.target}\" not found or unreadable",
+                    "Create the include file under the content root or fix the path"))
+                return false
+            }
+        }
+        if text.len() > MAX_INCLUDE_SOURCE_BYTES {
+            state.diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                "include expansion budget exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+            return false
+        }
+
+        let cached: Option<u64> = cached_expansion(state, hit.target)
+        let child_occurrence: u64 = state.next_occurrence
+        state.next_occurrence += 1
+        let subtree_start: u64 = state.text.len()
+        let source: SourceBody = included_body(input.path, text)
+        let next_stack: Vec<str> = []
+        for path in stack.view_of() { next_stack.push(path.clone()) }
+        next_stack.push(hit.target.clone())
+        // Cached subtrees are recomputed for fresh occurrence IDs, but their nested
+        // directives do not charge the oracle budget a second time.
+        if !expand_into(source.body, hit.target, source.line_base, source.offset, child_occurrence,
+            sources, next_stack, depth + 1, charging && cached.is_none(), mut state) {
+            return false
+        }
+        let expanded_len: u64 = state.text.len() - subtree_start
+        match cached {
+            .Some(expected) => assert expanded_len == expected,
+            .None => {},
+        }
+        if charging {
+            if state.budget_used > MAX_INCLUDE_EXPANDED_BYTES ||
+                expanded_len > MAX_INCLUDE_EXPANDED_BYTES - state.budget_used {
+                state.diagnostics.push(include_diag(locus, hit, "EINCLUDECYCLE",
+                    "include expansion budget exceeded", "Break cycles or reduce nested/fan-out include expansion"))
+                return false
+            }
+            state.budget_used += expanded_len
+        }
+        remember_expansion(mut state, hit.target, expanded_len)
+        cursor = hit.end
+    }
+    append_origin(mut state, occurrence, locus, original_offset, body, cursor, body.len())
+    true
+}
+
+pub fn expand_page(page: Page, sources: Vec<SourceInput>) -> ExpansionResult {
+    let state = ExpandState {
+        text: std.bytes.Bytes.new(),
+        runs: [],
+        diagnostics: [],
+        next_occurrence: 1,
+        expansions: 0,
+        budget_used: 0,
+        cache: [],
+    }
+    let ok: bool = expand_into(page.body, page.source_path, page.body_line_base, page.body_offset, 0,
+        sources, [page.source_path.clone()], 0, true, mut state)
+    if !ok {
+        return ExpansionResult { text: "", runs: [], diagnostics: state.diagnostics }
+    }
+    ExpansionResult {
+        text: state.text.into_str_lossy(),
+        runs: state.runs,
+        diagnostics: [],
+    }
+}
+
+pub fn preflight_expansions(pages: Vec<Page>, sources: Vec<SourceInput>) -> Vec<Diagnostic> {
+    for page in pages.view_of() {
+        let expanded: ExpansionResult = expand_page(page, sources)
+        if !expanded.diagnostics.is_empty() { return expanded.diagnostics }
+    }
+    []
+}
+
+pub fn ExpansionResult.locate(result: ExpansionResult, span: ByteSpan) -> Option<LocatedSpan> {
+    if span.start >= span.end || span.end > result.text.len() { return .None }
+    let found: Option<LocatedSpan> = .None
+    for run in result.runs.view_of() {
+        if span.start < run.expanded.start || span.end > run.expanded.end { continue }
+        if found.is_some() { return .None }
+        found = .Some(LocatedSpan {
+            occurrence: run.occurrence,
+            path: run.path.clone(),
+            span: ByteSpan {
+                start: run.original.start + span.start - run.expanded.start,
+                end: run.original.start + span.end - run.expanded.start,
+            },
+        })
+    }
+    found
+}
+
+pub fn ExpansionResult.locate_offset(result: ExpansionResult, offset: u64) -> Option<LocatedSpan> {
+    if offset > result.text.len() { return .None }
+    for run in result.runs.view_of() {
+        if offset < run.expanded.start || offset >= run.expanded.end { continue }
+        let original: u64 = run.original.start + offset - run.expanded.start
+        return .Some(LocatedSpan {
+            occurrence: run.occurrence,
+            path: run.path.clone(),
+            span: ByteSpan { start: original, end: original },
+        })
+    }
+    if offset == result.text.len() && result.runs.len() > 0 {
+        let run: OriginRun = result.runs[result.runs.len() - 1]
+        if run.expanded.end == offset {
+            return .Some(LocatedSpan {
+                occurrence: run.occurrence,
+                path: run.path.clone(),
+                span: ByteSpan { start: run.original.end, end: run.original.end },
+            })
+        }
+    }
+    .None
+}
+
+pub fn ExpansionResult.locate_bytes(
+    result: ExpansionResult,
+    sources: Vec<SourceInput>,
+    span: ByteSpan,
+    expected: str,
+) -> Option<LocatedSpan> {
+    let located: LocatedSpan = result.locate(span)?
+    let input: SourceInput = find_source(sources, located.path)?
+    let text: str = input.text?
+    if located.span.end > text.len() { return .None }
+    if text[located.span.start..located.span.end] != expected { return .None }
+    .Some(located)
+}
