@@ -61,7 +61,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let html_dir_set: bool = false
     let html_layout_set: bool = false
     let static_dir: str = ""
-    let static_dir_set: bool = false
+    let __static_dir_set: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
 
     loop (i: u64 = start) {
@@ -112,12 +112,12 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         if word == "--static-dir" {
             if i + 1 >= args.len() { usage_error("--static-dir requires a directory"); return .None }
             static_dir = args[i + 1].clone()
-            static_dir_set = true
+            __static_dir_set = true
             continue(i + 2)
         }
         if word.starts_with("--static-dir=") {
             static_dir = word[13..word.len()].clone()
-            static_dir_set = true
+            __static_dir_set = true
             continue(i + 1)
         }
         if word == "--quiet" {
@@ -219,6 +219,17 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         quiet: quiet,
         policy: policy,
     })
+}
+
+
+fn find_last_slash(path: str) -> Option<u64> {
+    let bytes: [u8] = path
+    let i: u64 = bytes.len
+    while i > 0 {
+        i -= 1
+        if bytes[i] == 47 { return .Some(i) }
+    }
+    .None
 }
 
 fn paths_collide(input: str, out_dir: str) -> bool {
@@ -685,8 +696,11 @@ fn stage_static_assets(static_root: str, stage: str, pages: Vec<HtmlPage>) -> u8
             if other == rel { continue }
         }
         let dest: str = std.path.join(stage, rel)
-        let parent: str = try { std.path.parent(dest)? } catch { std.NotFound { .. } => stage.clone() }
-        std.sys.Fs.make_dir_all(parent)?
+        let slash: Option<u64> = find_last_slash(dest)
+        match slash {
+            .Some(pos) => std.sys.Fs.make_dir_all(dest[0..pos])?,
+            .None => {},
+        }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(static_root, rel))?
         std.sys.Fs.write(dest, bytes)?
     }
@@ -719,6 +733,8 @@ fn stage_content_assets(content_root: str, stage: str) needs { std.sys.Fs } fail
         let slash: Option<u64> = find_last_slash(dest)
         match slash {
             .Some(pos) => std.sys.Fs.make_dir_all(dest[0..pos])?,
+            .None => {},
+        }
             .None => {},
         }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(content_root, rel))?
