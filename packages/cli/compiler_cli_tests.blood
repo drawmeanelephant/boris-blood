@@ -1,0 +1,98 @@
+namespace boris
+
+test "compiler command dispatch does not capture spike rendering" {
+    assert compiler_requested(["validate"])
+    assert compiler_requested(["check", "--fail-on-draft"])
+    assert compiler_requested(["--input=content", "--out=ir"])
+    assert !compiler_requested([])
+    assert !compiler_requested(["--flavor=gfm", "page.md"])
+}
+
+test "filesystem discovery is deterministic under reversed creation order" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-discovery")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        std.sys.Fs.make_dir_all(std.path.join(content, "nested"))?
+        std.sys.write_text(std.path.join(content, "z.md"), "# Z\n")?
+        std.sys.write_text(std.path.join(std.path.join(content, "nested"), "m.md"), "# M\n")?
+        std.sys.write_text(std.path.join(content, "a.md"), "# A\n")?
+
+        let discovery: Discovery = discover_inputs(content)?
+        assert !discovery.symlink_rejected
+        let compiled: boris.core.Compiled = boris.core.compile(discovery.inputs)
+        assert compiled.diagnostics.is_empty()
+        assert compiled.pages.len() == 3
+        assert compiled.pages[0].id == "a"
+        assert compiled.pages[1].id == "nested/m"
+        assert compiled.pages[2].id == "z"
+        assert compiled.pages[1].source_path == "nested/m.md"
+    }
+}
+
+test "filesystem discovery preserves malformed UTF-8 as a content diagnostic" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-utf8")?
+        defer tmp.close()?
+        let content: str = std.path.join(tmp.path(), "content")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.Fs.write(std.path.join(content, "bad.md"), [255, 254])?
+
+        let discovery: Discovery = discover_inputs(content)?
+        assert !discovery.symlink_rejected
+        let compiled: boris.core.Compiled = boris.core.compile(discovery.inputs)
+        assert compiled.diagnostics.len() == 1
+        assert compiled.diagnostics[0].code == "EINVALIDUTF8"
+        assert compiled.diagnostics[0].path == "bad.md"
+    }
+}
+
+test "real CLI publishes IR and removes stale artifacts after failure" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-publish")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "ir")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.Fs.make_dir_all(out)?
+        let page: str = std.path.join(content, "home.md")
+        std.sys.write_text(page, "# Home\n\n[[missing]]\n")?
+        std.sys.write_text(std.path.join(out, "manifest.json"), "stale")?
+        std.sys.write_text(std.path.join(out, "graph.json"), "stale")?
+        std.sys.write_text(std.path.join(out, "completion.json"), "stale")?
+
+        let fail_args: Vec<str> = ["--input", content.clone(), "--out", out.clone(), "--no-rag", "--quiet"]
+        assert run_compiler(fail_args) == 1
+        assert !std.sys.Fs.exists(std.path.join(out, "manifest.json"))?
+        assert !std.sys.Fs.exists(std.path.join(out, "graph.json"))?
+        assert !std.sys.Fs.exists(std.path.join(out, "completion.json"))?
+        assert std.sys.Fs.exists(std.path.join(out, "build-report.json"))?
+        assert std.sys.Fs.read_text(std.path.join(out, "build-report.json"))?.contains("\"ok\": false")
+
+        std.sys.write_text(page, "# Home\n")?
+        let ok_args: Vec<str> = ["--input", content.clone(), "--out", out.clone(), "--no-rag", "--quiet"]
+        assert run_compiler(ok_args) == 0
+        for name in IR_FILES {
+            assert std.sys.Fs.exists(std.path.join(out, name))?
+        }
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+
+        assert run_compiler(["validate", "--input", content.clone(), "--quiet"]) == 0
+        assert run_compiler(["check", "--input", content.clone(), "--quiet"]) == 0
+        assert run_compiler(["check", "--input", content.clone(), "--quiet", "--fail-on-stale"]) == 2
+        assert run_compiler(["check", "--input", content, "--quiet", "--fail-on-unreferenced"]) == 1
+    }
+}
+
+test "real CLI rejects an output tree inside the content root" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-collision")?
+        defer tmp.close()?
+        let content: str = std.path.join(tmp.path(), "content")
+        std.sys.Fs.make_dir_all(content)?
+        let out: str = std.path.join(content, "ir")
+        assert run_compiler(["--input", content, "--out", out, "--quiet"]) == 2
+    }
+}

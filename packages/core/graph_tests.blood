@@ -1,0 +1,112 @@
+namespace boris.core
+
+pub fn inp(path: str, text: str) -> SourceInput {
+    SourceInput { path: path.clone(), text: .Some(text.clone()) }
+}
+
+pub fn inp_bad_utf8(path: str) -> SourceInput {
+    SourceInput { path: path.clone(), text: .None }
+}
+
+pub fn ids_of(c: Compiled) -> str {
+    let parts: Vec<str> = []
+    for p in c.pages.view_of() { parts.push(p.id.clone()) }
+    std.text.join(parts, ",")
+}
+
+pub fn diags_of(c: Compiled) -> str {
+    let parts: Vec<str> = []
+    for d in c.diagnostics.view_of() { parts.push(render_diag(d)) }
+    std.text.join(parts, "\n")
+}
+
+pub fn valid_inputs() -> Vec<SourceInput> {
+    [
+        inp("content/trunk-root.md", "---\nid: home\ntitle: Home Trunk\nstatus: published\ntags: [home]\n---\n\n# Home\n"),
+        inp("content/empty-no-fm.md", ""),
+        inp("content/nested/deep/page.md", "---\ntitle: Nested Deep Page\nstatus: published\n---\n\n# Nested\n"),
+        inp("content/satellite-child.md", "---\ntitle: Child Satellite\nparent: home\nstatus: draft\ntags: [satellite]\n---\n\n# Child\n"),
+        inp("content/multi-level-hierarchy/trunk.md", "---\nid: hierarchy-trunk\ntitle: Hierarchy Trunk\n---\n\n# Trunk\n"),
+        inp("content/multi-level-hierarchy/mid.md", "---\nid: hierarchy-mid\ntitle: Hierarchy Mid\nparent: hierarchy-trunk\n---\n\n# Mid\n"),
+        inp("content/multi-level-hierarchy/leaf.md", "---\nid: hierarchy-leaf\ntitle: Hierarchy Leaf\nparent: hierarchy-mid\n---\n\n# Leaf\n"),
+        inp("content/multi-level-hierarchy/great-grandchild.md", "---\nid: hierarchy-great-grandchild\ntitle: Hierarchy Great-Grandchild\nparent: hierarchy-leaf\n---\n\n# Great-grandchild\n"),
+    ]
+}
+
+test "valid corpus compiles to oracle page order and indices" {
+    let c = compile(valid_inputs())
+    assert diags_of(c) == ""
+    assert ids_of(c) == "empty-no-fm,hierarchy-great-grandchild,hierarchy-leaf,hierarchy-mid,hierarchy-trunk,home,nested/deep/page,satellite-child"
+    assert c.pages[7].parent_index == .Some(5)
+    assert c.pages[1].parent_index == .Some(2)
+    assert c.pages[5].body_offset == 66
+    assert c.pages[6].body_offset == 50
+    assert c.pages[0].body_offset == 0
+    assert !c.parse_failed
+}
+
+test "input order does not change compilation" {
+    let forward: str = ids_of(compile(valid_inputs()))
+    let reversed: Vec<SourceInput> = []
+    let inputs = valid_inputs()
+    loop (i: u64 = inputs.len()) {
+        if i == 0 { break }
+        reversed.push(inputs[i - 1].clone())
+        continue(i - 1)
+    }
+    assert ids_of(compile(reversed)) == forward
+}
+
+test "cycle diagnostics match oracle per member page" {
+    let c = compile([
+        inp("content/b.md", "---\nid: cycle-b\ntitle: Cycle B\nparent: cycle-a\n---\n\n# B\n"),
+        inp("content/a.md", "---\nid: cycle-a\ntitle: Cycle A\nparent: cycle-b\n---\n\n# A\n"),
+    ])
+    assert diags_of(c) == "error: EPARENTCYCLE: a.md:4:1: parent cycle involving cycle-a -> cycle-b -> cycle-a [Break the cycle by changing or removing a parent link]\nerror: EPARENTCYCLE: b.md:4:1: parent cycle involving cycle-a -> cycle-b -> cycle-a [Break the cycle by changing or removing a parent link]"
+}
+
+test "duplicate id diagnostic matches oracle" {
+    let c = compile([
+        inp("content/b.md", "---\nid: shared\ntitle: Beta\n---\n\n# Beta\n"),
+        inp("content/a.md", "---\nid: shared\ntitle: Alpha\n---\n\n# Alpha\n"),
+    ])
+    assert diags_of(c) == "error: EDUPLICATEID: b.md:1:1: duplicate id \"shared\" (also a.md) [Give each document a unique id (path-derived or id: override)]"
+}
+
+test "missing parent diagnostic matches oracle" {
+    let c = compile([inp("content/missing-parent.md", "---\ntitle: Orphan Satellite\nparent: does-not-exist\n---\n\n# Orphan\n")])
+    assert diags_of(c) == "error: EPARENTMISSING: missing-parent.md:3:1: parent \"does-not-exist\" does not exist [Create the parent document or fix the parent id]"
+}
+
+test "self parent diagnostic matches oracle" {
+    let c = compile([inp("content/self-parent.md", "---\nid: loop\ntitle: Self Parent\nparent: loop\n---\n\n# Loop\n")])
+    assert diags_of(c) == "error: EPARENTSELF: self-parent.md:4:1: parent \"loop\" refers to this document [Remove parent or point it at a different document id]"
+}
+
+test "invalid utf8 is a parse failure diagnostic" {
+    let c = compile([inp_bad_utf8("content/invalid-utf8.md")])
+    assert diags_of(c) == "error: EINVALIDUTF8: invalid-utf8.md:1:1: source is not valid UTF-8 [Re-encode the file as UTF-8]"
+    assert c.parse_failed
+}
+
+test "space in filename is an invalid page path" {
+    let c = compile([inp("content/my page.md", "# Hi\n")])
+    assert diags_of(c) == "error: EINVALIDPATH: my page.md: not a valid page path [Rename the file; page paths cannot contain spaces, '..', or absolute segments]"
+    assert c.invalid_path == .Some("content/my page.md")
+}
+
+test "foreign textile tree is refused like the oracle" {
+    let c = compile([inp("content/legacy.textile", "h1. Legacy\n")])
+    assert diags_of(c) == "error: ETEXTILE: content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode [Pass --textile for a .textile-only tree]"
+}
+
+test "root includes and .assets trees are skipped, nested includes kept" {
+    let c = compile([
+        inp("content/includes/frag.md", "fragment\n"),
+        inp("content/page.assets/pic.md", "# Pic\n"),
+        inp("content/guides/includes/keep.md", "# Keep\n"),
+        inp("content/keep.md", "# Keep\n"),
+    ])
+    assert diags_of(c) == ""
+    assert ids_of(c) == "guides/includes/keep,keep"
+}

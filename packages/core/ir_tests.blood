@@ -1,0 +1,484 @@
+namespace boris.core
+
+pub const EXPECTED_MANIFEST: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "contentRoot": "content",
+  "pageCount": 8,
+  "pages": [
+    {
+      "index": 0,
+      "id": "empty-no-fm",
+      "sourcePath": "empty-no-fm.md",
+      "role": "trunk",
+      "parent": null,
+      "title": null,
+      "status": null
+    },
+    {
+      "index": 1,
+      "id": "hierarchy-great-grandchild",
+      "sourcePath": "multi-level-hierarchy/great-grandchild.md",
+      "role": "satellite",
+      "parent": "hierarchy-leaf",
+      "title": "Hierarchy Great-Grandchild",
+      "status": null
+    },
+    {
+      "index": 2,
+      "id": "hierarchy-leaf",
+      "sourcePath": "multi-level-hierarchy/leaf.md",
+      "role": "satellite",
+      "parent": "hierarchy-mid",
+      "title": "Hierarchy Leaf",
+      "status": null
+    },
+    {
+      "index": 3,
+      "id": "hierarchy-mid",
+      "sourcePath": "multi-level-hierarchy/mid.md",
+      "role": "satellite",
+      "parent": "hierarchy-trunk",
+      "title": "Hierarchy Mid",
+      "status": null
+    },
+    {
+      "index": 4,
+      "id": "hierarchy-trunk",
+      "sourcePath": "multi-level-hierarchy/trunk.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Hierarchy Trunk",
+      "status": null
+    },
+    {
+      "index": 5,
+      "id": "home",
+      "sourcePath": "trunk-root.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Home Trunk",
+      "status": "published"
+    },
+    {
+      "index": 6,
+      "id": "nested/deep/page",
+      "sourcePath": "nested/deep/page.md",
+      "role": "trunk",
+      "parent": null,
+      "title": "Nested Deep Page",
+      "status": "published"
+    },
+    {
+      "index": 7,
+      "id": "satellite-child",
+      "sourcePath": "satellite-child.md",
+      "role": "satellite",
+      "parent": "home",
+      "title": "Child Satellite",
+      "status": "draft"
+    }
+  ]
+}
+
+"""
+
+pub const EXPECTED_GRAPH: str = """
+{
+  "schemaVersion": "0.2.0",
+  "frozen": true,
+  "nodes": [
+    {
+      "index": 0,
+      "id": "empty-no-fm",
+      "sourcePath": "empty-no-fm.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": null,
+      "status": null,
+      "tags": [],
+      "bodyOffset": 0
+    },
+    {
+      "index": 1,
+      "id": "hierarchy-great-grandchild",
+      "sourcePath": "multi-level-hierarchy/great-grandchild.md",
+      "role": "satellite",
+      "parent": "hierarchy-leaf",
+      "parentIndex": 2,
+      "title": "Hierarchy Great-Grandchild",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 96
+    },
+    {
+      "index": 2,
+      "id": "hierarchy-leaf",
+      "sourcePath": "multi-level-hierarchy/leaf.md",
+      "role": "satellite",
+      "parent": "hierarchy-mid",
+      "parentIndex": 3,
+      "title": "Hierarchy Leaf",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 71
+    },
+    {
+      "index": 3,
+      "id": "hierarchy-mid",
+      "sourcePath": "multi-level-hierarchy/mid.md",
+      "role": "satellite",
+      "parent": "hierarchy-trunk",
+      "parentIndex": 4,
+      "title": "Hierarchy Mid",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 71
+    },
+    {
+      "index": 4,
+      "id": "hierarchy-trunk",
+      "sourcePath": "multi-level-hierarchy/trunk.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": "Hierarchy Trunk",
+      "status": null,
+      "tags": [],
+      "bodyOffset": 51
+    },
+    {
+      "index": 5,
+      "id": "home",
+      "sourcePath": "trunk-root.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": "Home Trunk",
+      "status": "published",
+      "tags": ["home"],
+      "bodyOffset": 66
+    },
+    {
+      "index": 6,
+      "id": "nested/deep/page",
+      "sourcePath": "nested/deep/page.md",
+      "role": "trunk",
+      "parent": null,
+      "parentIndex": null,
+      "title": "Nested Deep Page",
+      "status": "published",
+      "tags": [],
+      "bodyOffset": 50
+    },
+    {
+      "index": 7,
+      "id": "satellite-child",
+      "sourcePath": "satellite-child.md",
+      "role": "satellite",
+      "parent": "home",
+      "parentIndex": 5,
+      "title": "Child Satellite",
+      "status": "draft",
+      "tags": ["satellite"],
+      "bodyOffset": 76
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "type": "page",
+        "value": "hierarchy-great-grandchild"
+      },
+      "to": {
+        "type": "page",
+        "value": "hierarchy-leaf"
+      },
+      "kind": "parent"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "hierarchy-leaf"
+      },
+      "to": {
+        "type": "page",
+        "value": "hierarchy-mid"
+      },
+      "kind": "parent"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "hierarchy-mid"
+      },
+      "to": {
+        "type": "page",
+        "value": "hierarchy-trunk"
+      },
+      "kind": "parent"
+    },
+    {
+      "from": {
+        "type": "page",
+        "value": "satellite-child"
+      },
+      "to": {
+        "type": "page",
+        "value": "home"
+      },
+      "kind": "parent"
+    }
+  ],
+  "reverseIndex": [
+    {
+      "target": {
+        "type": "page",
+        "value": "hierarchy-leaf"
+      },
+      "incomingEdges": [0]
+    },
+    {
+      "target": {
+        "type": "page",
+        "value": "hierarchy-mid"
+      },
+      "incomingEdges": [1]
+    },
+    {
+      "target": {
+        "type": "page",
+        "value": "hierarchy-trunk"
+      },
+      "incomingEdges": [2]
+    },
+    {
+      "target": {
+        "type": "page",
+        "value": "home"
+      },
+      "incomingEdges": [3]
+    }
+  ],
+  "nav": [
+    {
+      "index": 0,
+      "id": "empty-no-fm",
+      "breadcrumb": [0],
+      "children": [],
+      "siblings": []
+    },
+    {
+      "index": 1,
+      "id": "hierarchy-great-grandchild",
+      "breadcrumb": [4, 3, 2, 1],
+      "children": [],
+      "siblings": []
+    },
+    {
+      "index": 2,
+      "id": "hierarchy-leaf",
+      "breadcrumb": [4, 3, 2],
+      "children": [1],
+      "siblings": []
+    },
+    {
+      "index": 3,
+      "id": "hierarchy-mid",
+      "breadcrumb": [4, 3],
+      "children": [2],
+      "siblings": []
+    },
+    {
+      "index": 4,
+      "id": "hierarchy-trunk",
+      "breadcrumb": [4],
+      "children": [3],
+      "siblings": []
+    },
+    {
+      "index": 5,
+      "id": "home",
+      "breadcrumb": [5],
+      "children": [7],
+      "siblings": []
+    },
+    {
+      "index": 6,
+      "id": "nested/deep/page",
+      "breadcrumb": [6],
+      "children": [],
+      "siblings": []
+    },
+    {
+      "index": 7,
+      "id": "satellite-child",
+      "breadcrumb": [5, 7],
+      "children": [],
+      "siblings": []
+    }
+  ]
+}
+
+"""
+
+pub const EXPECTED_COMPLETION: str = """
+{
+  "format": "boris-completion-index",
+  "schema_version": 1,
+  "compiler_id": "boris/2026.12.3",
+  "frozen": true,
+  "entities": [
+    {
+      "id": "empty-no-fm",
+      "title": null,
+      "parent": null,
+      "role": "trunk",
+      "status": null,
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "hierarchy-great-grandchild",
+      "title": "Hierarchy Great-Grandchild",
+      "parent": "hierarchy-leaf",
+      "role": "satellite",
+      "status": null,
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "hierarchy-leaf",
+      "title": "Hierarchy Leaf",
+      "parent": "hierarchy-mid",
+      "role": "satellite",
+      "status": null,
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "hierarchy-mid",
+      "title": "Hierarchy Mid",
+      "parent": "hierarchy-trunk",
+      "role": "satellite",
+      "status": null,
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "hierarchy-trunk",
+      "title": "Hierarchy Trunk",
+      "parent": null,
+      "role": "trunk",
+      "status": null,
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "home",
+      "title": "Home Trunk",
+      "parent": null,
+      "role": "trunk",
+      "status": "published",
+      "tags": ["home"],
+      "relations": []
+    },
+    {
+      "id": "nested/deep/page",
+      "title": "Nested Deep Page",
+      "parent": null,
+      "role": "trunk",
+      "status": "published",
+      "tags": [],
+      "relations": []
+    },
+    {
+      "id": "satellite-child",
+      "title": "Child Satellite",
+      "parent": "home",
+      "role": "satellite",
+      "status": "draft",
+      "tags": ["satellite"],
+      "relations": []
+    }
+  ],
+  "relation_kinds": ["depends_on", "implements", "relates_to", "supersedes"],
+  "parent_targets": ["hierarchy-leaf", "hierarchy-mid", "hierarchy-trunk", "home"],
+  "layout_slots": ["backlinks", "breadcrumb", "children", "content", "footer", "metadata", "nav", "relations", "title", "toc"]
+}
+
+"""
+
+pub const EXPECTED_REPORT_OK: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "ok": true,
+  "contentRoot": "content",
+  "outDir": "ir",
+  "pageCount": 8,
+  "errorCount": 0,
+  "diagnostics": []
+}
+
+"""
+
+test "manifest matches oracle bytes for valid corpus" {
+    let c = compile(valid_inputs())
+    assert manifest_json(c.pages, "content") == EXPECTED_MANIFEST
+}
+
+test "graph matches oracle bytes for valid corpus" {
+    let c = compile(valid_inputs())
+    assert graph_json(c.pages, c.edges) == EXPECTED_GRAPH
+}
+
+test "completion matches oracle bytes for valid corpus" {
+    let c = compile(valid_inputs())
+    assert completion_json(c.pages) == EXPECTED_COMPLETION
+}
+
+test "build report ok matches oracle bytes" {
+    let c = compile(valid_inputs())
+    assert build_report_json(true, "content", "ir", c) == EXPECTED_REPORT_OK
+}
+
+test "build report error carries diagnostic id" {
+    let c = compile([inp("content/missing-parent.md", "---\ntitle: Orphan Satellite\nparent: does-not-exist\n---\n\n# Orphan\n")])
+    let report: str = build_report_json(false, "content", "ir", c)
+    assert report.contains("\"code\": \"EPARENTMISSING\"")
+    assert report.contains("\"id\": \"missing-parent\"")
+    assert report.contains("\"errorCount\": 1")
+}
+
+test "build report distinguishes discovered and parsed page counts" {
+    let duplicate = compile([
+        inp("content/a.md", "---\nid: shared\n---\n# A\n"),
+        inp("content/b.md", "---\nid: shared\n---\n# B\n"),
+    ])
+    assert duplicate.discovered_count == 2
+    assert duplicate.parsed_count == 2
+    assert duplicate.pages.len() == 1
+    assert build_report_json(false, "content", "ir", duplicate).contains("\"pageCount\": 2")
+
+    let mixed = compile([
+        inp("content/a.md", "# A\n"),
+        inp("content/b.md", "---\ntitle: x\ntitle: y\n---\n# B\n"),
+    ])
+    assert mixed.discovered_count == 2
+    assert mixed.parsed_count == 1
+    assert mixed.pages.len() == 1
+    assert mixed.parse_failed
+    assert build_report_json(false, "content", "ir", mixed).contains("\"pageCount\": 1")
+}
+
+test "build report renders scanner path locations as null" {
+    let c = compile([inp("content/my page.md", "# Hi\n")])
+    let report: str = build_report_json(false, "content", "ir", c)
+    assert report.contains("\"pageCount\": 0")
+    assert report.contains("\"sourcePath\": null")
+    assert report.contains("\"line\": null")
+    assert report.contains("\"column\": null")
+}

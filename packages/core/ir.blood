@@ -1,0 +1,410 @@
+namespace boris.core
+
+pub const COMPILER_ID: str = "boris/2026.12.3"
+pub const SEMANTIC_COMPILER_ID: str = "boris/2026.12.3+semantic-relations"
+pub const BASE_SCHEMA_VERSION: str = "0.2.0"
+pub const SEMANTIC_SCHEMA_VERSION: str = "0.3.0"
+
+fn w_lit(mut b: std.bytes.Bytes, s: str) {
+    b.push_str(s)
+}
+
+fn w_num(mut b: std.bytes.Bytes, n: u64) {
+    b.push_u64(n)
+}
+
+fn w_esc(mut b: std.bytes.Bytes, s: str) {
+    let hex: str = "0123456789abcdef"
+    let bs: [u8] = s
+    for byte in bs {
+        if byte == 34 { b.push_str("\\\"") }
+        else if byte == 92 { b.push_str("\\\\") }
+        else if byte == 10 { b.push_str("\\n") }
+        else if byte == 13 { b.push_str("\\r") }
+        else if byte == 9 { b.push_str("\\t") }
+        else if byte < 32 {
+            b.push_str("\\u00")
+            let hi: u64 = (byte / 16).to_u64()
+            let lo: u64 = (byte % 16).to_u64()
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else {
+            b.push_byte(byte)
+        }
+    }
+}
+
+fn w_q(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(34)
+    w_esc(mut b, s)
+    b.push_byte(34)
+}
+
+fn w_opt(mut b: std.bytes.Bytes, o: Option<str>) {
+    match o {
+        .Some(v) => w_q(mut b, v),
+        .None => b.push_str("null"),
+    }
+}
+
+fn w_opt_status(mut b: std.bytes.Bytes, o: Option<Status>) {
+    match o {
+        .Some(s) => w_q(mut b, status_name(s)),
+        .None => b.push_str("null"),
+    }
+}
+
+fn w_opt_num(mut b: std.bytes.Bytes, o: Option<u64>) {
+    match o {
+        .Some(n) => w_num(mut b, n),
+        .None => b.push_str("null"),
+    }
+}
+
+fn w_str_array(mut b: std.bytes.Bytes, items: Vec<str>) {
+    b.push_byte(91)
+    let first: bool = true
+    for item in items.view_of() {
+        if !first { b.push_str(", ") }
+        first = false
+        w_q(mut b, item)
+    }
+    b.push_byte(93)
+}
+
+fn w_num_array(mut b: std.bytes.Bytes, items: Vec<u64>) {
+    b.push_byte(91)
+    let first: bool = true
+    for item in items.view_of() {
+        if !first { b.push_str(", ") }
+        first = false
+        w_num(mut b, item)
+    }
+    b.push_byte(93)
+}
+
+fn finish(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => "{}"
+    }
+}
+
+fn role_name(p: Page) -> str {
+    if p.parent.is_some() { "satellite" } else { "trunk" }
+}
+
+fn has_semantic_relations(pages: Vec<Page>) -> bool {
+    for page in pages.view_of() {
+        if !page.relations.is_empty() { return true }
+    }
+    false
+}
+
+fn schema_version(pages: Vec<Page>) -> str {
+    if has_semantic_relations(pages) { SEMANTIC_SCHEMA_VERSION } else { BASE_SCHEMA_VERSION }
+}
+
+fn compiler_id(pages: Vec<Page>) -> str {
+    if has_semantic_relations(pages) { SEMANTIC_COMPILER_ID } else { COMPILER_ID }
+}
+
+pub fn manifest_json(pages: Vec<Page>, content_root: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"schemaVersion\": ")
+    w_q(mut b, schema_version(pages))
+    w_lit(mut b, ",\n  \"compiler\": ")
+    w_q(mut b, compiler_id(pages))
+    w_lit(mut b, ",\n  \"contentRoot\": ")
+    w_q(mut b, content_root)
+    w_lit(mut b, ",\n  \"pageCount\": ")
+    w_num(mut b, pages.len())
+    w_lit(mut b, ",\n  \"pages\": [")
+    for i in 0..pages.len() {
+        let p: Page = pages[i]
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"index\": ")
+        w_num(mut b, i)
+        w_lit(mut b, ",\n      \"id\": ")
+        w_q(mut b, p.id)
+        w_lit(mut b, ",\n      \"sourcePath\": ")
+        w_q(mut b, p.source_path)
+        w_lit(mut b, ",\n      \"role\": ")
+        w_q(mut b, role_name(p))
+        w_lit(mut b, ",\n      \"parent\": ")
+        w_opt(mut b, p.parent)
+        w_lit(mut b, ",\n      \"title\": ")
+        w_opt(mut b, p.title)
+        w_lit(mut b, ",\n      \"status\": ")
+        w_opt_status(mut b, p.status)
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
+
+fn breadcrumb_of(pages: Vec<Page>, start: u64) -> Vec<u64> {
+    let chain: Vec<u64> = []
+    loop (cur: u64 = start) {
+        chain.push(cur)
+        match pages[cur].parent_index {
+            .Some(pidx) => continue(pidx),
+            .None => break,
+        }
+    }
+    let out: Vec<u64> = []
+    loop (i: u64 = chain.len()) {
+        if i == 0 { break }
+        out.push(chain[i - 1])
+        continue(i - 1)
+    }
+    out
+}
+
+fn children_of(pages: Vec<Page>, idx: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..pages.len() {
+        if pages[i].parent_index == .Some(idx) { out.push(i) }
+    }
+    out
+}
+
+fn siblings_of(pages: Vec<Page>, idx: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    match pages[idx].parent_index {
+        .None => {}
+        .Some(par) => {
+            for i in 0..pages.len() {
+                if i != idx && pages[i].parent_index == .Some(par) { out.push(i) }
+            }
+        }
+    }
+    out
+}
+
+fn w_endpoint(mut b: std.bytes.Bytes, endpoint: Endpoint) {
+    b.push_str("{\n        \"type\": ")
+    w_q(mut b, endpoint.type_name)
+    b.push_str(",\n        \"value\": ")
+    w_q(mut b, endpoint.value)
+    b.push_str("\n      }")
+}
+
+fn w_edge(mut b: std.bytes.Bytes, edge: Edge) {
+    b.push_str("\n    {\n      \"from\": ")
+    w_endpoint(mut b, edge.from)
+    b.push_str(",\n      \"to\": ")
+    w_endpoint(mut b, edge.to)
+    b.push_str(",\n      \"kind\": ")
+    w_q(mut b, edge.kind)
+    b.push_str("\n    }")
+}
+
+fn semantic_edges(pages: Vec<Page>) -> Vec<Edge> {
+    let edges: Vec<Edge> = []
+    for page in pages.view_of() {
+        for relation in page.relations.view_of() {
+            add_edge(mut edges, Edge {
+                from: page_endpoint(page.id),
+                to: page_endpoint(relation.target),
+                kind: relation.kind.clone(),
+            })
+        }
+    }
+    edges.sort_by(|a: Edge, b: Edge| -> Ordering { edge_cmp(a, b) })
+    edges
+}
+
+pub fn graph_json(pages: Vec<Page>, edges: Vec<Edge>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"schemaVersion\": ")
+    w_q(mut b, schema_version(pages))
+    w_lit(mut b, ",\n  \"frozen\": true,\n  \"nodes\": [")
+    for i in 0..pages.len() {
+        let p: Page = pages[i]
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"index\": ")
+        w_num(mut b, i)
+        w_lit(mut b, ",\n      \"id\": ")
+        w_q(mut b, p.id)
+        w_lit(mut b, ",\n      \"sourcePath\": ")
+        w_q(mut b, p.source_path)
+        w_lit(mut b, ",\n      \"role\": ")
+        w_q(mut b, role_name(p))
+        w_lit(mut b, ",\n      \"parent\": ")
+        w_opt(mut b, p.parent)
+        w_lit(mut b, ",\n      \"parentIndex\": ")
+        w_opt_num(mut b, p.parent_index)
+        w_lit(mut b, ",\n      \"title\": ")
+        w_opt(mut b, p.title)
+        w_lit(mut b, ",\n      \"status\": ")
+        w_opt_status(mut b, p.status)
+        w_lit(mut b, ",\n      \"tags\": ")
+        w_str_array(mut b, p.tags)
+        w_lit(mut b, ",\n      \"bodyOffset\": ")
+        w_num(mut b, p.body_offset)
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ],\n  \"edges\": [")
+    for i in 0..edges.len() {
+        if i > 0 { w_lit(mut b, ",") }
+        w_edge(mut b, edges[i])
+    }
+    w_lit(mut b, "\n  ],\n  \"reverseIndex\": [")
+    let targets: Vec<Endpoint> = []
+    for edge in edges.view_of() {
+        let seen: bool = {
+            let found: bool = false
+            for target in targets.view_of() {
+                if endpoint_eq(target, edge.to) { found = true }
+            }
+            found
+        }
+        if !seen {
+            targets.push(Endpoint { type_name: edge.to.type_name.clone(), value: edge.to.value.clone() })
+        }
+    }
+    targets.sort_by(|a: Endpoint, b: Endpoint| -> Ordering { endpoint_cmp(a, b) })
+    for ti in 0..targets.len() {
+        let incoming: Vec<u64> = []
+        for ei in 0..edges.len() {
+            if endpoint_eq(edges[ei].to, targets[ti]) { incoming.push(ei) }
+        }
+        if ti > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"target\": ")
+        w_endpoint(mut b, targets[ti])
+        w_lit(mut b, ",\n      \"incomingEdges\": ")
+        w_num_array(mut b, incoming)
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ],\n  \"nav\": [")
+    for i in 0..pages.len() {
+        let p: Page = pages[i]
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"index\": ")
+        w_num(mut b, i)
+        w_lit(mut b, ",\n      \"id\": ")
+        w_q(mut b, p.id)
+        w_lit(mut b, ",\n      \"breadcrumb\": ")
+        w_num_array(mut b, breadcrumb_of(pages, i))
+        w_lit(mut b, ",\n      \"children\": ")
+        w_num_array(mut b, children_of(pages, i))
+        w_lit(mut b, ",\n      \"siblings\": ")
+        w_num_array(mut b, siblings_of(pages, i))
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ]")
+    if has_semantic_relations(pages) {
+        let relations: Vec<Edge> = semantic_edges(pages)
+        w_lit(mut b, ",\n  \"relations\": [")
+        for i in 0..relations.len() {
+            if i > 0 { w_lit(mut b, ",") }
+            w_edge(mut b, relations[i])
+        }
+        w_lit(mut b, "\n  ]")
+    }
+    w_lit(mut b, "\n}\n")
+    finish(mut b)
+}
+
+pub fn build_report_json(ok: bool, content_root: str, out_dir: str, compiled: Compiled) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"schemaVersion\": ")
+    w_q(mut b, schema_version(compiled.pages))
+    w_lit(mut b, ",\n  \"compiler\": ")
+    w_q(mut b, compiler_id(compiled.pages))
+    w_lit(mut b, ",\n  \"ok\": ")
+    w_lit(mut b, if ok { "true" } else { "false" })
+    w_lit(mut b, ",\n  \"contentRoot\": ")
+    w_q(mut b, content_root)
+    w_lit(mut b, ",\n  \"outDir\": ")
+    w_q(mut b, out_dir)
+    w_lit(mut b, ",\n  \"pageCount\": ")
+    w_num(mut b, compiled.parsed_count)
+    w_lit(mut b, ",\n  \"errorCount\": ")
+    w_num(mut b, compiled.diagnostics.len())
+    w_lit(mut b, ",\n  \"diagnostics\": [")
+    if compiled.diagnostics.is_empty() {
+        w_lit(mut b, "]\n}\n")
+        return finish(mut b)
+    }
+    for i in 0..compiled.diagnostics.len() {
+        let d: Diagnostic = compiled.diagnostics[i]
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"severity\": \"error\",\n      \"code\": ")
+        w_q(mut b, d.code)
+        w_lit(mut b, ",\n      \"message\": ")
+        w_q(mut b, d.message)
+        w_lit(mut b, ",\n      \"remediation\": ")
+        w_q(mut b, d.hint)
+        w_lit(mut b, ",\n      \"sourcePath\": ")
+        if d.path.is_empty() { w_lit(mut b, "null") } else { w_q(mut b, d.path) }
+        w_lit(mut b, ",\n      \"line\": ")
+        if d.line == 0 { w_lit(mut b, "null") } else { w_num(mut b, d.line) }
+        w_lit(mut b, ",\n      \"column\": ")
+        if d.col == 0 { w_lit(mut b, "null") } else { w_num(mut b, d.col) }
+        w_lit(mut b, ",\n      \"id\": ")
+        w_opt(mut b, d.page_id)
+        w_lit(mut b, "\n    }")
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
+
+fn sorted_unique(values: Vec<str>) -> Vec<str> {
+    let sorted: Vec<str> = []
+    for v in values.view_of() { sorted.push(v.clone()) }
+    sorted.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+    let out: Vec<str> = []
+    for v in sorted.view_of() {
+        if out.is_empty() || out[out.len() - 1] != v { out.push(v.clone()) }
+    }
+    out
+}
+
+pub fn completion_json(pages: Vec<Page>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"format\": \"boris-completion-index\",\n  \"schema_version\": 1,\n  \"compiler_id\": ")
+    w_q(mut b, compiler_id(pages))
+    w_lit(mut b, ",\n  \"frozen\": true,\n  \"entities\": [")
+    let kinds: Vec<str> = ["depends_on", "implements", "relates_to", "supersedes"]
+    let parents: Vec<str> = []
+    for i in 0..pages.len() {
+        let p: Page = pages[i]
+        match p.parent.clone() {
+            .Some(v) => parents.push(v),
+            .None => {}
+        }
+        for r in p.relations.view_of() { kinds.push(r.kind.clone()) }
+        if i > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"id\": ")
+        w_q(mut b, p.id)
+        w_lit(mut b, ",\n      \"title\": ")
+        w_opt(mut b, p.title)
+        w_lit(mut b, ",\n      \"parent\": ")
+        w_opt(mut b, p.parent)
+        w_lit(mut b, ",\n      \"role\": ")
+        w_q(mut b, role_name(p))
+        w_lit(mut b, ",\n      \"status\": ")
+        w_opt_status(mut b, p.status)
+        w_lit(mut b, ",\n      \"tags\": ")
+        w_str_array(mut b, p.tags)
+        w_lit(mut b, ",\n      \"relations\": [")
+        let rfirst: bool = true
+        for r in p.relations.view_of() {
+            if !rfirst { w_lit(mut b, ", ") }
+            rfirst = false
+            w_lit(mut b, "{\"kind\": ")
+            w_q(mut b, r.kind)
+            w_lit(mut b, ", \"target\": ")
+            w_q(mut b, r.target)
+            w_lit(mut b, "}")
+        }
+        w_lit(mut b, "]\n    }")
+    }
+    w_lit(mut b, "\n  ],\n  \"relation_kinds\": ")
+    w_str_array(mut b, sorted_unique(kinds))
+    w_lit(mut b, ",\n  \"parent_targets\": ")
+    w_str_array(mut b, sorted_unique(parents))
+    w_lit(mut b, ",\n  \"layout_slots\": [\"backlinks\", \"breadcrumb\", \"children\", \"content\", \"footer\", \"metadata\", \"nav\", \"relations\", \"title\", \"toc\"]\n}\n")
+    finish(mut b)
+}

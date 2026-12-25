@@ -1,0 +1,35 @@
+namespace boris
+
+fn assert_symlink_rejected(kind: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-symlink")?
+    defer tmp.close()?
+    let root: str = tmp.path()
+    let content: str = std.path.join(root, "content")
+    let out: str = std.path.join(root, "ir")
+    std.sys.Fs.make_dir_all(std.path.join(content, "actual"))?
+    std.sys.write_text(std.path.join(content, "real.md"), "# Real\n")?
+    std.sys.write_text(std.path.join(std.path.join(content, "actual"), "page.md"), "# Page\n")?
+    if kind == "file" {
+        std.sys.Fs.symlink("real.md", std.path.join(content, "link.md"))?
+    } else {
+        std.sys.Fs.symlink("actual", std.path.join(content, "linked"))?
+    }
+
+    let discovery: Discovery = discover_inputs(content)?
+    assert discovery.symlink_rejected
+    assert discovery.inputs.is_empty()
+    assert run_compiler(["validate", "--input", content.clone(), "--quiet"]) == 3
+    assert run_compiler(["--input", content.clone(), "--out", out.clone(), "--quiet"]) == 1
+    let report: str = std.sys.Fs.read_text(std.path.join(out, "build-report.json"))?
+    assert report.contains("\"code\": \"EIO\"")
+    assert report.contains("SymlinkRejected")
+    assert !std.sys.Fs.exists(std.path.join(out, "graph.json"))?
+    assert run_compiler(["check", "--input", content, "--quiet"]) == 1
+}
+
+test "filesystem discovery rejects file and directory symlinks" {
+    provide { std.sys.Host } {
+        assert_symlink_rejected("file")?
+        assert_symlink_rejected("dir")?
+    }
+}
