@@ -221,6 +221,40 @@ fn tag_name(tag: md.Tag) -> str {
     }
 }
 
+fn render_table_cell(source: [u8], mut inlines: md.Inlines, mut out: std.bytes.Bytes, mut supported: bool) {
+    inlines.parse_cell(source) { inline =>
+        match inline {
+            .Text { text } => push_escaped(mut out, text),
+            .Code { text } => {
+                out.push_str("<code>")
+                push_escaped(mut out, text)
+                out.push_str("</code>")
+            },
+            .Html { text } => push_bytes(mut out, text),
+            .Open { tag } => out.push_str("<${tag_name(tag)}>"),
+            .Close { tag } => out.push_str("</${tag_name(tag)}>"),
+            .Link { dest, title, safe } => {
+                if !safe { supported = false } else {
+                    out.push_str("<a href=\"")
+                    push_href(mut out, dest)
+                    out.push_byte(34)
+                    match title {
+                        .Some(value) => { out.push_str(" title=\""); push_escaped(mut out, value); out.push_byte(34) },
+                        .None => {},
+                    }
+                    out.push_byte(62)
+                }
+            },
+            .EndLink => out.push_str("</a>"),
+            .Break { kind } => {
+                if kind is .Hard { out.push_str("<br>") }
+                out.push_byte(10)
+            },
+            _ => { supported = false },
+        }
+    }
+}
+
 fn render_inlines(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Bytes, mut supported: bool) {
     inlines.parse(source) { inline =>
         match inline {
@@ -384,8 +418,59 @@ pub fn render_boris_body(body: str) -> Option<str> {
                 .Rule => {
                     out.push_str("<hr>\n")
                 }
-                .Table { .. } => {
-                    supported = false
+                .Table { text, layout } => {
+                    let table_text: [u8] = text.slice(batch.text)
+                    let cols: [md.TableColumn] = batch.columns[layout.start..layout.end]
+                    let ncols: u64 = cols.len
+                    out.push_str("<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">\n")
+                    out.push_str("<table>\n<thead>\n<tr>\n")
+                    for col in cols {
+                        out.push_str("<th")
+                        match col.align {
+                            .Left => out.push_str(" align=\"left\""),
+                            .Right => out.push_str(" align=\"right\""),
+                            .Center => out.push_str(" align=\"center\""),
+                            .None => {},
+                        }
+                        out.push_byte(62)
+                        render_table_cell(col.cell.slice(table_text), mut inlines, mut out, mut supported)
+                        out.push_str("</th>\n")
+                    }
+                    out.push_str("</tr>\n</thead>\n")
+                    if layout.body < table_text.len() {
+                        out.push_str("<tbody>\n")
+                        let body_text: [u8] = table_text[layout.body..table_text.len()]
+                        let at: u64 = 0
+                        while at < body_text.len() {
+                            let nl: u64 = std.bytes.find_byte(body_text, at, body_text.len(), 10)
+                            let line_end: u64 = if nl > at && body_text[nl - 1] == 13 { nl - 1 } else { nl }
+                            let line: [u8] = body_text[at..line_end]
+                            let row_cells: Vec<md.Span> = []
+                            md.split_table_row(line, mut row_cells)
+                            out.push_str("<tr>\n")
+                            let ck: u64 = 0
+                            while ck < ncols {
+                                out.push_str("<td")
+                                match cols[ck].align {
+                                    .Left => out.push_str(" align=\"left\""),
+                                    .Right => out.push_str(" align=\"right\""),
+                                    .Center => out.push_str(" align=\"center\""),
+                                    .None => {},
+                                }
+                                out.push_byte(62)
+                                if ck < row_cells.len() {
+                                    let sp: md.Span = row_cells[ck]
+                                    render_table_cell(sp.slice(line), mut inlines, mut out, mut supported)
+                                }
+                                out.push_str("</td>\n")
+                                ck += 1
+                            }
+                            out.push_str("</tr>\n")
+                            at = if nl < body_text.len() { nl + 1 } else { body_text.len() }
+                        }
+                        out.push_str("</tbody>\n")
+                    }
+                    out.push_str("</table>\n</div>\n")
                 }
             }
         }

@@ -60,9 +60,9 @@ test "HTML content and layout failures publish nothing and allow retry" {
         assert run_compiler(html_args(content, out, layout)) == 0
         assert std.sys.Fs.exists(std.path.join(out, "index.html"))?
 
-        // Lists with literal tasks are now supported (slice 1 of #13); use a table which is still unsupported as sentinel
+        // Tables are now supported (slice 2 of #13); use an inline image which is still unsupported as sentinel
         let unsupported_out: str = std.path.join(root, "unsupported-dist")
-        std.sys.write_text(index, "| A | B |\n|---|---\n| 1 | 2 |\n")?
+        std.sys.write_text(index, "![alt](image.png)\n")?
         assert run_compiler(html_args(content, unsupported_out, layout)) == 1
         assert !std.sys.Fs.exists(unsupported_out)?
     }
@@ -251,6 +251,49 @@ test "build and validate report source failures before layout loading" {
         assert run_compiler(html_args(content, out, missing_layout)) == 1
         assert run_compiler(validate_html_args(content, out, missing_layout)) == 1
         assert !std.sys.Fs.exists(out)?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
+
+test "validate creates nothing and leaves existing output intact on success and failure" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-intact")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let index: str = std.path.join(content, "index.md")
+
+        // Validate on valid input creates nothing when dist absent.
+        assert !std.sys.Fs.exists(out)?
+        assert run_compiler(validate_html_args(content, out, layout)) == 0
+        assert !std.sys.Fs.exists(out)?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+
+        // Seed existing output and prove validate leaves it intact on success.
+        std.sys.Fs.make_dir_all(out)?
+        std.sys.write_text(std.path.join(out, "index.html"), "<p>existing</p>\n")?
+        std.sys.write_text(std.path.join(out, "sentinel.txt"), "keep\n")?
+        assert run_compiler(validate_html_args(content, out, layout)) == 0
+        assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<p>existing</p>\n"
+        assert std.sys.Fs.read_text(std.path.join(out, "sentinel.txt"))? == "keep\n"
+        assert std.sys.Fs.list(out)?.len() == 2
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+
+        // Graph failure must not mutate existing output.
+        std.sys.write_text(index, "---\nparent: missing\n---\n# Home\n")?
+        assert run_compiler(validate_html_args(content, out, layout)) == 1
+        assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<p>existing</p>\n"
+        assert std.sys.Fs.read_text(std.path.join(out, "sentinel.txt"))? == "keep\n"
+        assert std.sys.Fs.exists(out)?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+
+        // Existing output must remain intact after graph failure across repeated validations.
+        assert run_compiler(validate_html_args(content, out, layout)) == 1
+        assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<p>existing</p>\n"
+        assert std.sys.Fs.list(out)?.len() == 2
         assert !std.sys.Fs.exists("${out}.boris-stage")?
     }
 }
