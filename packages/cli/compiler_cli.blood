@@ -545,7 +545,7 @@ fn render_preflight_html(preflight: HtmlPreflight) -> Result<Vec<HtmlPage>, Html
             html: render_plan(preflight.layout, build_slot_values(preflight.pages, index, body, preflight.footer, preflight.layout)),
         })
     }
-    rendered_pages.sort_by(|a: HtmlPage, b: HtmlPage| -> Ordering { boris.core.cmp_str(a.source_path, b.source_path) })
+    rendered_pages.sort_by(|a: HtmlPage, b: HtmlPage| -> Ordering { boris.core.cmp_str(strip_owned_ext(a.source_path), strip_owned_ext(b.source_path)) })
     .Ok(rendered_pages)
 }
 
@@ -556,6 +556,12 @@ fn route_parent(route: str) -> str {
         if bytes[at - 1] == 47 { return route[0..at - 1].clone() }
         continue(at - 1)
     }
+}
+
+fn strip_owned_ext(path: str) -> str {
+    if path.ends_with(".mdx") { return path[0..path.len() - 4].clone() }
+    if path.ends_with(".md") { return path[0..path.len() - 3].clone() }
+    path.clone()
 }
 
 fn publish_html(pages: Vec<HtmlPage>, out_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -690,6 +696,9 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     }
     if !compiled.diagnostics.is_empty() {
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
+        if compiled.parse_failed {
+            std.sys.Stdio.eprintln("error: content or layout failure: ParseFailed")
+        }
         return 1
     }
     let preflight: HtmlPreflight = match preflight_html(config, compiled)? {
@@ -720,6 +729,7 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         for page in pages.view_of() {
             std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${page.route}")
         }
+        if !outcome.warnings.is_empty() { std.sys.Stdio.write_err_bytes(outcome.warnings)? }
         std.sys.Stdio.eprintln("ok: wrote HTML for 1 target(s):")
         std.sys.Stdio.eprintln("  target default: out=${config.html_dir} layout=${config.html_layout} rules=0")
         std.sys.Stdio.eprintln("  ${outcome.verdict}")
