@@ -115,13 +115,11 @@ def synthetic_cases():
 
 def html_cases(corpus):
     fixture = os.path.join(corpus, "test/fixtures/html")
-    routes = ["dist/guides/note.html", "dist/index.html"]
     def make(name, commands):
         return {
             "name": "html-" + name,
             "content": os.path.join(fixture, "content"),
             "layout": os.path.join(fixture, "layouts/main.html"),
-            "page_routes": routes,
             "commands": commands,
         }
     cases = [make("explicit", ["html", "html-nonquiet"])]
@@ -277,7 +275,24 @@ def first_line_diff(a, b, label):
     return None
 
 
-def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
+def first_tree_line_diff(oracle, cand, path):
+    try:
+        if os.path.islink(os.path.join(oracle["root"], path)) or os.path.islink(os.path.join(cand["root"], path)):
+            return None
+        with open(os.path.join(oracle["root"], path), "rb") as f:
+            oracle_bytes = f.read()
+        with open(os.path.join(cand["root"], path), "rb") as f:
+            cand_bytes = f.read()
+        if b"\0" in oracle_bytes or b"\0" in cand_bytes:
+            return None
+        oracle_text = oracle_bytes.decode("utf-8")
+        cand_text = cand_bytes.decode("utf-8")
+    except (KeyError, OSError, UnicodeDecodeError):
+        return None
+    return first_line_diff(oracle_text, cand_text, "tree " + path)
+
+
+def compare_results(oracle, cand, case=None):
     diffs = []
     if case and case.get("preserve_tree"):
         for label, result in (("oracle", oracle), ("candidate", cand)):
@@ -294,15 +309,6 @@ def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
     if d:
         diffs.append(d)
     ot, ct = oracle["tree"], cand["tree"]
-    if case and case.get("page_routes"):
-        routes = set(case["page_routes"])
-        if strict_candidate_pages:
-            for p in sorted(set(ct) - routes):
-                if p.startswith("dist/"):
-                    diffs.append("tree: extra in candidate: " + p)
-                    break
-        ot = {p: value for p, value in ot.items() if p in routes}
-        ct = {p: value for p, value in ct.items() if p in routes}
     for p in sorted(set(ot) - set(ct)):
         diffs.append("tree: missing in candidate: " + p)
         break
@@ -312,7 +318,9 @@ def compare_results(oracle, cand, case=None, strict_candidate_pages=False):
     for p in sorted(set(ot) & set(ct)):
         if ot[p] != ct[p]:
             diffs.append("tree: bytes differ: " + p)
-            break
+            d = first_tree_line_diff(oracle, cand, p)
+            if d:
+                diffs.append(d)
     return diffs
 
 
@@ -326,9 +334,10 @@ def run_one(binary, case, corpus, cmd_name, work):
         result = {"exit": proc.returncode,
                   "stdout": proc.stdout.decode("utf-8", "replace"),
                   "stderr": proc.stderr.decode("utf-8", "replace"),
-                  "tree": snapshot(site)}
+                  "tree": snapshot(site), "root": site}
     except subprocess.TimeoutExpired:
-        result = {"exit": -99, "stdout": "", "stderr": "<timeout>", "tree": snapshot(site)}
+        result = {"exit": -99, "stdout": "", "stderr": "<timeout>",
+                  "tree": snapshot(site), "root": site}
     if before is not None:
         result["before"] = before
     return result
@@ -353,7 +362,7 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
                 candidate_cmd = case.get("candidate_command", cmd)
                 o = run_one(oracle_bin, case, corpus, oracle_cmd, os.path.join(td, "o"))
                 c = run_one(cand_bin, case, corpus, candidate_cmd, os.path.join(td, "c"))
-                diffs = compare_results(o, c, case, oracle_bin != cand_bin)
+                diffs = compare_results(o, c, case)
                 tag = "PASS" if not diffs else "FAIL"
                 if diffs:
                     failures += 1
@@ -390,6 +399,18 @@ def self_test(oracle_bin, corpus, blood_root):
     ok = ok and any(d.startswith("exit:") for d in compare_results(a, b2))
     b3 = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64, "extra.txt": "0" * 64}}
     ok = ok and any("extra" in d for d in compare_results(a, b3))
+    with tempfile.TemporaryDirectory(prefix="parity-self-test-") as td:
+        text_results = []
+        for label, text, digest in (("oracle", "same\noracle\n", "0" * 64),
+                                    ("candidate", "same\ncandidate\n", "1" * 64)):
+            root = os.path.join(td, label)
+            os.makedirs(root)
+            with open(os.path.join(root, "x.txt"), "w", encoding="utf-8") as f:
+                f.write(text)
+            text_results.append({"exit": 0, "stdout": "ok\n", "stderr": "",
+                                 "tree": {"x.txt": digest}, "root": root})
+        diagnostic = compare_results(text_results[0], text_results[1])
+        ok = ok and "tree x.txt line 2: oracle='oracle' candidate='candidate'" in diagnostic
     preserve_case = {"preserve_tree": True}
     unchanged = dict(a)
     unchanged["before"] = dict(a["tree"])
@@ -398,14 +419,6 @@ def self_test(oracle_bin, corpus, blood_root):
     changed["tree"] = {"x.txt": "1" * 64}
     ok = ok and compare_results(unchanged, unchanged, preserve_case) == []
     ok = ok and any("tree changed" in d for d in compare_results(changed, changed, preserve_case))
-    page_case = {"page_routes": ["dist/index.html"]}
-    a4 = dict(a)
-    a4["tree"] = {"dist/index.html": "0" * 64, "dist/_boris/proof/artifacts.json": "1" * 64}
-    b4 = dict(a4)
-    b4["tree"] = dict(a4["tree"])
-    b4["tree"]["dist/extra.html"] = "2" * 64
-    ok = ok and compare_results(a4, a4, page_case, False) == []
-    ok = ok and any("extra" in d for d in compare_results(a4, b4, page_case, True))
     print("self-test:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

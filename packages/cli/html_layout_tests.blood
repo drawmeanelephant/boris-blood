@@ -1,40 +1,58 @@
 namespace boris
 
-test "content layout splices the exact oracle home page" {
-    let parsed = parse_content_layout("<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n")
-    match parsed {
-        .Ok(layout) => {
-            let body = "<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n"
-            assert splice_content(layout, body) == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n\n</body>\n</html>\n"
-        }
-        .Err(_) => assert false,
+pub fn empty_values(content: str) -> SlotValues {
+    SlotValues {
+        content: content.clone(), nav: "", breadcrumb: "", title: "", toc: "",
+        children: "", metadata: "", tags: "", parent: "", page_status: "",
+        relations: "", backlinks: "", footer: "", head: "", asset_hrefs: [],
     }
 }
 
-test "content layout rejects missing duplicate unknown and unclosed markers" {
-    match parse_content_layout("<html></html>\n") {
+test "layout plan splices content at the marker" {
+    match parse_layout_plan("<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n") {
+        .Err(_) => assert false,
+        .Ok(plan) => {
+            let body = "<h1 id=\"home\">Home</h1>\n"
+            assert render_plan(plan, empty_values(body)) == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n\n</body>\n</html>\n"
+        }
+    }
+}
+
+test "layout plan rejects missing duplicate unknown and unclosed markers" {
+    match parse_layout_plan("<html></html>\n") {
         .Err(error) => assert error is .MissingContentMarker,
         .Ok(_) => assert false,
     }
-    match parse_content_layout("{{content}}\n{{content}}\n") {
+    match parse_layout_plan("{{content}}\n{{content}}\n") {
         .Err(error) => assert error is .DuplicateContentMarker,
         .Ok(_) => assert false,
     }
-    match parse_content_layout("{{content}}\n{{wat}}\n") {
+    match parse_layout_plan("{{content}}\n{{wat}}\n") {
         .Err(error) => assert error is .UnknownLayoutMarker,
         .Ok(_) => assert false,
     }
-    match parse_content_layout("{{content}}\n{{") {
+    match parse_layout_plan("{{content}}\n{{") {
         .Err(error) => assert error is .UnknownLayoutMarker,
         .Ok(_) => assert false,
     }
 }
 
-test "known optional layout markers are unsupported rather than unknown" {
-    match parse_content_layout("{{content}}\n{{title}}\n") {
-        .Err(error) => assert error is .UnsupportedLayoutMarker,
-        .Ok(_) => assert false,
+test "known optional layout markers parse into a slot plan" {
+    match parse_layout_plan("{{content}}\n{{title}}\n{{nav}}\n{{asset-url assets/x.css}}\n") {
+        .Err(_) => assert false,
+        .Ok(plan) => {
+            assert plan_has(plan, .Title)
+            assert plan_has(plan, .Nav)
+            assert plan_has(plan, .Content)
+        }
     }
+}
+
+test "relative hrefs between nested routes" {
+    assert rel_href("nested/deep/page.html", "nested/deep/page.html") == "page.html"
+    assert rel_href("nested/deep/page.html", "home.html") == "../../home.html"
+    assert rel_href("home.html", "nested/deep/page.html") == "nested/deep/page.html"
+    assert rel_href("a/b.html", "a/c.html") == "c.html"
 }
 
 test "validation layout accepts known optional markers but rejects unknown markers" {

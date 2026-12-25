@@ -1,0 +1,599 @@
+/// Layout slot values (port of Zig html_nav/html_toc/html_relations and
+/// compile.zig renderMetadata) for the default HTML profile.
+namespace boris
+
+pub struct AssetHref {
+    pub path: str
+    pub href: str
+}
+
+pub struct SlotValues {
+    pub content: str
+    pub nav: str
+    pub breadcrumb: str
+    pub title: str
+    pub toc: str
+    pub children: str
+    pub metadata: str
+    pub tags: str
+    pub parent: str
+    pub page_status: str
+    pub relations: str
+    pub backlinks: str
+    pub footer: str
+    pub head: str
+    pub asset_hrefs: Vec<AssetHref>
+}
+
+pub fn w_lit(mut b: std.bytes.Bytes, s: str) {
+    b.push_str(s)
+}
+
+pub fn w_esc(mut b: std.bytes.Bytes, s: str) {
+    let bs: [u8] = s
+    for byte in bs {
+        if byte == 38 { b.push_str("&amp;") }
+        else if byte == 60 { b.push_str("&lt;") }
+        else if byte == 62 { b.push_str("&gt;") }
+        else if byte == 34 { b.push_str("&quot;") }
+        else { b.push_byte(byte) }
+    }
+}
+
+pub fn finish(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => "{}"
+    }
+}
+
+pub fn display_title(p: boris.core.Page) -> str {
+    match p.title.clone() {
+        .Some(t) => t,
+        .None => p.id.clone(),
+    }
+}
+
+fn is_draft(p: boris.core.Page) -> bool {
+    p.status == .Some(boris.core.Status.Draft)
+}
+
+fn common_prefix_len(from_parts: Vec<str>, to_parts: Vec<str>, from_dir_len: u64) -> u64 {
+    loop (c: u64 = 0) {
+        if c >= from_dir_len || c >= to_parts.len() { return c }
+        if from_parts[c] != to_parts[c] { return c }
+        continue(c + 1)
+    }
+}
+
+pub fn rel_href(from_route: str, to_route: str) -> str {
+    let from_parts: Vec<str> = from_route.split("/")
+    let to_parts: Vec<str> = to_route.split("/")
+    let from_dir_len: u64 = if from_parts.len() > 0 { from_parts.len() - 1 } else { 0 }
+    let common: u64 = common_prefix_len(from_parts, to_parts, from_dir_len)
+    let parts: Vec<str> = []
+    for _ in common..from_dir_len { parts.push("..") }
+    for i in common..to_parts.len() { parts.push(to_parts[i].clone()) }
+    std.text.join(parts, "/")
+}
+
+fn route_of(p: boris.core.Page) -> str {
+    boris.core.html_output_path(p.id)
+}
+
+fn children_of(pages: Vec<boris.core.Page>, idx: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..pages.len() {
+        if pages[i].parent_index == .Some(idx) { out.push(i) }
+    }
+    out
+}
+
+fn is_ancestor(pages: Vec<boris.core.Page>, current: u64, idx: u64) -> bool {
+    loop (cur: u64 = current) {
+        match pages[cur].parent_index {
+            .Some(par) => {
+                if par == idx { return true }
+                continue(par)
+            }
+            .None => return false,
+        }
+    }
+}
+
+fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<boris.core.Page>, current: u64, cur_route: str, idx: u64, is_root: bool) {
+    let p: boris.core.Page = pages[idx]
+    let is_current: bool = idx == current
+    let is_anc: bool = !is_current && is_ancestor(pages, current, idx)
+    w_lit(mut b, "<li class=\"")
+    w_lit(mut b, if is_root { "site-nav__trunk" } else { "site-nav__satellite" })
+    if is_current { w_lit(mut b, " is-current") }
+    if is_anc { w_lit(mut b, " is-ancestor") }
+    w_lit(mut b, "\"><a href=\"")
+    w_esc(mut b, rel_href(cur_route, route_of(p)))
+    w_lit(mut b, "\"")
+    if is_current { w_lit(mut b, " aria-current=\"page\"") }
+    w_lit(mut b, ">")
+    w_esc(mut b, display_title(p))
+    w_lit(mut b, "</a>")
+    let kids: Vec<u64> = children_of(pages, idx)
+    let any_advertised: bool = {
+        let found: bool = false
+        for ci in kids.view_of() {
+            if !is_draft(pages[ci]) { found = true }
+        }
+        found
+    }
+    if any_advertised {
+        w_lit(mut b, "\n<ul>\n")
+        for ci in kids.view_of() {
+            if is_draft(pages[ci]) { continue }
+            append_nav_node(mut b, pages, current, cur_route, ci, false)
+        }
+        w_lit(mut b, "</ul>\n")
+    }
+    w_lit(mut b, "</li>\n")
+}
+
+pub fn render_nav(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<nav class=\"site-nav\" aria-label=\"Site\">\n<ul>\n")
+    for i in 0..pages.len() {
+        if pages[i].parent.is_some() { continue }
+        if is_draft(pages[i]) { continue }
+        append_nav_node(mut b, pages, current, cur_route, i, true)
+    }
+    w_lit(mut b, "</ul>\n</nav>")
+    finish(mut b)
+}
+
+pub fn render_breadcrumb(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let chain: Vec<u64> = []
+    loop (cur: u64 = current) {
+        chain.push(cur)
+        match pages[cur].parent_index {
+            .Some(par) => continue(par),
+            .None => break,
+        }
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\">\n<ol>\n")
+    loop (i: u64 = chain.len()) {
+        if i == 0 { break }
+        let idx: u64 = chain[i - 1]
+        let p: boris.core.Page = pages[idx]
+        if i == 1 {
+            w_lit(mut b, "<li aria-current=\"page\">")
+            w_esc(mut b, display_title(p))
+            w_lit(mut b, "</li>\n")
+        } else {
+            w_lit(mut b, "<li><a href=\"")
+            w_esc(mut b, rel_href(cur_route, route_of(p)))
+            w_lit(mut b, "\">")
+            w_esc(mut b, display_title(p))
+            w_lit(mut b, "</a></li>\n")
+        }
+        continue(i - 1)
+    }
+    w_lit(mut b, "</ol>\n</nav>")
+    finish(mut b)
+}
+
+pub fn render_children(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let kids: Vec<u64> = children_of(pages, current)
+    let any_advertised: bool = {
+        let found: bool = false
+        for ci in kids.view_of() {
+            if !is_draft(pages[ci]) { found = true }
+        }
+        found
+    }
+    if !any_advertised { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<nav class=\"page-children\" aria-label=\"Children\">\n<ul>\n")
+    for ci in kids.view_of() {
+        if is_draft(pages[ci]) { continue }
+        w_lit(mut b, "<li><a href=\"")
+        w_esc(mut b, rel_href(cur_route, route_of(pages[ci])))
+        w_lit(mut b, "\">")
+        w_esc(mut b, display_title(pages[ci]))
+        w_lit(mut b, "</a></li>\n")
+    }
+    w_lit(mut b, "</ul>\n</nav>")
+    finish(mut b)
+}
+
+pub fn render_parent_slot(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let par: u64 = match pages[current].parent_index {
+        .Some(v) => v,
+        .None => return "",
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<nav class=\"page-parent\" aria-label=\"Parent\"><a href=\"")
+    w_esc(mut b, rel_href(cur_route, route_of(pages[par])))
+    w_lit(mut b, "\">")
+    w_esc(mut b, display_title(pages[par]))
+    w_lit(mut b, "</a></nav>")
+    finish(mut b)
+}
+
+pub fn render_metadata(page: boris.core.Page) -> str {
+    let has_status: bool = page.status.is_some()
+    let has_parent: bool = page.parent.is_some()
+    let has_tags: bool = !page.tags.is_empty()
+    if !has_status && !has_parent && !has_tags { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<dl class=\"page-metadata\">\n")
+    match page.status {
+        .Some(s) => {
+            w_lit(mut b, "  <div><dt>Status</dt><dd>")
+            w_esc(mut b, boris.core.status_name(s))
+            w_lit(mut b, "</dd></div>\n")
+        }
+        .None => {}
+    }
+    match page.parent.clone() {
+        .Some(par) => {
+            if !par.is_empty() {
+                w_lit(mut b, "  <div><dt>Parent</dt><dd>")
+                w_esc(mut b, par)
+                w_lit(mut b, "</dd></div>\n")
+            }
+        }
+        .None => {}
+    }
+    if has_tags {
+        w_lit(mut b, "  <div><dt>Tags</dt><dd>")
+        let first: bool = true
+        for tag in page.tags.view_of() {
+            if !first { w_lit(mut b, ", ") }
+            first = false
+            w_esc(mut b, tag)
+        }
+        w_lit(mut b, "</dd></div>\n")
+    }
+    w_lit(mut b, "</dl>\n")
+    finish(mut b)
+}
+
+pub fn render_tags_slot(page: boris.core.Page) -> str {
+    if page.tags.is_empty() { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<ul class=\"page-tags\">\n")
+    for tag in page.tags.view_of() {
+        w_lit(mut b, "<li>")
+        w_esc(mut b, tag)
+        w_lit(mut b, "</li>\n")
+    }
+    w_lit(mut b, "</ul>\n")
+    finish(mut b)
+}
+
+struct TocHeading {
+    level: u64
+    id: str
+    text: str
+}
+
+pub fn find_sub(bytes: [u8], from: u64, needle: str) -> Option<u64> {
+    let nb: [u8] = needle
+    loop (at: u64 = from) {
+        if at + nb.len > bytes.len { return .None }
+        let matched: bool = true
+        for i in 0..nb.len {
+            if bytes[at + i] != nb[i] { matched = false }
+        }
+        if matched { return .Some(at) }
+        if at + nb.len == bytes.len { return .None }
+        continue(at + 1)
+    }
+}
+
+pub fn tag_end_of(bytes: [u8], start: u64) -> Option<u64> {
+    let quote: u8 = 0
+    loop (i: u64 = start + 1) {
+        if i >= bytes.len { return .None }
+        let c: u8 = bytes[i]
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == 34 || c == 39 {
+            quote = c
+        } else if c == 62 {
+            return .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+pub fn is_space_byte(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13
+}
+
+pub fn eq_ci(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    if ab.len() != bb.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= ab.len() { return true }
+        let x: u8 = ab[i]
+        let y: u8 = bb[i]
+        let xl: u8 = if x >= 65 && x <= 90 { x + 32 } else { x }
+        let yl: u8 = if y >= 65 && y <= 90 { y + 32 } else { y }
+        if xl != yl { return false }
+        continue(i + 1)
+    }
+}
+
+fn extract_id(open_tag: str) -> Option<str> {
+    let bytes: [u8] = open_tag
+    loop (i: u64 = 3) {
+        if i >= bytes.len { return .None }
+        while i < bytes.len && is_space_byte(bytes[i]) { i += 1 }
+        if i >= bytes.len || bytes[i] == 62 { return .None }
+        let name_start: u64 = i
+        while i < bytes.len && !is_space_byte(bytes[i]) && bytes[i] != 61 && bytes[i] != 62 { i += 1 }
+        if i == name_start { i += 1; continue(i) }
+        let name: str = open_tag[name_start..i]
+        while i < bytes.len && is_space_byte(bytes[i]) { i += 1 }
+        if i >= bytes.len || bytes[i] != 61 { continue(i) }
+        i += 1
+        while i < bytes.len && is_space_byte(bytes[i]) { i += 1 }
+        if i >= bytes.len { return .None }
+        let value: str = if bytes[i] == 34 || bytes[i] == 39 {
+            let q: u8 = bytes[i]
+            i += 1
+            let vs: u64 = i
+            while i < bytes.len && bytes[i] != q { i += 1 }
+            if i >= bytes.len { return .None }
+            let v: str = open_tag[vs..i].clone()
+            i += 1
+            v
+        } else {
+            let vs: u64 = i
+            while i < bytes.len && !is_space_byte(bytes[i]) && bytes[i] != 62 { i += 1 }
+            open_tag[vs..i].clone()
+        }
+        if eq_ci(name, "id") {
+            if value.is_empty() { return .None }
+            return .Some(value)
+        }
+        continue(i)
+    }
+}
+
+fn strip_tags(inner: str) -> str {
+    let bytes: [u8] = inner
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= bytes.len { break }
+        if bytes[i] == 60 {
+            match tag_end_of(bytes, i) {
+                .Some(end) => continue(end + 1),
+                .None => break,
+            }
+        }
+        b.push_byte(bytes[i])
+        i += 1
+        continue(i)
+    }
+    let raw: str = finish(mut b)
+    raw.trim()
+}
+
+pub fn collect_toc_headings(html: str) -> Vec<TocHeading> {
+    let bytes: [u8] = html
+    let out: Vec<TocHeading> = []
+    loop (at: u64 = 0) {
+        if at >= bytes.len { break }
+        let open: u64 = match find_sub(bytes, at, "<h") {
+            .Some(v) => v,
+            .None => break,
+        }
+        if open + 3 > bytes.len { break }
+        let level_ch: u8 = bytes[open + 2]
+        if level_ch < 49 || level_ch > 54 {
+            continue(open + 2)
+        }
+        let level: u64 = (level_ch - 48).to_u64()
+        if open + 3 < bytes.len {
+            let next: u8 = bytes[open + 3]
+            if next != 62 && !is_space_byte(next) { continue(open + 2) }
+        }
+        let gt: u64 = match tag_end_of(bytes, open) {
+            .Some(v) => v,
+            .None => break,
+        }
+        let close_pat: str = "</h${level}>"
+        let close_at: Option<u64> = find_sub(bytes, gt + 1, close_pat)
+        if level > 3 {
+            match close_at {
+                .Some(c) => continue(c + close_pat.len()),
+                .None => continue(gt + 1),
+            }
+        }
+        let open_tag: str = html[open..gt + 1]
+        let id: str = match extract_id(open_tag) {
+            .Some(v) => v,
+            .None => continue(gt + 1),
+        }
+        let close: u64 = match close_at {
+            .None => continue(gt + 1),
+            .Some(v) => v,
+        }
+        let inner: str = html[gt + 1..close]
+        out.push(TocHeading { level: level, id: id, text: strip_tags(inner) })
+        continue(close + close_pat.len())
+    }
+    out
+}
+
+pub fn render_toc(body_html: str) -> str {
+    let headings: Vec<TocHeading> = collect_toc_headings(body_html)
+    if headings.is_empty() { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "<nav class=\"page-toc\" aria-label=\"On this page\">\n<ul>\n")
+    for h in headings.view_of() {
+        w_lit(mut b, "<li class=\"page-toc__l")
+        w_num_h(mut b, h.level)
+        w_lit(mut b, "\"><a href=\"#")
+        w_esc(mut b, h.id)
+        w_lit(mut b, "\">")
+        w_lit(mut b, h.text)
+        w_lit(mut b, "</a></li>\n")
+    }
+    w_lit(mut b, "</ul>\n</nav>")
+    finish(mut b)
+}
+
+fn w_num_h(mut b: std.bytes.Bytes, n: u64) {
+    b.push_u64(n)
+}
+
+struct RelView {
+    source: u64
+    target: u64
+    kind: str
+}
+
+fn render_view_list(pages: Vec<boris.core.Page>, views: Vec<RelView>, cur_route: str, backlinks: bool) -> str {
+    if views.is_empty() { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    if backlinks {
+        w_lit(mut b, "<section class=\"semantic-backlinks\" aria-label=\"Backlinks\">\n<ul>\n")
+    } else {
+        w_lit(mut b, "<section class=\"semantic-relations\" aria-label=\"Semantic relations\">\n<ul>\n")
+    }
+    for v in views.view_of() {
+        let linked: u64 = if backlinks { v.source } else { v.target }
+        w_lit(mut b, "<li data-relation-kind=\"")
+        w_esc(mut b, v.kind)
+        w_lit(mut b, "\" class=\"semantic-relation--")
+        w_lit(mut b, v.kind)
+        w_lit(mut b, "\"><a href=\"")
+        w_esc(mut b, rel_href(cur_route, route_of(pages[linked])))
+        w_lit(mut b, "\">")
+        w_esc(mut b, display_title(pages[linked]))
+        w_lit(mut b, "</a></li>\n")
+    }
+    w_lit(mut b, "</ul>\n</section>")
+    finish(mut b)
+}
+
+fn find_by_id(pages: Vec<boris.core.Page>, id: str) -> Option<u64> {
+    for i in 0..pages.len() {
+        if pages[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let views: Vec<RelView> = []
+    for r in pages[current].relations.view_of() {
+        match find_by_id(pages, r.target) {
+            .Some(ti) => views.push(RelView { source: current, target: ti, kind: r.kind.clone() }),
+            .None => {}
+        }
+    }
+    views.sort_by(|a: RelView, b: RelView| -> Ordering {
+        let c1: Ordering = boris.core.cmp_str(a.kind, b.kind)
+        if c1 is .Less || c1 is .Greater { return c1 }
+        boris.core.cmp_str(pages[a.target].id, pages[b.target].id)
+    })
+    render_view_list(pages, views, cur_route, false)
+}
+
+pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+    let views: Vec<RelView> = []
+    let current_id: str = pages[current].id.clone()
+    for si in 0..pages.len() {
+        for r in pages[si].relations.view_of() {
+            if r.target == current_id {
+                views.push(RelView { source: si, target: current, kind: r.kind.clone() })
+            }
+        }
+    }
+    views.sort_by(|a: RelView, b: RelView| -> Ordering {
+        let c1: Ordering = boris.core.cmp_str(pages[a.source].id, pages[b.source].id)
+        if c1 is .Less || c1 is .Greater { return c1 }
+        boris.core.cmp_str(a.kind, b.kind)
+    })
+    render_view_list(pages, views, cur_route, true)
+}
+
+pub fn build_slot_values(pages: Vec<boris.core.Page>, current: u64, body_html: str, footer: str, plan: LayoutPlan) -> SlotValues {
+    let cur_route: str = route_of(pages[current])
+    let page: boris.core.Page = pages[current]
+    let asset_hrefs: Vec<AssetHref> = []
+    for seg in plan.segments.view_of() {
+        match seg {
+            .AssetUrl(path) => {
+                let exists: bool = {
+                    let hit: bool = false
+                    for ah in asset_hrefs.view_of() {
+                        if ah.path == path { hit = true }
+                    }
+                    hit
+                }
+                if !exists {
+                    asset_hrefs.push(AssetHref { path: path.clone(), href: rel_href(cur_route, path) })
+                }
+            }
+            _ => {}
+        }
+    }
+    SlotValues {
+        content: body_html.clone(),
+        nav: if plan_has(plan, .Nav) { render_nav(pages, current, cur_route) } else { "" },
+        breadcrumb: if plan_has(plan, .Breadcrumb) { render_breadcrumb(pages, current, cur_route) } else { "" },
+        title: esc_string(display_title(page)),
+        toc: if plan_has(plan, .Toc) { render_toc(body_html) } else { "" },
+        children: if plan_has(plan, .Children) { render_children(pages, current, cur_route) } else { "" },
+        metadata: if plan_has(plan, .Metadata) { render_metadata(page) } else { "" },
+        tags: if plan_has(plan, .Tags) { render_tags_slot(page) } else { "" },
+        parent: if plan_has(plan, .Parent) { render_parent_slot(pages, current, cur_route) } else { "" },
+        page_status: match page.status { .Some(s) => boris.core.status_name(s), .None => "" },
+        relations: if plan_has(plan, .Relations) { render_relations(pages, current, cur_route) } else { "" },
+        backlinks: if plan_has(plan, .Backlinks) { render_backlinks(pages, current, cur_route) } else { "" },
+        footer: footer.clone(),
+        head: "",
+        asset_hrefs: asset_hrefs,
+    }
+}
+
+fn esc_string(s: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_esc(mut b, s)
+    finish(mut b)
+}
+
+pub fn render_plan(plan: LayoutPlan, values: SlotValues) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for seg in plan.segments.view_of() {
+        match seg {
+            .Lit(text) => b.push_str(text),
+            .Slot(slot) => match slot {
+                .Content => b.push_str(values.content),
+                .Nav => b.push_str(values.nav),
+                .Breadcrumb => b.push_str(values.breadcrumb),
+                .Title => b.push_str(values.title),
+                .Toc => b.push_str(values.toc),
+                .Children => b.push_str(values.children),
+                .Metadata => b.push_str(values.metadata),
+                .Tags => b.push_str(values.tags),
+                .Parent => b.push_str(values.parent),
+                .PageStatus => b.push_str(values.page_status),
+                .Relations => b.push_str(values.relations),
+                .Backlinks => b.push_str(values.backlinks),
+                .Footer => b.push_str(values.footer),
+                .Head => b.push_str(values.head),
+            }
+            .AssetUrl(path) => {
+                let href: str = path.clone()
+                for ah in values.asset_hrefs.view_of() {
+                    if ah.path == path { href = ah.href.clone() }
+                }
+                b.push_str(href)
+            }
+        }
+    }
+    finish(mut b)
+}

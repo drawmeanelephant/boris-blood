@@ -1,0 +1,11 @@
+namespace boris
+
+test "scope digest matches the Zig record encoding" {
+    let rec: ArtifactRecord = ArtifactRecord {
+        path: "a.html", kind: "html-page", producer: "html-render",
+        bytes: 5, sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        format_version: .None, dims: .None, semantics: .None, advertised: .Some(true),
+    }
+    let recs: Vec<ArtifactRecord> = [rec]
+    assert scope_digest(recs, ["committed"], []) == "d60e4bed9162961bcac32a0d97c7fda0d66869223bf5d6fa0ccee1dac5eb3ab6"
+}

@@ -30,7 +30,8 @@ test "real CLI publishes exactly the two oracle HTML golden pages" {
         assert run_compiler(html_args(content, out, layout)) == 0
         assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n\n</body>\n</html>\n"
         assert std.sys.Fs.read_text(std.path.join(out, "guides/note.html"))? == "<!doctype html>\n<html>\n<body>\n<h1 id=\"note\">Note</h1>\n<p>A <strong>nested</strong> guide page (satellite of Home).</p>\n\n</body>\n</html>\n"
-        assert std.sys.Fs.list(out)?.len() == 2
+        assert std.sys.Fs.list(out)?.len() == 3
+        assert std.sys.Fs.exists(std.path.join(out, "_boris/search/search-index.json"))?
         assert std.sys.Fs.list(std.path.join(out, "guides"))?.len() == 1
         assert !std.sys.Fs.exists("${out}.boris-stage")?
     }

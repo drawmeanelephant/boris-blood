@@ -9,9 +9,42 @@ pub enum LayoutError {
     InvalidUtf8
 }
 
-pub struct ContentLayout {
-    pub prefix: str
-    pub suffix: str
+@derive(Copy, Eq)
+pub enum SlotKind {
+    Content
+    Nav
+    Breadcrumb
+    Title
+    Toc
+    Children
+    Metadata
+    Tags
+    Parent
+    PageStatus
+    Relations
+    Backlinks
+    Footer
+    Head
+}
+
+pub enum Segment {
+    Lit(str)
+    Slot(SlotKind)
+    AssetUrl(str)
+}
+
+pub struct LayoutPlan {
+    pub segments: Vec<Segment>
+}
+
+pub fn plan_has(plan: LayoutPlan, slot: SlotKind) -> bool {
+    for seg in plan.segments.view_of() {
+        match seg {
+            .Slot(k) => { if k == slot { return true } }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn find_token(bytes: [u8], from: u64, token: str) -> Option<u64> {
@@ -28,26 +61,38 @@ fn find_token(bytes: [u8], from: u64, token: str) -> Option<u64> {
     }
 }
 
-fn known_optional_marker(token: str) -> bool {
-    let markers: [str; 13] = ["{{nav}}", "{{breadcrumb}}", "{{title}}", "{{toc}}", "{{children}}", "{{metadata}}", "{{tags}}", "{{parent}}", "{{page-status}}", "{{relations}}", "{{backlinks}}", "{{footer}}", "{{head}}"]
-    for marker in markers {
-        if token == marker { return true }
+fn slot_for_token(token: str) -> Option<SlotKind> {
+    if token == "{{content}}" { return .Some(.Content) }
+    if token == "{{nav}}" || token.starts_with("{{nav ") { return .Some(.Nav) }
+    if token == "{{breadcrumb}}" { return .Some(.Breadcrumb) }
+    if token == "{{title}}" { return .Some(.Title) }
+    if token == "{{toc}}" { return .Some(.Toc) }
+    if token == "{{children}}" { return .Some(.Children) }
+    if token == "{{metadata}}" { return .Some(.Metadata) }
+    if token == "{{tags}}" { return .Some(.Tags) }
+    if token == "{{parent}}" { return .Some(.Parent) }
+    if token == "{{page-status}}" { return .Some(.PageStatus) }
+    if token == "{{relations}}" { return .Some(.Relations) }
+    if token == "{{backlinks}}" { return .Some(.Backlinks) }
+    if token == "{{footer}}" { return .Some(.Footer) }
+    if token == "{{head}}" { return .Some(.Head) }
+    .None
+}
+
+fn seen_slot(segments: Vec<Segment>, slot: SlotKind) -> bool {
+    for seg in segments.view_of() {
+        match seg {
+            .Slot(k) => { if k == slot { return true } }
+            _ => {}
+        }
     }
-    token.starts_with("{{nav ") || token.starts_with("{{asset-url ")
+    false
 }
 
-pub fn parse_content_layout(raw: str) -> Result<ContentLayout, LayoutError> {
-    parse_layout(raw, false)
-}
-
-pub fn parse_validation_layout(raw: str) -> Result<ContentLayout, LayoutError> {
-    parse_layout(raw, true)
-}
-
-fn parse_layout(raw: str, allow_unsupported: bool) -> Result<ContentLayout, LayoutError> {
+pub fn parse_layout_plan(raw: str) -> Result<LayoutPlan, LayoutError> {
     let bytes: [u8] = raw
-    let content_start: u64 = 0
-    let content_end: u64 = 0
+    let segments: Vec<Segment> = []
+    let lit_start: u64 = 0
     let seen_content: bool = false
     loop (at: u64 = 0) {
         if at >= bytes.len { break }
@@ -60,29 +105,30 @@ fn parse_layout(raw: str, allow_unsupported: bool) -> Result<ContentLayout, Layo
             .None => return .Err(.UnknownLayoutMarker),
         }
         let token: str = raw[open..close + 2].clone()
-        if token != "{{content}}" {
-            if known_optional_marker(token) {
-                if !allow_unsupported { return .Err(.UnsupportedLayoutMarker) }
-            } else {
-                return .Err(.UnknownLayoutMarker)
+        if open > lit_start { segments.push(.Lit(raw[lit_start..open].clone())) }
+        if token.starts_with("{{asset-url ") {
+            let path: str = token[12..token.len() - 2].trim().clone()
+            if path.is_empty() { return .Err(.UnknownLayoutMarker) }
+            segments.push(.AssetUrl(path))
+        } else {
+            let slot: SlotKind = match slot_for_token(token) {
+                .Some(s) => s,
+                .None => return .Err(.UnknownLayoutMarker),
             }
-            continue(close + 2)
+            if seen_slot(segments, slot) { return .Err(.DuplicateContentMarker) }
+            if slot is .Content { seen_content = true }
+            segments.push(.Slot(slot))
         }
-        if seen_content { return .Err(.DuplicateContentMarker) }
-        seen_content = true
-        content_start = open
-        content_end = close + 2
+        lit_start = close + 2
         continue(close + 2)
     }
+    if lit_start < raw.len() { segments.push(.Lit(raw[lit_start..raw.len()].clone())) }
     if !seen_content { return .Err(.MissingContentMarker) }
-    .Ok(ContentLayout {
-        prefix: raw[0..content_start].clone(),
-        suffix: raw[content_end..raw.len()].clone(),
-    })
+    .Ok(LayoutPlan { segments: segments })
 }
 
-pub fn splice_content(layout: ContentLayout, body: str) -> str {
-    "${layout.prefix}${body}${layout.suffix}"
+pub fn parse_validation_layout(raw: str) -> Result<LayoutPlan, LayoutError> {
+    parse_layout_plan(raw)
 }
 
 pub fn html_route(page_id: str) -> str {
