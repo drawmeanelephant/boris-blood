@@ -11,3 +11,4 @@
   out to other renderers; md.EventStream is the renderer seam (S1).
 - Only parent names a parent. parentEntry/parent_entry -> EFRONTMATTER.
 - Crypto/TLS in Blood pkgs are pre-alpha unaudited; flag any new use.
+- Dependency posture: Svelte is the language, not a library. For boris-blood core the ideal is zero borrowed behavior. The pinned `pkg/md@0.0.21` is a scaffold behind our own `Boris.Markdown` seam (`Block`/`Inline`+`Span`s, our serializer, `contracts/`+`parity.py` as truth). We add no new consumer dependencies without explicit user approval; if a scaffold drifts we vendor/fork that slice under `third_party/` on our terms.
