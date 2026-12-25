@@ -49,3 +49,23 @@ Licenses: Zig Boris MIT (LICENSE at pin); fixtures/contracts imported
 with the export. Fixture import into this repo is a separate reviewed
 change (see REPLACEMENT.md first work package); the runner reads the
 corpus from the export dir until then.
+
+## M1 spike validate CI probe (issue #5)
+
+Evidence from 2026-12-25 on darwin-arm64:
+
+- The required CI probe compares oracle `validate` with the candidate's
+  retained spike rendering entry point, `--flavor=gfm validate`, in isolated
+  identical probe sites. The candidate treats `validate` as a filename and
+  exits 2 while oracle validation exits 0.
+- Before per-engine command wiring, the new check failed because both engines
+  ran `validate` and reported 1/1 parity. After wiring, the required shell
+  check passes only for a nonzero parity result containing the exact
+  `exit: oracle=0 candidate=2` mismatch.
+- The unrestricted report retains `FAIL spike-validate` rather than skipping
+  it. The local report was 412/444: 31 known default-build failures plus this
+  intentional spike mismatch.
+- Runner self-validation passed 65/65 oracle comparisons and mutation
+  detection. M2 graph/IR parity passed 403/403 and explicit HTML parity 9/9.
+
+Passing Linux and macOS CI runs are still required before closing #5.

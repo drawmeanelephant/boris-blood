@@ -54,6 +54,10 @@ test. Run `blood test` while editing and `sh scripts/ci.sh` before opening
 a pull request. Include the task number and evidence for its acceptance
 criteria. Never include real credentials or private sites in fixtures.
 
-CI tests the spike on standard Linux and macOS runners. A green build is
-not proof of Zig parity. The current oracle probe writes into the Zig
-checkout and can ignore failures. Do not run it against a working checkout.
+CI tests the spike on standard Linux and macOS runners. Parity self-tests
+are required, and a separate required probe proves that the retained spike
+rendering entry point treats `validate` as a filename (exit 2) while oracle
+validation succeeds. The unrestricted report shows that mismatch explicitly
+alongside unsupported cases. A green build is not proof of Zig parity. The
+current oracle probe writes into the Zig checkout and can ignore failures. Do
+not run it against a working checkout.

@@ -101,6 +101,16 @@ jobs:
         run: |
           blood pkg fetch
           blood build boris.main -o "$RUNNER_TEMP/boris-blood"
+      - name: Spike validate mismatch (required)
+        shell: bash
+        run: |
+          set -o pipefail
+          report="$RUNNER_TEMP/spike-validate-report.txt"
+          if python3 scripts/parity.py --cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$report"; then
+            echo 'spike validate unexpectedly matched the oracle' >&2
+            exit 1
+          fi
+          grep -F 'exit: oracle=0 candidate=2' "$report"
       - name: Parity runner self-test (required)
         run: python3 scripts/parity.py --self-test --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --corpus "$GITHUB_WORKSPACE/oracle-src"
       - name: M2 graph and IR parity (required)

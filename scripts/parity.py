@@ -39,9 +39,11 @@ COMMANDS = {
     "build": [],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
+    "spike-validate": ["--flavor=gfm", "validate"],
 }
 HTML_COMMANDS = ["html", "html-nonquiet"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS]
+SPIKE_COMMANDS = ["spike-validate"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + SPIKE_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -142,6 +144,16 @@ def html_cases(corpus):
 def probe_case(blood_root):
     return {"name": "probe", "content": None,
             "probe_md": os.path.join(blood_root, "spike/probe.md")}
+
+
+def spike_validate_case(blood_root):
+    case = probe_case(blood_root)
+    case.update({
+        "name": "spike-validate",
+        "commands": ["validate"],
+        "candidate_command": "spike-validate",
+    })
+    return case
 
 
 def assemble_site(dest, case, corpus):
@@ -274,13 +286,18 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
             td = tempfile.mkdtemp(prefix="parity-")
             diffs = None
             try:
-                o = run_one(oracle_bin, case, corpus, cmd, os.path.join(td, "o"))
-                c = run_one(cand_bin, case, corpus, cmd, os.path.join(td, "c"))
+                oracle_cmd = case.get("oracle_command", cmd)
+                candidate_cmd = case.get("candidate_command", cmd)
+                o = run_one(oracle_bin, case, corpus, oracle_cmd, os.path.join(td, "o"))
+                c = run_one(cand_bin, case, corpus, candidate_cmd, os.path.join(td, "c"))
                 diffs = compare_results(o, c, case, oracle_bin != cand_bin)
                 tag = "PASS" if not diffs else "FAIL"
                 if diffs:
                     failures += 1
-                print("%s %s %s" % (tag, case["name"], cmd))
+                command_label = cmd
+                if oracle_cmd != candidate_cmd:
+                    command_label += " (oracle: %s; candidate: %s)" % (oracle_cmd, candidate_cmd)
+                print("%s %s %s" % (tag, case["name"], command_label))
                 for d in diffs[:3]:
                     print("     " + d)
                 if diffs and keep:
@@ -341,6 +358,8 @@ def main():
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
     cases = corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) + [probe_case(blood_root)]
+    if not args.m2:
+        cases.append(spike_validate_case(blood_root))
     if args.cases:
         want = set(args.cases.split(","))
         cases = [c for c in cases if c["name"] in want]
