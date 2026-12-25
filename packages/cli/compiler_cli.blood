@@ -515,12 +515,13 @@ fn walk_assets(src_root: str, relative: str, dest_root: str) -> bool needs { std
     let directory: str = if relative.is_empty() { src_root.clone() } else { std.path.join(src_root, relative) }
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(directory)?
     entries.sort_by(|a, b| boris.core.cmp_str(a.name, b.name))
+    let dest_fallback: str = dest_root.clone()
     for entry in entries.view_of() {
-        let child_relative: str = if relative.is_empty() { entry.name.clone() } else { "${relative}/${entry.name}" }
+        let child_relative: str = if relative.is_empty() { entry.name } else { "${relative}/${entry.name}" }
         match entry.kind {
             .File => {
                 let dest: str = std.path.join(dest_root, child_relative)
-                let parent: str = std.path.parent(dest) ?? dest_root.clone()
+                let parent: str = std.path.parent(dest) ?? dest_fallback
                 std.sys.Fs.make_dir_all(parent)?
                 let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(src_root, child_relative))?
                 std.sys.Fs.write(dest, bytes)?
