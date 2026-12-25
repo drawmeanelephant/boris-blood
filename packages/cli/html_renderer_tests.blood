@@ -25,7 +25,17 @@ test "heading slugs follow oracle punctuation Unicode and duplicate rules" {
     assert rendered == "<h1 id=\"hello-world\">Hello, World!</h1>\n<h2 id=\"caf-rsum\">Café résumé</h2>\n<h3 id=\"code-span-here\">Code <code>span</code> here</h3>\n<h2 id=\"dup\">Dup</h2>\n<h2 id=\"dup\">Dup</h2>\n"
 }
 
+test "rendered heading index preserves ids duplicates levels and source order" {
+    let html = rendered_or_empty("# Hello, World!\n\n## Café résumé\n\n### Nested Deep\n\n## Dup\n\n## Dup\n")
+    let expected: Vec<str> = ["hello-world", "caf-rsum", "nested-deep", "dup", "dup"]
+    assert rendered_heading_ids(html) == expected
+}
+
+test "inline links render oracle href and label bytes" {
+    let body = "[Target](guides/target.html) [Café](guides/café.html#part%2F%C3%A9) [x](<x(y.html#one>) [A \"q\" &](a&b.html)\n"
+    assert rendered_or_empty(body) == "<p><a href=\"guides/target.html\">Target</a> <a href=\"guides/caf%C3%A9.html#part%2F%C3%A9\">Café</a> <a href=\"x(y.html#one\">x</a> <a href=\"a&amp;b.html\">A &quot;q&quot; &amp;</a></p>\n"
+}
+
 test "unsupported block structures fail closed instead of publishing stock HTML" {
     assert render_boris_body("- alpha\n").is_none()
-    assert render_boris_body("[link](/dest)\n").is_none()
 }

@@ -74,5 +74,5 @@ pub fn splice_content(layout: ContentLayout, body: str) -> str {
 }
 
 pub fn html_route(page_id: str) -> str {
-    "${page_id}.html"
+    boris.core.html_output_path(page_id)
 }

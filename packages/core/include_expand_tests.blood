@@ -1,0 +1,218 @@
+namespace boris.core
+
+fn expansion_for(inputs: Vec<SourceInput>) -> ExpansionResult {
+    let compiled = compile(inputs)
+    assert compiled.pages.len() == 1
+    expand_page(compiled.pages[0], compiled.sources)
+}
+
+fn physical_text(sources: Vec<SourceInput>, path: str) -> str {
+    for input in sources.view_of() {
+        if relative_source_path(input.path, input.root) == path {
+            return input.text.clone() ?? ""
+        }
+    }
+    ""
+}
+
+fn assert_run_bytes(result: ExpansionResult, sources: Vec<SourceInput>) {
+    let covered: u64 = 0
+    for run in result.runs.view_of() {
+        assert run.expanded.start == covered
+        assert run.expanded.start < run.expanded.end
+        assert run.expanded.end <= result.text.len()
+        let original = physical_text(sources, run.path)
+        assert run.original.start < run.original.end
+        assert run.original.end <= original.len()
+        assert result.text[run.expanded.start..run.expanded.end] ==
+            original[run.original.start..run.original.end]
+        covered = run.expanded.end
+    }
+    assert covered == result.text.len()
+}
+
+fn located_or_empty(result: ExpansionResult, span: ByteSpan) -> LocatedSpan {
+    result.locate(span) ?? LocatedSpan {
+        occurrence: 0,
+        path: "",
+        span: ByteSpan { start: 0, end: 0 },
+    }
+}
+
+fn repeated_text(unit: str, count: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..count { out.push_str(unit) }
+    out.into_str_lossy()
+}
+
+fn repeated_byte(byte: u8, count: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.resize(count, byte)
+    out.into_str_lossy()
+}
+
+test "include expansion splices exact bytes and maps frontmatter offsets" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/index.md", "---\ntitle: Root\n---\n\nA\n{{include includes/part.md}}\nB"),
+        inp("content/includes/part.md", "---\ntitle: Part\n---\n\nX"),
+    ]
+    let compiled = compile(inputs)
+    assert diags_of(compiled) == ""
+    let result = expand_page(compiled.pages[0], compiled.sources)
+    assert result.diagnostics.is_empty()
+    assert result.text == "\nA\n\nX\nB"
+    assert result.runs.len() == 3
+
+    assert result.runs[0].occurrence == 0
+    assert result.runs[0].path == "index.md"
+    assert result.runs[0].expanded == ByteSpan { start: 0, end: 3 }
+    assert result.runs[0].original == ByteSpan { start: 20, end: 23 }
+    assert result.runs[1].occurrence == 1
+    assert result.runs[1].path == "includes/part.md"
+    assert result.runs[1].expanded == ByteSpan { start: 3, end: 5 }
+    assert result.runs[1].original == ByteSpan { start: 20, end: 22 }
+    assert result.runs[2].occurrence == 0
+    assert result.runs[2].expanded == ByteSpan { start: 5, end: 7 }
+    assert result.runs[2].original == ByteSpan { start: 51, end: 53 }
+    assert_run_bytes(result, compiled.sources)
+
+    let located = located_or_empty(result, ByteSpan { start: 4, end: 5 })
+    assert located.occurrence == 1
+    assert located.path == "includes/part.md"
+    assert located.span == ByteSpan { start: 21, end: 22 }
+    assert result.locate_bytes(compiled.sources, ByteSpan { start: 4, end: 5 }, "X") == .Some(located)
+    assert result.locate_bytes(compiled.sources, ByteSpan { start: 4, end: 5 }, "Y").is_none()
+}
+
+test "repeated includes have distinct occurrences and destination ranges" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/index.md", "A {{include includes/part.md}} B {{include includes/part.md}} C\n"),
+        inp("content/includes/part.md", "[x](/a)\n"),
+    ]
+    let compiled = compile(inputs)
+    let result = expand_page(compiled.pages[0], compiled.sources)
+    assert result.diagnostics.is_empty()
+    assert result.text == "A [x](/a)\n B [x](/a)\n C\n"
+    assert_run_bytes(result, compiled.sources)
+
+    let first = located_or_empty(result, ByteSpan { start: 6, end: 8 })
+    let second = located_or_empty(result, ByteSpan { start: 17, end: 19 })
+    assert first.path == "includes/part.md" && second.path == "includes/part.md"
+    assert first.span == ByteSpan { start: 4, end: 6 }
+    assert second.span == ByteSpan { start: 4, end: 6 }
+    assert first.occurrence != second.occurrence
+    assert result.locate_bytes(compiled.sources, ByteSpan { start: 6, end: 8 }, "/a") == .Some(first)
+    assert result.locate_bytes(compiled.sources, ByteSpan { start: 17, end: 19 }, "/a") == .Some(second)
+}
+
+test "nested includes map to physical sources while code stays literal" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/index.md", "{{include includes/outer.md}}|`{{include includes/ignored.md}}`\n```md\n{{include includes/ignored.md}}\n```\n"),
+        inp("content/includes/outer.md", "O{{include includes/inner.md}}"),
+        inp("content/includes/inner.md", "I"),
+        inp("content/includes/ignored.md", "BAD"),
+    ]
+    let compiled = compile(inputs)
+    let result = expand_page(compiled.pages[0], compiled.sources)
+    assert result.diagnostics.is_empty()
+    assert result.text == "OI|`{{include includes/ignored.md}}`\n```md\n{{include includes/ignored.md}}\n```\n"
+    assert_run_bytes(result, compiled.sources)
+    for run in result.runs.view_of() { assert run.path != "includes/ignored.md" }
+
+    let inner = located_or_empty(result, ByteSpan { start: 1, end: 2 })
+    assert inner.path == "includes/inner.md"
+    assert inner.span == ByteSpan { start: 0, end: 1 }
+    assert inner.occurrence != 0
+    let root = located_or_empty(result, ByteSpan { start: 2, end: 3 })
+    assert root.path == "index.md" && root.occurrence == 0
+    assert result.locate_bytes(compiled.sources, ByteSpan { start: 2, end: 3 }, "|") == .Some(root)
+}
+
+test "origin mapping rejects cross-run clamped and ambiguous ranges" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/index.md", "A{{include includes/empty.md}}B"),
+        inp("content/includes/empty.md", ""),
+    ]
+    let compiled = compile(inputs)
+    let result = expand_page(compiled.pages[0], compiled.sources)
+    assert result.diagnostics.is_empty()
+    assert result.text == "AB"
+    assert_run_bytes(result, compiled.sources)
+    assert result.locate(ByteSpan { start: 0, end: 2 }).is_none()
+    assert result.locate(ByteSpan { start: 0, end: 3 }).is_none()
+    assert result.locate(ByteSpan { start: 2, end: 1 }).is_none()
+}
+
+test "include expansion fails closed with physical diagnostics" {
+    let missing = expansion_for([
+        inp("content/index.md", "{{include includes/missing.md}}"),
+    ])
+    assert missing.text.is_empty() && missing.runs.is_empty()
+    assert missing.diagnostics.len() == 1
+    assert missing.diagnostics[0].code == "EINCLUDEMISSING"
+    assert missing.diagnostics[0].path == "index.md"
+    assert missing.diagnostics[0].line == 1 && missing.diagnostics[0].col == 1
+
+    let cycle = expansion_for([
+        inp("content/index.md", "{{include includes/a.md}}"),
+        inp("content/includes/a.md", "{{include includes/b.md}}"),
+        inp("content/includes/b.md", "{{include includes/a.md}}"),
+    ])
+    assert cycle.text.is_empty() && cycle.runs.is_empty()
+    assert cycle.diagnostics.len() == 1
+    assert cycle.diagnostics[0].code == "EINCLUDECYCLE"
+    assert cycle.diagnostics[0].path == "includes/b.md"
+    assert cycle.diagnostics[0].line == 1 && cycle.diagnostics[0].col == 1
+}
+
+test "include expansion enforces the 4096 directive boundary" {
+    let directive = "{{include includes/empty.md}}"
+    let accepted = expansion_for([
+        inp("content/index.md", repeated_text(directive, 4096)),
+        inp("content/includes/empty.md", ""),
+    ])
+    assert accepted.diagnostics.is_empty()
+    assert accepted.text.is_empty()
+
+    let rejected = expansion_for([
+        inp("content/index.md", repeated_text(directive, 4097)),
+        inp("content/includes/empty.md", ""),
+    ])
+    assert rejected.text.is_empty() && rejected.runs.is_empty()
+    assert rejected.diagnostics.len() == 1
+    assert rejected.diagnostics[0].code == "EINCLUDECYCLE"
+    assert rejected.diagnostics[0].message == "include expansion budget exceeded"
+}
+
+test "cold nested includes charge both subtree replacements" {
+    let rejected = expansion_for([
+        inp("content/index.md", "{{include includes/a.md}}"),
+        inp("content/includes/a.md", "{{include includes/b.md}}"),
+        inp("content/includes/b.md", repeated_byte(120, 8 * 1024 * 1024 + 1)),
+    ])
+    assert rejected.text.is_empty() && rejected.runs.is_empty()
+    assert rejected.diagnostics.len() == 1
+    assert rejected.diagnostics[0].code == "EINCLUDECYCLE"
+    assert rejected.diagnostics[0].message == "include expansion budget exceeded"
+}
+
+test "cached includes charge once at the occurrence without nested recharging" {
+    let large = repeated_byte(120, 8 * 1024 * 1024)
+    let accepted = expansion_for([
+        inp("content/index.md", "{{include includes/a.md}}"),
+        inp("content/includes/a.md", "{{include includes/b.md}}"),
+        inp("content/includes/b.md", large),
+    ])
+    assert accepted.diagnostics.is_empty()
+    assert accepted.text.len() == 8 * 1024 * 1024
+
+    let rejected = expansion_for([
+        inp("content/index.md", "{{include includes/a.md}}{{include includes/a.md}}"),
+        inp("content/includes/a.md", "{{include includes/b.md}}"),
+        inp("content/includes/b.md", repeated_byte(120, 8 * 1024 * 1024)),
+    ])
+    assert rejected.text.is_empty() && rejected.runs.is_empty()
+    assert rejected.diagnostics.len() == 1
+    assert rejected.diagnostics[0].code == "EINCLUDECYCLE"
+    assert rejected.diagnostics[0].message == "include expansion budget exceeded"
+}

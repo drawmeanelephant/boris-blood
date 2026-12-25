@@ -18,6 +18,31 @@ fn push_escaped(mut out: std.bytes.Bytes, bytes: [u8]) {
             out.push_str("&lt;")
         } else if byte == 62 {
             out.push_str("&gt;")
+        } else if byte == 34 {
+            out.push_str("&quot;")
+        } else {
+            out.push_byte(byte)
+        }
+    }
+}
+
+fn href_safe(byte: u8) -> bool {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) ||
+        byte == 45 || byte == 46 || byte == 95 || byte == 126 || byte == 33 || byte == 42 ||
+        byte == 39 || byte == 40 || byte == 41 || byte == 44 || byte == 59 || byte == 58 ||
+        byte == 38 || byte == 61 || byte == 43 || byte == 36 || byte == 35 || byte == 64 ||
+        byte == 47 || byte == 37 || byte == 63
+}
+
+fn push_href(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let hex: [u8] = "0123456789ABCDEF"
+    for byte in bytes {
+        if !href_safe(byte) {
+            out.push_byte(37)
+            out.push_byte(hex[(byte >> 4) & 15])
+            out.push_byte(hex[byte & 15])
+        } else if byte == 38 {
+            out.push_str("&amp;")
         } else {
             out.push_byte(byte)
         }
@@ -46,6 +71,58 @@ fn slugify(text: [u8]) -> str {
     finish_html(out)
 }
 
+fn html_space(byte: u8) -> bool {
+    byte == 32 || byte == 9 || byte == 10 || byte == 13
+}
+
+pub fn rendered_heading_ids(html: str) -> Vec<str> {
+    let bytes: [u8] = html
+    let ids: Vec<str> = []
+    let at: u64 = 0
+    while at + 3 < bytes.len() {
+        if bytes[at] != 60 || bytes[at + 1] != 104 || bytes[at + 2] < 49 || bytes[at + 2] > 54 {
+            at += 1
+            continue
+        }
+        let cursor: u64 = at + 3
+        if cursor < bytes.len() && bytes[cursor] != 62 && !html_space(bytes[cursor]) {
+            at += 1
+            continue
+        }
+        let tag_end: u64 = cursor
+        let quote: u8 = 0
+        while tag_end < bytes.len() {
+            let byte: u8 = bytes[tag_end]
+            if quote != 0 {
+                if byte == quote { quote = 0 }
+            } else if byte == 34 || byte == 39 {
+                quote = byte
+            } else if byte == 62 {
+                break
+            }
+            tag_end += 1
+        }
+        let scan: u64 = cursor
+        while scan + 4 < tag_end {
+            if (scan == 0 || html_space(bytes[scan - 1])) && bytes[scan] == 105 && bytes[scan + 1] == 100 &&
+                bytes[scan + 2] == 61 && (bytes[scan + 3] == 34 || bytes[scan + 3] == 39) {
+                let delimiter: u8 = bytes[scan + 3]
+                let value_start: u64 = scan + 4
+                let value_end: u64 = value_start
+                while value_end < tag_end && bytes[value_end] != delimiter { value_end += 1 }
+                if value_end < tag_end {
+                    ids.push(std.text.from_utf8_lossy(bytes[value_start..value_end]))
+                    scan = value_end + 1
+                    continue
+                }
+            }
+            scan += 1
+        }
+        at = if tag_end < bytes.len() { tag_end + 1 } else { bytes.len() }
+    }
+    ids
+}
+
 fn tag_name(tag: md.Tag) -> str {
     match tag {
         .Em => "em",
@@ -66,6 +143,25 @@ fn render_inlines(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Byte
             .Html { text } => push_bytes(mut out, text),
             .Open { tag } => out.push_str("<${tag_name(tag)}>"),
             .Close { tag } => out.push_str("</${tag_name(tag)}>"),
+            .Link { dest, title, safe } => {
+                if !safe {
+                    supported = false
+                } else {
+                    out.push_str("<a href=\"")
+                    push_href(mut out, dest)
+                    out.push_byte(34)
+                    match title {
+                        .Some(value) => {
+                            out.push_str(" title=\"")
+                            push_escaped(mut out, value)
+                            out.push_byte(34)
+                        }
+                        .None => {},
+                    }
+                    out.push_byte(62)
+                }
+            }
+            .EndLink => out.push_str("</a>"),
             .Break { kind } => {
                 if kind is .Hard { out.push_str("<br>") }
                 out.push_byte(10)
