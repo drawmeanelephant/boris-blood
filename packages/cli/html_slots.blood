@@ -25,11 +25,11 @@ pub struct SlotValues {
     pub asset_hrefs: Vec<AssetHref>
 }
 
-fn w_lit(mut b: std.bytes.Bytes, s: str) {
+pub fn w_lit(mut b: std.bytes.Bytes, s: str) {
     b.push_str(s)
 }
 
-fn w_esc(mut b: std.bytes.Bytes, s: str) {
+pub fn w_esc(mut b: std.bytes.Bytes, s: str) {
     let bs: [u8] = s
     for byte in bs {
         if byte == 38 { b.push_str("&amp;") }
@@ -40,13 +40,13 @@ fn w_esc(mut b: std.bytes.Bytes, s: str) {
     }
 }
 
-fn finish(mut b: std.bytes.Bytes) -> str {
+pub fn finish(mut b: std.bytes.Bytes) -> str {
     try { b.to_str()? } catch {
         std.Malformed { .. } => "{}"
     }
 }
 
-fn display_title(p: boris.core.Page) -> str {
+pub fn display_title(p: boris.core.Page) -> str {
     match p.title.clone() {
         .Some(t) => t,
         .None => p.id.clone(),
@@ -274,7 +274,7 @@ struct TocHeading {
     text: str
 }
 
-fn find_sub(bytes: [u8], from: u64, needle: str) -> Option<u64> {
+pub fn find_sub(bytes: [u8], from: u64, needle: str) -> Option<u64> {
     let nb: [u8] = needle
     loop (at: u64 = from) {
         if at + nb.len > bytes.len { return .None }
@@ -288,7 +288,7 @@ fn find_sub(bytes: [u8], from: u64, needle: str) -> Option<u64> {
     }
 }
 
-fn tag_end_of(bytes: [u8], start: u64) -> Option<u64> {
+pub fn tag_end_of(bytes: [u8], start: u64) -> Option<u64> {
     let quote: u8 = 0
     loop (i: u64 = start + 1) {
         if i >= bytes.len { return .None }
@@ -304,11 +304,11 @@ fn tag_end_of(bytes: [u8], start: u64) -> Option<u64> {
     }
 }
 
-fn is_space_byte(b: u8) -> bool {
+pub fn is_space_byte(b: u8) -> bool {
     b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13
 }
 
-fn eq_ci(a: str, b: str) -> bool {
+pub fn eq_ci(a: str, b: str) -> bool {
     let ab: [u8] = a
     let bb: [u8] = b
     if ab.len() != bb.len() { return false }

@@ -1,0 +1,409 @@
+/// Rendered-search indexing (port of Zig src/search_index.zig).
+/// Indexes the rendered content-slot HTML: sections split at headings,
+/// inline/block code routed to the code field, decoded + normalized
+/// prose, compiler chrome and excluded subtrees skipped.
+namespace boris
+
+pub struct SearchSection {
+    pub level: u64
+    pub heading: str
+    pub fragment: str
+    pub text: str
+    pub code: str
+}
+
+pub struct SearchDocument {
+    pub path: str
+    pub title: str
+    pub sections: Vec<SearchSection>
+}
+
+struct RawSection {
+    level: u64
+    heading: str
+    fragment: str
+    prose: str
+    code: str
+}
+
+fn search_tag_name(tag: str) -> str {
+    let bs: [u8] = tag
+    let i: u64 = 1
+    if i < bs.len() && bs[i] == 47 { i += 1 }
+    let start: u64 = i
+    while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 47 && bs[i] != 62 { i += 1 }
+    tag[start..i].clone()
+}
+
+fn is_closing(tag: str) -> bool {
+    tag.len() > 1 && tag.byte(1) == 47
+}
+
+fn is_self_closing(tag: str) -> bool {
+    if tag.len() < 2 { return false }
+    let bs: [u8] = tag
+    bs[bs.len() - 2] == 47
+}
+
+fn is_void_name(name: str) -> bool {
+    let voids: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+    for v in voids {
+        if eq_ci(name, v) { return true }
+    }
+    false
+}
+
+fn is_heading_name(name: str) -> bool {
+    if name.len() != 2 { return false }
+    let bs: [u8] = name
+    (bs[0] == 104 || bs[0] == 72) && bs[1] >= 49 && bs[1] <= 54
+}
+
+fn is_block_name(name: str) -> bool {
+    let blocks: [str; 18] = ["p", "div", "li", "section", "article", "blockquote", "pre", "details", "summary", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "dt", "dd"]
+    for v in blocks {
+        if eq_ci(name, v) { return true }
+    }
+    false
+}
+
+fn is_always_excluded(name: str) -> bool {
+    let names: [str; 8] = ["nav", "footer", "script", "style", "template", "noscript", "svg", "canvas"]
+    for v in names {
+        if eq_ci(name, v) { return true }
+    }
+    false
+}
+
+fn attr_find(tag: str, want: str) -> Option<str> {
+    let bs: [u8] = tag
+    loop (i: u64 = 1) {
+        if i >= bs.len() { return .None }
+        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
+        if i >= bs.len() || bs[i] == 62 { return .None }
+        if bs[i] == 47 { i += 1; continue(i) }
+        let name_start: u64 = i
+        while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 61 && bs[i] != 62 && bs[i] != 47 { i += 1 }
+        if i == name_start { i += 1; continue(i) }
+        let name: str = tag[name_start..i]
+        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
+        if i >= bs.len() || bs[i] != 61 {
+            if eq_ci(name, want) { return .Some("") }
+            continue(i)
+        }
+        i += 1
+        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
+        if i >= bs.len() { return .None }
+        let value: str = if bs[i] == 34 || bs[i] == 39 {
+            let q: u8 = bs[i]
+            i += 1
+            let vs: u64 = i
+            while i < bs.len() && bs[i] != q { i += 1 }
+            if i >= bs.len() { return .None }
+            let v: str = tag[vs..i].clone()
+            i += 1
+            v
+        } else {
+            let vs: u64 = i
+            while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 62 { i += 1 }
+            tag[vs..i].clone()
+        }
+        if eq_ci(name, want) { return .Some(value) }
+        continue(i)
+    }
+}
+
+fn has_class(tag: str, want: str) -> bool {
+    let classes: str = match attr_find(tag, "class") {
+        .Some(v) => v,
+        .None => return false,
+    }
+    for cls in classes.split(" ") {
+        if cls == want { return true }
+    }
+    for cls in classes.split("\t") {
+        if cls == want { return true }
+    }
+    false
+}
+
+fn is_excluded_tag(name: str, tag: str) -> bool {
+    if is_always_excluded(name) { return true }
+    if attr_find(tag, "data-boris-search-exclude").is_some() { return true }
+    if attr_find(tag, "data-boris-search-ignore").is_some() { return true }
+    if attr_find(tag, "data-boris-noindex").is_some() { return true }
+    if attr_find(tag, "hidden").is_some() { return true }
+    if attr_find(tag, "inert").is_some() { return true }
+    let aria: str = match attr_find(tag, "aria-hidden") {
+        .Some(v) => v,
+        .None => "",
+    }
+    if aria == "true" { return true }
+    let chrome_names: [str; 10] = ["dl", "p", "ul", "div", "div", "div", "div", "div", "section", "section"]
+    let chrome_classes: [str; 10] = ["page-metadata", "table-entry", "page-tags", "page-parent", "site-nav", "page-children", "breadcrumb", "page-toc", "semantic-relations", "semantic-backlinks"]
+    for ci in 0..10 {
+        if eq_ci(name, chrome_names[ci]) && has_class(tag, chrome_classes[ci]) { return true }
+    }
+    false
+}
+
+fn append_codepoint(mut b: std.bytes.Bytes, cp: u64) {
+    if cp <= 0x7f {
+        b.push_byte(cp.to_u8())
+    } else if cp <= 0x7ff {
+        b.push_byte((0xc0 | (cp / 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    } else if cp <= 0xffff {
+        b.push_byte((0xe0 | (cp / 4096)).to_u8())
+        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    } else if cp <= 0x10ffff {
+        b.push_byte((0xf0 | (cp / 262144)).to_u8())
+        b.push_byte((0x80 | ((cp / 4096) % 64)).to_u8())
+        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    }
+}
+
+fn append_entity(mut b: std.bytes.Bytes, e: str) -> bool {
+    if e == "amp" { b.push_byte(38); return true }
+    if e == "lt" { b.push_byte(60); return true }
+    if e == "gt" { b.push_byte(62); return true }
+    if e == "quot" { b.push_byte(34); return true }
+    if e == "apos" { b.push_byte(39); return true }
+    if e == "nbsp" { b.push_byte(32); return true }
+    let bs: [u8] = e
+    if bs.len() > 1 && bs[0] == 35 {
+        let digits: str = e[1..e.len()]
+        let base: u64 = 10
+        let dbs: [u8] = digits
+        if dbs.len() > 1 && (dbs[0] == 120 || dbs[0] == 88) {
+            base = 16
+            digits = e[2..e.len()]
+        }
+        if digits.is_empty() { return false }
+        let vbs: [u8] = digits
+        let value: u64 = 0
+        let ok: bool = true
+        for c in vbs {
+            let dval: u64 = if c >= 48 && c <= 57 { (c - 48).to_u64() }
+                else if base == 16 && c >= 97 && c <= 102 { (c - 87).to_u64() }
+                else if base == 16 && c >= 65 && c <= 70 { (c - 55).to_u64() }
+                else { ok = false; 0 }
+            if !ok { return false }
+            if dval >= base { return false }
+            value = value * base + dval
+            if value > 0x10ffff { value = 0x110000 }
+        }
+        append_codepoint(mut b, value)
+        return true
+    }
+    false
+}
+
+fn append_decoded(mut b: std.bytes.Bytes, text: str) {
+    let bs: [u8] = text
+    loop (i: u64 = 0) {
+        if i >= bs.len() { break }
+        if bs[i] == 38 {
+            match find_sub(bs, i + 1, ";") {
+                .Some(semi) => {
+                    if append_entity(mut b, text[i + 1..semi]) { continue(semi + 1) }
+                }
+                .None => {}
+            }
+        }
+        b.push_byte(bs[i])
+        continue(i + 1)
+    }
+}
+
+fn normalize_str(raw: str) -> str {
+    let bs: [u8] = raw
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let pending: bool = false
+    loop (i: u64 = 0) {
+        if i >= bs.len() { break }
+        let c: u8 = bs[i]
+        if is_space_byte(c) { pending = true; continue(i + 1) }
+        if pending && !b.is_empty() { b.push_byte(32) }
+        pending = false
+        b.push_byte(c)
+        continue(i + 1)
+    }
+    finish(mut b)
+}
+
+fn whitespace_only(s: str) -> bool {
+    let bs: [u8] = s
+    for c in bs {
+        if !is_space_byte(c) { return false }
+    }
+    true
+}
+
+pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchDocument {
+    let bs: [u8] = body_html
+    let raws: Vec<RawSection> = []
+    let level: u64 = 0
+    let heading_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let fragment_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let prose_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let code_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let cur_level: u64 = 0
+    let title: Option<str> = .None
+    let title_capture: Option<u64> = .None
+    let title_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let heading: bool = false
+    let heading_marked: bool = false
+    let code_depth: u64 = 0
+    let excluded: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= bs.len() { break }
+        if bs[i] != 60 {
+            let end: u64 = match find_sub(bs, i, "<") {
+                .Some(v) => v,
+                .None => bs.len(),
+            }
+            let text: str = body_html[i..end]
+            if excluded > 0 {
+                if title_capture.is_some() { append_decoded(mut title_buf, text) }
+            } else if heading {
+                append_decoded(mut heading_buf, text)
+            } else if code_depth > 0 {
+                append_decoded(mut code_buf, text)
+            } else {
+                append_decoded(mut prose_buf, text)
+            }
+            continue(end)
+        }
+        let gt: u64 = match tag_end_of(bs, i) {
+            .Some(v) => v,
+            .None => continue(i + 1),
+        }
+        let tag: str = body_html[i..gt + 1]
+        let name: str = search_tag_name(tag)
+        if name.is_empty() || name.starts_with("!") {
+            continue(gt + 1)
+        }
+        let closing: bool = is_closing(tag)
+        let opens: bool = !closing && !is_self_closing(tag) && !is_void_name(name)
+        if !closing {
+            let excluded_name: bool = is_excluded_tag(name, tag)
+            if excluded_name || excluded > 0 {
+                if opens { excluded += 1 }
+            }
+            if excluded > 0 {
+                if title_capture.is_none() && opens && is_heading_name(name) && attr_find(tag, "data-boris-search-title").is_some() {
+                    title_capture = .Some(excluded)
+                    title_buf.clear()
+                }
+            } else if is_heading_name(name) {
+                raws.push(RawSection {
+                    level: cur_level, heading: finish(mut heading_buf), fragment: finish(mut fragment_buf),
+                    prose: finish(mut prose_buf), code: finish(mut code_buf),
+                })
+                heading_buf = std.bytes.Bytes.new()
+                fragment_buf = std.bytes.Bytes.new()
+                prose_buf = std.bytes.Bytes.new()
+                code_buf = std.bytes.Bytes.new()
+                cur_level = (name.byte(1) - 48).to_u64()
+                level = cur_level
+                heading = true
+                heading_marked = attr_find(tag, "data-boris-search-title").is_some()
+                match attr_find(tag, "id") {
+                    .Some(idv) => append_decoded(mut fragment_buf, idv),
+                    .None => {}
+                }
+            } else if eq_ci(name, "code") || eq_ci(name, "pre") {
+                code_depth += 1
+                code_buf.push_byte(32)
+                prose_buf.push_byte(32)
+            }
+            if excluded == 0 && (is_block_name(name) || eq_ci(name, "br") || eq_ci(name, "hr")) {
+                prose_buf.push_byte(32)
+            }
+        } else if excluded > 0 {
+            if title_capture == .Some(excluded) && is_heading_name(name) {
+                title = .Some(normalize_str(finish(mut title_buf)))
+                title_buf = std.bytes.Bytes.new()
+                title_capture = .None
+            }
+            excluded -= 1
+        } else if is_heading_name(name) && heading {
+            heading = false
+            if heading_marked || (level == 1 && title.is_none()) {
+                let snapshot: str = std.text.from_utf8_lossy(heading_buf.view_of())
+                title = .Some(normalize_str(snapshot))
+            }
+            heading_marked = false
+        } else if (eq_ci(name, "code") || eq_ci(name, "pre")) && code_depth > 0 {
+            code_depth -= 1
+            prose_buf.push_byte(32)
+        }
+        if !closing {
+            // open branch handled above
+        } else if is_block_name(name) && excluded == 0 {
+            prose_buf.push_byte(32)
+        }
+        continue(gt + 1)
+    }
+    raws.push(RawSection {
+        level: cur_level, heading: finish(mut heading_buf), fragment: finish(mut fragment_buf),
+        prose: finish(mut prose_buf), code: finish(mut code_buf),
+    })
+    let final_title: str = match title.clone() {
+        .Some(t) => t,
+        .None => fallback_title.clone(),
+    }
+    let drop_first: bool = raws.len() > 1 && raws[0].heading.is_empty()
+        && whitespace_only(raws[0].prose) && whitespace_only(raws[0].code)
+    let sections: Vec<SearchSection> = []
+    for ri in 0..raws.len() {
+        if drop_first && ri == 0 { continue }
+        let r: RawSection = raws[ri]
+        sections.push(SearchSection {
+            level: r.level, heading: normalize_str(r.heading),
+            fragment: r.fragment, text: normalize_str(r.prose), code: normalize_str(r.code),
+        })
+    }
+    SearchDocument { path: path.clone(), title: final_title, sections: sections }
+}
+
+fn w_json_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(34)
+    w_esc(mut b, s)
+    b.push_byte(34)
+}
+
+pub fn render_search_index(documents: Vec<SearchDocument>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    w_lit(mut b, "{\n  \"format\": \"boris-rendered-search-index\",\n  \"schema_version\": 1,\n  \"documents\": [")
+    for di in 0..documents.len() {
+        let d: SearchDocument = documents[di]
+        if di > 0 { w_lit(mut b, ",") }
+        w_lit(mut b, "\n    {\n      \"path\": ")
+        w_json_str(mut b, d.path)
+        w_lit(mut b, ",\n      \"title\": ")
+        w_json_str(mut b, d.title)
+        w_lit(mut b, ",\n      \"sections\": [")
+        for si in 0..d.sections.len() {
+            let s: SearchSection = d.sections[si]
+            if si > 0 { w_lit(mut b, ",") }
+            w_lit(mut b, "\n        {\"level\": ")
+            b.push_u64(s.level)
+            w_lit(mut b, ", \"heading\": ")
+            w_json_str(mut b, s.heading)
+            w_lit(mut b, ", \"fragment\": ")
+            w_json_str(mut b, s.fragment)
+            w_lit(mut b, ", \"text\": ")
+            w_json_str(mut b, s.text)
+            w_lit(mut b, ", \"code\": ")
+            w_json_str(mut b, s.code)
+            w_lit(mut b, "}")
+        }
+        w_lit(mut b, "\n      ]\n    }")
+    }
+    w_lit(mut b, "\n  ]\n}\n")
+    finish(mut b)
+}
