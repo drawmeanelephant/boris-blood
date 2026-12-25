@@ -460,6 +460,27 @@ fn publish_html(pages: Vec<HtmlPage>, out_dir: str) needs { std.sys.Fs } fails {
 }
 
 fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let discovery: Discovery = discover_inputs(config.input)?
+    if discovery.symlink_rejected {
+        std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
+        return 3
+    }
+    let compiled: boris.core.Compiled = boris.core.compile(discovery.inputs)
+    if compiled.invalid_path.is_some() {
+        let full_path: str = match compiled.invalid_path.clone() {
+            .Some(path) => path,
+            .None => return 3,
+        }
+        let diagnostic: boris.core.Diagnostic = compiled.diagnostics[0].clone()
+        diagnostic.message = "${full_path}: not a valid page path"
+        std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
+        std.sys.Stdio.eprintln("error: I/O or system failure: InvalidPath")
+        return 3
+    }
+    if !compiled.diagnostics.is_empty() {
+        std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
+        return 1
+    }
     let bytes: Vec<u8> = try {
         std.sys.Fs.read(config.html_layout)?
     } catch {
@@ -489,27 +510,6 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         },
     }
 
-    let discovery: Discovery = discover_inputs(config.input)?
-    if discovery.symlink_rejected {
-        std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
-        return 3
-    }
-    let compiled: boris.core.Compiled = boris.core.compile(discovery.inputs)
-    if compiled.invalid_path.is_some() {
-        let full_path: str = match compiled.invalid_path.clone() {
-            .Some(path) => path,
-            .None => return 3,
-        }
-        let diagnostic: boris.core.Diagnostic = compiled.diagnostics[0].clone()
-        diagnostic.message = "${full_path}: not a valid page path"
-        std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
-        std.sys.Stdio.eprintln("error: I/O or system failure: InvalidPath")
-        return 3
-    }
-    if !compiled.diagnostics.is_empty() {
-        std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
-        return 1
-    }
     let pages: Vec<HtmlPage> = match render_html_pages(compiled.pages, compiled.sources, layout) {
         .Ok(rendered) => rendered,
         .Err(.Diagnostics(diagnostics)) => {
