@@ -43,6 +43,23 @@ test "bare and flag-only invocations default to the HTML site build" {
         assert custom.html_dir == "public"
         assert custom.html_layout == "themes/boris/layouts/main.html"
 
+        let validate: CliConfig = match parse_compiler_args(["validate"]) {
+            .Some(config) => config,
+            .None => { assert false; return },
+        }
+        assert validate.command == "validate"
+        assert validate.html_dir == "dist"
+        assert validate.html_layout == "themes/boris/layouts/main.html"
+
+        let validate_custom: CliConfig = match parse_compiler_args([
+            "validate", "--html-dir", "public", "--html-layout", "layouts/main.html",
+        ]) {
+            .Some(config) => config,
+            .None => { assert false; return },
+        }
+        assert validate_custom.html_dir == "public"
+        assert validate_custom.html_layout == "layouts/main.html"
+
         let ir: CliConfig = match parse_compiler_args(["--out", "ir", "--no-rag"]) {
             .Some(config) => config,
             .None => { assert false; return },
@@ -122,7 +139,11 @@ test "real CLI publishes IR and removes stale artifacts after failure" {
         }
         assert !std.sys.Fs.exists("${out}.boris-stage")?
 
-        assert run_compiler(["validate", "--input", content.clone(), "--quiet"]) == 0
+        let layout: str = std.path.join(root, "layout.html")
+        let validate_out: str = std.path.join(root, "validate-dist")
+        std.sys.write_text(layout, "{{content}}")?
+        assert run_compiler(["validate", "--input", content.clone(), "--html-dir", validate_out.clone(), "--html-layout", layout, "--quiet"]) == 0
+        assert !std.sys.Fs.exists(validate_out)?
         assert run_compiler(["check", "--input", content.clone(), "--quiet"]) == 0
         assert run_compiler(["check", "--input", content.clone(), "--quiet", "--fail-on-stale"]) == 2
         assert run_compiler(["check", "--input", content, "--quiet", "--fail-on-unreferenced"]) == 1
@@ -146,20 +167,24 @@ test "validate preflights include budgets without changing check or IR" {
         defer tmp.close()?
         let root: str = tmp.path()
         let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layout.html")
+        let validate_out: str = std.path.join(root, "validate-dist")
         std.sys.Fs.make_dir_all(std.path.join(content, "includes"))?
+        std.sys.write_text(layout, "{{content}}")?
         let index: str = std.path.join(content, "index.md")
         let directives: std.bytes.Bytes = std.bytes.Bytes.new()
         for _ in 0..4097 { directives.push_str("{{include includes/empty.md}}") }
         std.sys.write_text(index, directives.into_str_lossy())?
         std.sys.write_text(std.path.join(content, "includes/empty.md"), "")?
 
-        assert run_compiler(["validate", "--input", content.clone(), "--quiet"]) == 1
+        assert run_compiler(["validate", "--input", content.clone(), "--html-dir", validate_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 1
         assert run_compiler(["check", "--input", content.clone(), "--quiet"]) == 0
         assert run_compiler(["--input", content.clone(), "--out", std.path.join(root, "ir"), "--no-rag", "--quiet"]) == 0
 
         let accepted: std.bytes.Bytes = std.bytes.Bytes.new()
         for _ in 0..4096 { accepted.push_str("{{include includes/empty.md}}") }
         std.sys.write_text(index, accepted.into_str_lossy())?
-        assert run_compiler(["validate", "--input", content, "--quiet"]) == 0
+        assert run_compiler(["validate", "--input", content, "--html-dir", validate_out.clone(), "--html-layout", layout, "--quiet"]) == 0
+        assert !std.sys.Fs.exists(validate_out)?
     }
 }

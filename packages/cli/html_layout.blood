@@ -37,6 +37,14 @@ fn known_optional_marker(token: str) -> bool {
 }
 
 pub fn parse_content_layout(raw: str) -> Result<ContentLayout, LayoutError> {
+    parse_layout(raw, false)
+}
+
+pub fn parse_validation_layout(raw: str) -> Result<ContentLayout, LayoutError> {
+    parse_layout(raw, true)
+}
+
+fn parse_layout(raw: str, allow_unsupported: bool) -> Result<ContentLayout, LayoutError> {
     let bytes: [u8] = raw
     let content_start: u64 = 0
     let content_end: u64 = 0
@@ -53,8 +61,12 @@ pub fn parse_content_layout(raw: str) -> Result<ContentLayout, LayoutError> {
         }
         let token: str = raw[open..close + 2].clone()
         if token != "{{content}}" {
-            if known_optional_marker(token) { return .Err(.UnsupportedLayoutMarker) }
-            return .Err(.UnknownLayoutMarker)
+            if known_optional_marker(token) {
+                if !allow_unsupported { return .Err(.UnsupportedLayoutMarker) }
+            } else {
+                return .Err(.UnknownLayoutMarker)
+            }
+            continue(close + 2)
         }
         if seen_content { return .Err(.DuplicateContentMarker) }
         seen_content = true

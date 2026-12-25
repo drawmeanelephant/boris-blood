@@ -51,24 +51,114 @@ fn push_href(mut out: std.bytes.Bytes, bytes: [u8]) {
 
 fn slugify(text: [u8]) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let dashed: bool = false
+    let pending_space: bool = false
     for byte in text {
         let lower: u8 = byte | 32
         let alpha: bool = lower >= 97 && lower <= 122
         let digit: bool = byte >= 48 && byte <= 57
-        if alpha || digit {
-            out.push_byte(if digit { byte } else { lower })
-            dashed = false
-        } else if byte == 95 {
-            out.push_byte(byte)
-            dashed = false
-        } else if (byte == 32 || byte == 45 || byte == 9 || byte == 10) && out.len() > 0 && !dashed {
-            out.push_byte(45)
-            dashed = true
+        if alpha || digit || byte == 95 || byte == 45 {
+            if pending_space && out.len() > 0 { out.push_byte(45) }
+            pending_space = false
+            out.push_byte(if alpha { lower } else { byte })
+        } else if byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+            pending_space = true
         }
     }
-    if out.len() > 0 && dashed { out.truncate(out.len() - 1) }
+    while out.len() > 0 && out.view_of()[out.len() - 1] == 45 {
+        out.truncate(out.len() - 1)
+    }
     finish_html(out)
+}
+
+struct HeadingSource {
+    text: str
+    id: Option<str>
+    class_name: Option<str>
+}
+
+fn heading_without_attributes(raw: str) -> HeadingSource {
+    HeadingSource { text: raw.clone(), id: .None, class_name: .None }
+}
+
+fn heading_escaped(bytes: [u8], at: u64) -> bool {
+    let slashes: u64 = 0
+    loop (cursor: u64 = at) {
+        if cursor == 0 || bytes[cursor - 1] != 92 { return slashes % 2 == 1 }
+        slashes += 1
+        continue(cursor - 1)
+    }
+    false
+}
+
+fn heading_source(raw: str) -> HeadingSource {
+    let bytes: [u8] = raw
+    if bytes.len < 3 || bytes[bytes.len - 1] != 125 { return heading_without_attributes(raw) }
+    let open: Option<u64> = .None
+    let cursor: u64 = bytes.len - 1
+    while cursor > 0 {
+        cursor -= 1
+        if bytes[cursor] == 125 { break }
+        if bytes[cursor] == 123 && !heading_escaped(bytes, cursor) {
+            open = .Some(cursor)
+            break
+        }
+    }
+    let start: u64 = match open {
+        .Some(value) => value,
+        .None => return heading_without_attributes(raw),
+    }
+    if start > 0 && bytes[start - 1] != 32 && bytes[start - 1] != 9 {
+        return heading_without_attributes(raw)
+    }
+
+    let id: Option<str> = .None
+    let class_name: Option<str> = .None
+    let index: u64 = start + 1
+    while index < bytes.len - 1 {
+        if bytes[index] == 32 || bytes[index] == 9 {
+            index += 1
+            continue
+        }
+        if bytes[index] != 35 && bytes[index] != 46 { return heading_without_attributes(raw) }
+        let is_id: bool = bytes[index] == 35
+        let end: u64 = index + 1
+        while end < bytes.len - 1 && bytes[end] != 32 && bytes[end] != 9 { end += 1 }
+        if end == index + 1 { return heading_without_attributes(raw) }
+        if is_id {
+            if id.is_none() { id = .Some(raw[index + 1..end].clone()) }
+        } else {
+            if class_name.is_none() { class_name = .Some(raw[index + 1..end].clone()) }
+        }
+        index = end
+    }
+    if id.is_none() && class_name.is_none() { return heading_without_attributes(raw) }
+    let text_end: u64 = start
+    while text_end > 0 && (bytes[text_end - 1] == 32 || bytes[text_end - 1] == 9) {
+        text_end -= 1
+    }
+    HeadingSource {
+        text: raw[0..text_end].clone(),
+        id: id,
+        class_name: class_name,
+    }
+}
+
+fn push_heading_text(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Bytes) {
+    inlines.parse(source) { inline =>
+        match inline {
+            .Text { text } => push_bytes(mut out, text),
+            .Code { text } => push_bytes(mut out, text),
+            .Autolink { text, .. } => push_bytes(mut out, text),
+            .Break { .. } => out.push_byte(32),
+            _ => {},
+        }
+    }
+}
+
+fn auto_heading_slug(text: str, mut inlines: md.Inlines) -> str {
+    let plain: std.bytes.Bytes = std.bytes.Bytes.new()
+    push_heading_text(mut inlines, text, mut plain)
+    slugify(plain.view_of())
 }
 
 fn html_space(byte: u8) -> bool {
@@ -172,14 +262,36 @@ fn render_inlines(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Byte
 }
 
 fn render_heading(level: u64, text: [u8], mut inlines: md.Inlines, mut out: std.bytes.Bytes, mut supported: bool) {
+    let source: HeadingSource = heading_source(std.text.from_utf8_lossy(text))
     let digit: u8 = (48 + level).to_u8()
     out.push_byte(60)
     out.push_byte(104)
     out.push_byte(digit)
-    let slug: str = slugify(text)
-    if !slug.is_empty() { out.push_str(" id=\"${slug}\"") }
+    match source.id.clone() {
+        .Some(id) => {
+            out.push_str(" id=\"")
+            push_escaped(mut out, id)
+            out.push_byte(34)
+        }
+        .None => {
+            let slug: str = auto_heading_slug(source.text, mut inlines)
+            if !slug.is_empty() {
+                out.push_str(" id=\"")
+                push_escaped(mut out, slug)
+                out.push_byte(34)
+            }
+        }
+    }
+    match source.class_name.clone() {
+        .Some(class_name) => {
+            out.push_str(" class=\"")
+            push_escaped(mut out, class_name)
+            out.push_byte(34)
+        }
+        .None => {},
+    }
     out.push_byte(62)
-    render_inlines(mut inlines, text, mut out, mut supported)
+    render_inlines(mut inlines, source.text, mut out, mut supported)
     out.push_str("</h")
     out.push_byte(digit)
     out.push_str(">\n")
@@ -205,4 +317,40 @@ pub fn render_boris_body(body: str) -> Option<str> {
     }
     if !supported { return .None }
     .Some(finish_html(out))
+}
+
+fn collect_inline_heading_ids(mut inlines: md.Inlines, source: [u8], mut ids: Vec<str>) {
+    inlines.parse(source) { inline =>
+        if inline is .Html { text } {
+            let html: str = std.text.from_utf8_lossy(text)
+            let raw_ids: Vec<str> = rendered_heading_ids(html)
+            for id in raw_ids.view_of() { ids.push(id.clone()) }
+        }
+    }
+}
+
+pub fn harvest_boris_heading_ids(body: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    md.parse_events(body, .Document) { batch, mut inlines =>
+        for event in batch.events {
+            match event {
+                .Heading { text, .. } => {
+                    let source: HeadingSource = heading_source(std.text.from_utf8_lossy(text.slice(batch.text)))
+                    let id: str = match source.id.clone() {
+                        .Some(value) => value,
+                        .None => auto_heading_slug(source.text, mut inlines),
+                    }
+                    if !id.is_empty() { ids.push(id) }
+                }
+                .Raw { text } => {
+                    let html: str = std.text.from_utf8_lossy(text.slice(batch.text))
+                    let raw_ids: Vec<str> = rendered_heading_ids(html)
+                    for id in raw_ids.view_of() { ids.push(id.clone()) }
+                }
+                .Para { text, .. } => collect_inline_heading_ids(mut inlines, text.slice(batch.text), mut ids),
+                _ => {},
+            }
+        }
+    }
+    ids
 }
