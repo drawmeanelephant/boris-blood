@@ -123,6 +123,7 @@ def html_cases(corpus):
             "commands": commands,
         }
     cases = [make("explicit", ["html", "html-nonquiet"])]
+    cases[0].pop("page_routes", None)
     for name, data in [
         ("missing-marker", b"<html></html>\n"),
         ("duplicate-marker", b"{{content}}\n{{content}}\n"),

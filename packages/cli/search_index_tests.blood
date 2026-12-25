@@ -1,0 +1,18 @@
+namespace boris
+
+test "search text decodes entities" {
+    let doc: SearchDocument = index_document("x.html", "<h1>Hi</h1>\n<p>a &amp; b &lt; c</p>\n", "X")
+    assert doc.sections.len() == 1
+    assert doc.sections[0].text == "a & b < c"
+}
+
+test "search text decodes entities in longer prose" {
+    let doc: SearchDocument = index_document("x.html", "<p>Entity &amp; \u{a9} and escape</p>\n", "X")
+    assert doc.sections[0].text == "Entity & \u{a9} and escape"
+}
+
+test "search text decodes entities across inline nodes" {
+    let doc: SearchDocument = index_document("x.html", "<p>Para with <code>code</code> and Entity &amp; \u{a9} ends</p>\n", "X")
+    assert doc.sections[0].text == "Para with and Entity & \u{a9} ends"
+    assert doc.sections[0].code == "code"
+}

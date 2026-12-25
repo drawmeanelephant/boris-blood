@@ -566,6 +566,7 @@ pub struct ProofOutcome {
     pub touches_json: str
     pub proof_pack_json: str
     pub index_html: str
+    pub warnings: str
 }
 
 struct CheckLine {
@@ -676,7 +677,16 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
     let touches_text: str = touches_json(records, artifacts_text, checks_text, claims_text, lines, findings)
     let pack_text: str = proof_pack_json(records, artifacts_text, checks_text, claims_text, touches_text, lines, findings)
     let index_text: str = proof_html(records, artifacts_text, checks_text, claims_text, touches_text, pack_text, lines, findings)
-    ProofOutcome { checks_json: checks_text, verdict: verdict, claims_json: claims_text, touches_json: touches_text, proof_pack_json: pack_text, index_html: index_text }
+    let warnings_text: str = {
+        let parts: Vec<str> = []
+        for line in lines.view_of() {
+            if line.status != "passed" && line.status != "not-applicable" {
+                parts.push("warning: publication check '${line.id}' for target 'default' reported status '${line.status}'; per-finding detail lives in _boris/proof/checks.json findings[] and the claim mirrors it in _boris/proof/claims.json\n")
+            }
+        }
+        std.text.join(parts, "")
+    }
+    ProofOutcome { checks_json: checks_text, verdict: verdict, claims_json: claims_text, touches_json: touches_text, proof_pack_json: pack_text, index_html: index_text, warnings: warnings_text }
 }
 
 pub fn count_sev(findings: Vec<Finding>, offset: u64, count: u64, severity: str) -> u64 {

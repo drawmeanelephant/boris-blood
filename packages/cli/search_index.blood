@@ -75,7 +75,7 @@ fn is_always_excluded(name: str) -> bool {
     false
 }
 
-fn attr_find(tag: str, want: str) -> Option<str> {
+pub fn attr_find(tag: str, want: str) -> Option<str> {
     let bs: [u8] = tag
     loop (i: u64 = 1) {
         if i >= bs.len() { return .None }
@@ -372,7 +372,24 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
 
 fn w_json_str(mut b: std.bytes.Bytes, s: str) {
     b.push_byte(34)
-    w_esc(mut b, s)
+    let hex: str = "0123456789abcdef"
+    let bs: [u8] = s
+    for c in bs {
+        if c == 34 { b.push_str("\\\"") }
+        else if c == 92 { b.push_str("\\\\") }
+        else if c == 10 { b.push_str("\n") }
+        else if c == 13 { b.push_str("\r") }
+        else if c == 9 { b.push_str("\t") }
+        else if c < 32 {
+            b.push_str("\\u00")
+            let hi: u64 = (c / 16).to_u64()
+            let lo: u64 = (c % 16).to_u64()
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else {
+            b.push_byte(c)
+        }
+    }
     b.push_byte(34)
 }
 
