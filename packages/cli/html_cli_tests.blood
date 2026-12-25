@@ -60,8 +60,9 @@ test "HTML content and layout failures publish nothing and allow retry" {
         assert run_compiler(html_args(content, out, layout)) == 0
         assert std.sys.Fs.exists(std.path.join(out, "index.html"))?
 
+        // Lists with literal tasks are now supported (slice 1 of #13); use a table which is still unsupported as sentinel
         let unsupported_out: str = std.path.join(root, "unsupported-dist")
-        std.sys.write_text(index, "- unsupported\n")?
+        std.sys.write_text(index, "| A | B |\n|---|---\n| 1 | 2 |\n")?
         assert run_compiler(html_args(content, unsupported_out, layout)) == 1
         assert !std.sys.Fs.exists(unsupported_out)?
     }

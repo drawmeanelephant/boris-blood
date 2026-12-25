@@ -37,7 +37,15 @@ test "inline links render oracle href and label bytes" {
 }
 
 test "unsupported block structures fail closed instead of publishing stock HTML" {
-    assert render_boris_body("- alpha\n").is_none()
+    // Slice 1: lists are now supported as literal tasks
+    assert render_boris_body("- alpha\n") == .Some("<ul>\n<li>alpha</li>\n</ul>\n")
+    assert render_boris_body("- [x] done\n- [ ] open\n") == .Some("<ul>\n<li>[x] done</li>\n<li>[ ] open</li>\n</ul>\n")
+}
+
+test "fenced code and raw blocks preserve newlines and classes" {
+    assert render_boris_body("```zig\nconst x = 1;\n```\n") == .Some("<pre><code class=\"language-zig\">const x = 1;\n</code></pre>\n")
+    assert render_boris_body("<div class=\"raw\">raw block</div>\n") == .Some("<div class=\"raw\">raw block</div>\n")
+    assert render_boris_body("> quote block\n") == .Some("<blockquote>\n<p>quote block</p>\n</blockquote>\n")
 }
 
 test "heading ids use explicit attributes and decoded inline plain text" {
