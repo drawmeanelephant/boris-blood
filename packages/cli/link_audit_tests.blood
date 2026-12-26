@@ -1,0 +1,24 @@
+namespace boris
+
+test "routes resolve the way a static host serves them" {
+    assert resolve_route("a/b.html", "../c.html?q#f", false) is .Path("c.html")
+    assert resolve_route("a/b.html", "sub/", false) is .Path("a/sub/index.html")
+    assert resolve_route("a/b.html", "#here", false) is .Path("a/b.html")
+    assert resolve_route("b.html", "%252e%252e/x.html", false) is .Escapes
+    assert resolve_route("b.html", "x%zz.html", true) is .MalformedEscape
+}
+
+test "the link audit fails missing routes and only warns on fragments" {
+    let broken: LinkAudit = LinkAudit.new(["a.html"])
+    broken.add_page("a.html", "<p>\n<a href=\"gone.html\">x</a> <code><a href=\"skipped.html\">y</a></code></p>")
+    let errors: Vec<LinkFinding> = broken.finish()
+    assert errors.len() == 1
+    assert has_link_errors(errors)
+    assert render_link_finding(errors[0]).starts_with("error: EROUTEMISSING: a.html:2: href=\"gone.html\"")
+
+    let warned: LinkAudit = LinkAudit.new(["a.html"])
+    warned.add_page("a.html", "<p id=\"here\"><a href=\"#here\">x</a> <a href=\"#lost\">y</a></p>")
+    let warnings: Vec<LinkFinding> = warned.finish()
+    assert warnings.len() == 1
+    assert !has_link_errors(warnings)
+}
