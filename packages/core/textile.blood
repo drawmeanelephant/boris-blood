@@ -1,0 +1,40 @@
+namespace boris.core
+
+// Textile adapter scaffold (#25).
+// Contract: docs/contracts/textile-compatibility.md
+// Adapter identity: boris-textile-adapter-v1
+// Oracle: ~/dev/boris/src/textile.zig (579 lines)
+// Escaping tables and deterministic block/inline rules TBD.
+// This stub wires adapter identity and error codes; full toMarkdown
+// will be ported fixture-by-fixture against
+// docs/contracts/fixtures/textile-compatibility/*.
+
+pub const TEXTILE_ADAPTER_IDENTITY: str = "boris-textile-adapter-v1"
+pub const ETEXTILE: str = "ETEXTILE"
+
+pub struct TextileDiagnostic {
+    pub line: u64
+    pub col: u64
+    pub message: str
+}
+
+pub enum TextileOutcome {
+    Ok(str)
+    Err(TextileDiagnostic)
+}
+
+// Stub: returns input unchanged; real impl must implement
+// bounded block/inline closed subset per textile-compatibility.md.
+pub fn textile_to_markdown(body: str) -> TextileOutcome {
+    // TODO(#25): port adaptive escaping tables from textile.zig:
+    //   appendMarkdownByte / appendHtmlText / appendDestination
+    //   + block dispatch (h1..h6, p., bq., *, #) with blank-line
+    //   preservation and nested/mixed-list rejection -> ETEXTILE.
+    // TODO: phraseModifier boundary rules (openerAt/closingAt/findClosing)
+    //   + link label/destination validation -> ETEXTILE with line/col.
+    .Ok(body.clone())
+}
+
+pub fn is_textile_page_file(name: str) -> bool {
+    name.ends_with(".textile")
+}

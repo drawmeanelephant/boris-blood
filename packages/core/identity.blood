@@ -79,3 +79,36 @@ pub fn relative_href(from_output: str, to_output: str) -> str {
     out.push_str(output_base(to_output))
     std.text.from_utf8_lossy(out.view_of())
 }
+
+/// Input format selection (opt-in adapters).
+/// Discovery gate: without flag only .md/.mdx; with --textile only .textile;
+/// with --cooklang only .cook. CLI enforces mutual exclusivity.
+@derive(Copy, Eq)
+pub enum InputFormat {
+    Markdown
+    Textile
+    Cook
+}
+
+pub fn input_format_name(f: InputFormat) -> str {
+    match f {
+        .Markdown => "markdown",
+        .Textile => "textile",
+        .Cook => "cook",
+    }
+}
+
+pub fn parse_input_format(s: str) -> Option<InputFormat> {
+    if s == "markdown" { return .Some(.Markdown) }
+    if s == "textile" { return .Some(.Textile) }
+    if s == "cook" { return .Some(.Cook) }
+    .None
+}
+
+pub fn page_extension_for(format: InputFormat) -> str {
+    match format {
+        .Markdown => ".md",
+        .Textile => ".textile",
+        .Cook => ".cook",
+    }
+}

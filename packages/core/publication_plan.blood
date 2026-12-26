@@ -1092,7 +1092,7 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
         .Ok(.None) => "markdown",
         .Err(e) => return .Err(e),
     }
-    if input_format != "markdown" && input_format != "textile" { return .Err("InvalidInputFormat") }
+    if input_format != "markdown" && input_format != "textile" && input_format != "cook" { return .Err("InvalidInputFormat") }
     let site: Option<PlanSite> = .None
     match cursor_field(root, "site") {
         .Some(sc) => match parse_site(sc) {
