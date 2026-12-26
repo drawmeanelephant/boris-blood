@@ -359,6 +359,47 @@ test "impact command dispatch and oracle-style arg errors" {
     }
 }
 
+test "check format parsing and oracle-style arg errors" {
+    provide { std.sys.Host } {
+    let plain: CliConfig = match parse_compiler_args(["check"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert plain.command == "check" && plain.check_format == "human"
+    let json: CliConfig = match parse_compiler_args(["check", "--format=json", "--fail-on-draft"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert json.check_format == "json" && json.policy.fail_on_draft
+    assert parse_compiler_args(["check", "--format", "bogus"]) is .None
+    assert parse_compiler_args(["check", "--format"]) is .None
+    assert parse_compiler_args(["check", "--format="]) is .None
+    assert parse_compiler_args(["check", "--format", "json", "--format", "human"]) is .None
+    assert parse_compiler_args(["check", "--input", "content", "--input", "content"]) is .None
+    assert parse_compiler_args(["check", "--quiet", "--quiet"]) is .None
+    assert parse_compiler_args(["check", "--fail-on-draft", "--fail-on-draft"]) is .None
+    assert parse_compiler_args(["check", "--fail-on-bogus"]) is .None
+    assert parse_compiler_args(["check", "extra"]) is .None
+    assert parse_compiler_args(["check", "--bogus"]) is .None
+    assert parse_compiler_args(["check", "--html-dir", "dist"]) is .None
+    assert parse_compiler_args(["check", "--static-dir", "static"]) is .None
+    assert parse_compiler_args(["check", "--out", "ir"]) is .None
+    }
+}
+
+test "check json exits follow fail-on policy" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-check-json")?
+        defer tmp.close()?
+        let content: str = std.path.join(tmp.path(), "content")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(std.path.join(content, "index.md"), "---\ntitle: Home\n---\n# Home\n")?
+        std.sys.write_text(std.path.join(content, "child.md"), "---\ntitle: Child\nparent: index\n---\n# Child\n")?
+        assert run_compiler(["check", "--input", content.clone(), "--format", "json", "--quiet"]) == 0
+        assert run_compiler(["check", "--input", content.clone(), "--format", "json", "--fail-on-unreferenced", "--quiet"]) == 1
+    }
+}
+
 test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-impact")?

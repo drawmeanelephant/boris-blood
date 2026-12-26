@@ -5,7 +5,7 @@ const IR_FILES: [str; 4] = ["manifest.json", "graph.json", "build-report.json", 
 const USAGE: str = """
 usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris validate [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
-       boris check [--input=DIR] [--quiet] [--fail-on-FINDING]
+       boris check [--input=DIR] [--quiet] [--format=human|json] [--fail-on-FINDING]
        boris graph [--input=DIR] [--format=mermaid|dot] [--out=FILE] [--quiet]
        boris impact <ID> [--input=DIR] [--format=human|json] [--quiet]
        boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
@@ -28,6 +28,7 @@ struct CliConfig {
     graph_format: str
     impact_target: str
     impact_format: str
+    check_format: str
     policy: boris.core.CheckPolicy
 }
 
@@ -88,6 +89,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let impact_format: str = "human"
     let impact_format_set: bool = false
     let impact_input_set: bool = false
+    let check_format: str = "human"
+    let check_format_set: bool = false
+    let check_input_set: bool = false
 
     loop (i: u64 = start) {
         if i >= args.len() { break }
@@ -187,6 +191,87 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             impact_target = word
             impact_target_set = true
             continue(i + 1)
+        }
+        if command == "check" {
+            let check_conflict: str = if word == "--html-dir" || word.starts_with("--html-dir=") { "--html-dir" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--theme" || word.starts_with("--theme=") { "--theme" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--html" { "--html" } else if word == "--sitemap" { "--sitemap" } else { "" }
+            if !check_conflict.is_empty() {
+                oracle_usage_error("check conflicts with ${check_conflict} (try --help)")
+                return .None
+            }
+            if word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--jobs=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            if word == "--quiet" {
+                if quiet { oracle_usage_error("duplicate option: check"); return .None }
+                quiet = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-unreferenced" {
+                if policy.fail_on_unreferenced { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_unreferenced = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-unlinked" {
+                if policy.fail_on_unlinked { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_unlinked = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-flat-graph" {
+                if policy.fail_on_flat_graph { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_flat_graph = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-zero-includes" {
+                if policy.fail_on_zero_includes { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_zero_includes = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-zero-relations" {
+                if policy.fail_on_zero_relations { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_zero_relations = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-draft" {
+                if policy.fail_on_draft { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_draft = true
+                continue(i + 1)
+            }
+            if word == "--fail-on-stale" {
+                if policy.fail_on_stale { oracle_usage_error("duplicate option: check"); return .None }
+                policy.fail_on_stale = true
+                continue(i + 1)
+            }
+            let check_is_input: bool = word == "--input" || word.starts_with("--input=")
+            let check_is_format: bool = word == "--format" || word.starts_with("--format=")
+            if check_is_input || check_is_format {
+                let check_seen: bool = if check_is_input { check_input_set } else { check_format_set }
+                if check_seen { oracle_usage_error("duplicate option: check"); return .None }
+                let check_value: str = if word == "--input" || word == "--format" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for check"); return .None }
+                    args[i + 1].clone()
+                } else if check_is_input { word[8..word.len()].clone() } else { word[9..word.len()].clone() }
+                let check_step: u64 = if word == "--input" || word == "--format" { 2 } else { 1 }
+                if check_value.is_empty() { oracle_usage_error("empty value for check"); return .None }
+                if check_is_input {
+                    input = check_value
+                    check_input_set = true
+                } else {
+                    if check_value != "human" && check_value != "json" {
+                        oracle_usage_error("invalid value for check")
+                        return .None
+                    }
+                    check_format = check_value
+                    check_format_set = true
+                }
+                continue(i + check_step)
+            }
+            if word.starts_with("-") {
+                oracle_usage_error("unknown option: check (try --help)")
+                return .None
+            }
+            oracle_usage_error("unexpected argument: check (try --help)")
+            return .None
         }
         if word == "--input" {
             if i + 1 >= args.len() { usage_error("--input requires a directory"); return .None }
@@ -375,6 +460,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         graph_format: graph_format,
         impact_target: impact_target,
         impact_format: impact_format,
+        check_format: check_format,
         policy: policy,
     })
 }
@@ -1267,7 +1353,12 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     if config.command == "check" {
         let health: boris.core.Health = boris.core.analyze_health(compiled.pages, compiled.edges)
         let failed: bool = boris.core.check_policy_failed(health, config.policy)
-        std.sys.Stdio.write_err_bytes(boris.core.render_check_report(health))?
+        let check_text: str = if config.check_format == "json" {
+            boris.core.render_check_json(config.input, compiled.pages, compiled.edges, health)
+        } else {
+            boris.core.render_check_report(health)
+        }
+        std.sys.Stdio.write_err_bytes(check_text)?
         return if failed { 1 } else { 0 }
     }
 
