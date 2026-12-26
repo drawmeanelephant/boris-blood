@@ -78,6 +78,40 @@ test "check findings are informational unless their policy is enabled" {
     assert !check_policy_failed(health, CheckPolicy { fail_on_stale: true })
 }
 
+test "ymd date parsing is strict" {
+    assert parse_ymd_days("2026-12-26") is .Some(20813)
+    assert parse_ymd_days("2026-02-29") is .None
+    assert parse_ymd_days("2024-02-29") is .Some(19782)
+    assert parse_ymd_days("2026-13-01") is .None
+    assert parse_ymd_days("2026-1-01") is .None
+    assert parse_ymd_days("2026-12-26T00:00:00Z") is .None
+}
+
+test "stale findings use exact age in days" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/old.md", "---\ntitle: Old\npublished_at: 2026-01-01T00:00:00Z\nsummary: old page\nstatus: published\n---\n# Old\n"),
+        inp("content/fresh.md", "---\ntitle: Fresh\npublished_at: 2026-12-20T00:00:00Z\nsummary: fresh page\nstatus: published\n---\n# Fresh\n"),
+        inp("content/edge.md", "---\ntitle: Edge\npublished_at: 2026-11-26T00:00:00Z\nsummary: edge page\nstatus: published\n---\n# Edge\n"),
+    ]
+    let c: Compiled = compile(inputs)
+    let as_of: i64 = match parse_ymd_days("2026-12-26") { .Some(v) => v, .None => { assert false; return } }
+    let health: Health = analyze_health_as_of(c.pages, c.edges, as_of, 30)
+    let stale_count: u64 = 0
+    let stale_age: u64 = 0
+    for finding in health.findings.view_of() {
+        if finding.code == "stale_page" {
+            stale_count += 1
+            stale_age = finding.count
+            assert finding.endpoint.value == "old"
+        }
+    }
+    assert stale_count == 1 && stale_age == 359
+    let plain: Health = analyze_health(c.pages, c.edges)
+    for finding in plain.findings.view_of() {
+        assert finding.code != "stale_page"
+    }
+}
+
 test "impact resolves pages and sources transitively" {
     let c: Compiled = compile(graph_native_inputs())
     let target: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {

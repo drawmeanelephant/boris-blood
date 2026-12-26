@@ -441,6 +441,37 @@ test "plan renders profile, fails on missing file and invalid profile" {
     }
 }
 
+test "check stale window parsing and required-together validation" {
+    provide { std.sys.Host } {
+    let windowed: CliConfig = match parse_compiler_args(["check", "--as-of", "2026-12-26", "--max-age-days", "30"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert windowed.check_as_of_days.is_some() && windowed.check_max_age == .Some(30)
+    assert parse_compiler_args(["check", "--as-of", "2026-12-26"]) is .None
+    assert parse_compiler_args(["check", "--max-age-days", "30"]) is .None
+    assert parse_compiler_args(["check", "--as-of", "2026-13-01", "--max-age-days", "30"]) is .None
+    assert parse_compiler_args(["check", "--as-of", "2026-12-26", "--max-age-days", "abc"]) is .None
+    assert parse_compiler_args(["check", "--as-of", "2026-12-26", "--max-age-days", "-1"]) is .None
+    assert parse_compiler_args(["check", "--as-of", "2026-12-26", "--as-of", "2026-12-26", "--max-age-days", "30"]) is .None
+    assert parse_compiler_args(["check", "--as-of=", "--max-age-days", "30"]) is .None
+    }
+}
+
+test "check stale findings fail only with fail-on-stale" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-stale")?
+        defer tmp.close()?
+        let content: str = std.path.join(tmp.path(), "content")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(std.path.join(content, "old.md"), "---\ntitle: Old\npublished_at: 2026-01-01T00:00:00Z\nsummary: old page\nstatus: published\n---\n# Old\n")?
+        std.sys.write_text(std.path.join(content, "fresh.md"), "---\ntitle: Fresh\npublished_at: 2026-12-20T00:00:00Z\nsummary: fresh page\nstatus: published\n---\n# Fresh\n")?
+        assert run_compiler(["check", "--input", content.clone(), "--as-of", "2026-12-26", "--max-age-days", "30", "--quiet"]) == 0
+        assert run_compiler(["check", "--input", content.clone(), "--as-of", "2026-12-26", "--max-age-days", "30", "--fail-on-stale", "--quiet"]) == 1
+        assert run_compiler(["check", "--input", content.clone(), "--as-of", "2026-12-26", "--max-age-days", "30", "--format", "json", "--quiet"]) == 0
+    }
+}
+
 test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-impact")?

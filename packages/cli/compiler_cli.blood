@@ -30,6 +30,8 @@ struct CliConfig {
     impact_target: str
     impact_format: str
     check_format: str
+    check_as_of_days: Option<i64>
+    check_max_age: Option<i64>
     plan_profile: str
     plan_input_override: Option<str>
     plan_html_dir_override: Option<str>
@@ -96,6 +98,8 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let check_format: str = "human"
     let check_format_set: bool = false
     let check_input_set: bool = false
+    let check_as_of_days: Option<i64> = .None
+    let check_max_age: Option<i64> = .None
     let plan_profile: str = ""
     let plan_profile_set: bool = false
     let plan_input_override: Option<str> = .None
@@ -105,7 +109,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         if i >= args.len() { break }
         let word: str = args[i].clone()
         if command == "graph" {
-            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
+            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -155,7 +159,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 oracle_usage_error("impact conflicts with ${impact_conflict} (try --help)")
                 return .None
             }
-            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
+            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -250,6 +254,34 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 policy.fail_on_stale = true
                 continue(i + 1)
             }
+            if word == "--as-of" || word.starts_with("--as-of=") {
+                if check_as_of_days.is_some() { oracle_usage_error("duplicate option: check"); return .None }
+                let as_of_value: str = if word == "--as-of" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for check"); return .None }
+                    args[i + 1].clone()
+                } else { word[8..word.len()].clone() }
+                let as_of_step: u64 = if word == "--as-of" { 2 } else { 1 }
+                if as_of_value.is_empty() { oracle_usage_error("empty value for check"); return .None }
+                match boris.core.parse_ymd_days(as_of_value.clone()) {
+                    .Some(days) => check_as_of_days = .Some(days),
+                    .None => { oracle_usage_error("invalid value for --as-of (expected a valid UTC calendar date YYYY-MM-DD)"); return .None },
+                }
+                continue(i + as_of_step)
+            }
+            if word == "--max-age-days" || word.starts_with("--max-age-days=") {
+                if check_max_age.is_some() { oracle_usage_error("duplicate option: check"); return .None }
+                let max_age_value: str = if word == "--max-age-days" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for check"); return .None }
+                    args[i + 1].clone()
+                } else { word[15..word.len()].clone() }
+                let max_age_step: u64 = if word == "--max-age-days" { 2 } else { 1 }
+                if max_age_value.is_empty() { oracle_usage_error("empty value for check"); return .None }
+                match parse_nonneg_i64(max_age_value.clone()) {
+                    .Some(v) => check_max_age = .Some(v),
+                    .None => { oracle_usage_error("invalid value for --max-age-days (expected a non-negative integer)"); return .None },
+                }
+                continue(i + max_age_step)
+            }
             let check_is_input: bool = word == "--input" || word.starts_with("--input=")
             let check_is_format: bool = word == "--format" || word.starts_with("--format=")
             if check_is_input || check_is_format {
@@ -282,7 +314,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             return .None
         }
         if command == "plan" {
-            let plan_conflict: str = if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--html" { "--html" } else if word == "--no-rag" { "--no-rag" } else if word == "--context" || word.starts_with("--context-dir=") || word == "--context-dir" { "--context" } else if word == "--rag" || word.starts_with("--rag-dir=") || word.starts_with("--rag-dir") { "--rag" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "".clone() }
+            let plan_conflict: str = if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--html" { "--html" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--context" || word.starts_with("--context-dir=") || word == "--context-dir" { "--context" } else if word == "--rag" || word.starts_with("--rag-dir=") || word.starts_with("--rag-dir") { "--rag" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "".clone() }
             if !plan_conflict.is_empty() {
                 oracle_usage_error("plan conflicts with ${plan_conflict} (try --help)")
                 return .None
@@ -465,7 +497,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         if !html_layout_set { html_layout = "themes/boris/layouts/main.html" }
     }
 
-    if command == "check" && policy.fail_on_stale {
+    if command == "check" && (policy.fail_on_stale && check_as_of_days.is_none() || check_as_of_days.is_some() != check_max_age.is_some()) {
         std.sys.Stdio.eprintln("error: --as-of and --max-age-days are required together (and required by --fail-on-stale) (try --help)")
         std.sys.Stdio.eprintln("usage: boris <command> [options] (run boris --help for the full option list)")
         return .None
@@ -532,6 +564,8 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         impact_target: impact_target,
         impact_format: impact_format,
         check_format: check_format,
+        check_as_of_days: check_as_of_days,
+        check_max_age: check_max_age,
         plan_profile: plan_profile,
         plan_input_override: plan_input_override,
         plan_html_dir_override: plan_html_dir_override,
@@ -540,6 +574,18 @@ if start == 0 && !out_set && !no_rag { command = "build" }
 }
 
 
+
+fn parse_nonneg_i64(s: str) -> Option<i64> {
+    let bs: [u8] = s
+    if bs.len() == 0 { return .None }
+    let out: i64 = 0
+    for b in bs {
+        if b < 48 || b > 57 { return .None }
+        if out > 922337203685477580 || (out == 922337203685477580 && (b - 48).to_i64() > 7) { return .None }
+        out = out * 10 + (b - 48).to_i64()
+    }
+    .Some(out)
+}
 
 fn parse_job_count(s: str) -> Option<u64> {
     let bytes: [u8] = s
@@ -1451,7 +1497,13 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         return 0
     }
     if config.command == "check" {
-        let health: boris.core.Health = boris.core.analyze_health(compiled.pages, compiled.edges)
+        let health: boris.core.Health = match config.check_as_of_days {
+            .Some(days) => match config.check_max_age {
+                .Some(max_age) => boris.core.analyze_health_as_of(compiled.pages, compiled.edges, days, max_age),
+                .None => boris.core.analyze_health(compiled.pages, compiled.edges),
+            },
+            .None => boris.core.analyze_health(compiled.pages, compiled.edges),
+        }
         let failed: bool = boris.core.check_policy_failed(health, config.policy)
         let check_text: str = if config.check_format == "json" {
             boris.core.render_check_json(config.input, compiled.pages, compiled.edges, health)
