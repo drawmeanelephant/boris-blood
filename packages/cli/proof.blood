@@ -1,6 +1,6 @@
 /// Publication proof (port of Zig artifact_inventory + publication_checks
 /// for the default HTML target): artifact inventory, integrity,
-/// rendered-html duplicate-id, and rendered-search checks, plus the
+/// rendered-html (page_checks.blood) and rendered-search checks, plus the
 /// checks.json report and verdict line.
 namespace boris
 
@@ -486,13 +486,6 @@ fn make_finding(code: str, domain: str, severity: str, owner: str, subject_kind:
     }
 }
 
-struct IdOcc {
-    value: str
-    line: u64
-    col: u64
-    owner: str
-}
-
 fn line_col_of(bytes: [u8], offset: u64) -> (u64, u64) {
     let line: u64 = 1
     let last_nl: i64 = -1
@@ -503,68 +496,6 @@ fn line_col_of(bytes: [u8], offset: u64) -> (u64, u64) {
     }
     let col: u64 = if last_nl < 0 { offset + 1 } else { offset - last_nl.to_u64() }
     (line, col)
-}
-
-fn duplicate_id_findings(page: HtmlPage) -> Vec<Finding> {
-    let html: str = page.html.clone()
-    let body_html: str = page.body_html.clone()
-    let route: str = page.route.clone()
-    let bs: [u8] = html
-    let body_at: u64 = match find_sub(bs, 0, body_html) {
-        .Some(v) => v,
-        .None => 999999999,
-    }
-    let occs: Vec<IdOcc> = []
-    let at: u64 = next_open_angle(bs, 0)
-    while at < bs.len {
-        let next: u64 = at + 1
-        if scan_tag(bs, at) is .Tag(tag) {
-            next = tag.end
-            if !tag.closing {
-                if attribute_value(tag_attributes(bs, at, tag), "id") is .Some(id) {
-                    if !id.is_empty() {
-                        let (line, col) = line_col_of(bs, at)
-                        let owner: str = if at >= body_at && at < body_at + body_html.len() { "content" } else { "theme" }
-                        occs.push(IdOcc { value: id, line: line, col: col, owner: owner })
-                    }
-                }
-            }
-        }
-        at = next_open_angle(bs, next)
-    }
-    occs.sort_by(|a: IdOcc, b: IdOcc| -> Ordering {
-        let c1: Ordering = boris.core.cmp_str(a.value, b.value)
-        if c1 is .Less || c1 is .Greater { return c1 }
-        if a.line != b.line { return if a.line < b.line { .Less } else { .Greater } }
-        if a.col != b.col { return if a.col < b.col { .Less } else { .Greater } }
-        .Equal
-    })
-    let findings: Vec<Finding> = []
-    let page_id: str = route[0..route.len() - 5].clone()
-    loop (i: u64 = 0) {
-        if i >= occs.len() { break }
-        let end: u64 = i + 1
-        while end < occs.len() && occs[end].value == occs[i].value { end += 1 }
-        if end - i > 1 {
-            let related: Vec<str> = []
-            let owner: str = occs[i].owner.clone()
-            for k in i..end {
-                if occs[k].owner != owner { owner = "unknown" }
-                related.push("${route}:${occs[k].line}:${occs[k].col}")
-            }
-            let observed: str = "id=\"${occs[i].value}\" occurs ${end - i} times"
-            let fixability: str = if owner == "unknown" { "not_actionable" }
-                else if owner == "theme" { "layout_edit" }
-                else { "source_edit" }
-            findings.push(make_finding("HTML_DUPLICATE_ID", "rendered_html", "warning", owner,
-                "page", page_id,
-                .Some(Loc { path: route.clone(), line: occs[i].line, col: occs[i].col }),
-                observed, "one rendered element for each non-empty id", related,
-                "Give each rendered element a unique id; do not rely on an ambiguous fragment.", fixability))
-        }
-        continue(end)
-    }
-    findings
 }
 
 pub struct ProofOutcome {
@@ -595,7 +526,7 @@ struct CheckLine {
     supp_kinds: Vec<str>
 }
 
-pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search_json: str) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
     let findings: Vec<Finding> = []
     let missing_count: u64 = 0
     let checked_count: u64 = 0
@@ -632,14 +563,19 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
     let integrity_status: str = if missing_count > 0 { "incomplete" } else if integrity_count > 0 { "failed" } else { "passed" }
     let integrity_coverage: str = if missing_count > 0 { "incomplete" } else { "complete" }
 
+    let search_json: str = search.json.clone()
     let html_offset: u64 = findings.len()
-    for page in pages.view_of() {
-        let owned_page: HtmlPage = page.clone()
-        let found: Vec<Finding> = duplicate_id_findings(owned_page)
-        for fi in 0..found.len() { findings.push(found[fi].clone()) }
-    }
+    let page_checks: PageChecks = check_pages(pages, records)
+    for finding in page_checks.findings.view_of() { findings.push(finding.clone()) }
     let html_count: u64 = findings.len() - html_offset
-    let html_status: str = if html_count > 0 { "failed" } else { "passed" }
+    let html_valid: bool = true
+    let search_complete: bool = true
+    for index in 0..pages.len() {
+        if page_checks.pages[index].valid { continue }
+        html_valid = false
+        if !search_json.is_empty() && !pages[index].draft { search_complete = false }
+    }
+    let html_status: str = if !html_valid { "incomplete" } else if html_count > 0 { "failed" } else { "passed" }
 
     let search_offset: u64 = findings.len()
     let written_search: Option<str> = try { .Some(std.sys.Fs.read_text(std.path.join(out_dir, "_boris/search/search-index.json"))?) } catch {
@@ -662,8 +598,9 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
             "a search index regenerated from the exact selected HTML bytes", [],
             "Regenerate rendered search from the exact selected HTML bytes.", "regenerate"))
     }
+    for finding in search_fragment_findings(page_checks, search.documents).view_of() { findings.push(finding.clone()) }
     let search_count: u64 = findings.len() - search_offset
-    let search_status: str = if search_count > 0 { "failed" } else { "passed" }
+    let search_status: str = if !search_complete { "incomplete" } else if search_count > 0 { "failed" } else { "passed" }
 
     let committed: Vec<str> = ["committed"]
     let no_kinds: Vec<str> = []
@@ -674,8 +611,8 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
     let search_digest: str = scope_digest(records, committed, search_kinds)
     let empty_d: str = empty_digest()
 
-    let html_coverage_v: str = "complete"
-    let search_coverage_v: str = "complete"
+    let html_coverage_v: str = if html_valid { "complete" } else { "incomplete" }
+    let search_coverage_v: str = if search_complete { "complete" } else { "incomplete" }
     let search_eligible: u64 = if search_json.is_empty() { 0 } else { 1 }
     let search_checked: u64 = if search_json.is_empty() { 0 } else { 1 }
     let lines: Vec<CheckLine> = [
@@ -757,9 +694,8 @@ fn write_check(mut b: std.bytes.Bytes, line: CheckLine, subj_statuses: Vec<str>,
     w_json_str_p(mut b, line.id)
     w_lit(mut b, ",\n      \"eligible\": true,\n      \"ran\": true,\n      \"status\": ")
     w_json_str_p(mut b, line.status)
-    let coverage: str = if line.id == "artifact-integrity" && line.status == "incomplete" { "incomplete" } else { "complete" }
     w_lit(mut b, ",\n      \"coverage\": ")
-    w_json_str_p(mut b, coverage)
+    w_json_str_p(mut b, line.coverage)
     w_lit(mut b, ",\n      \"scope\": {\n        \"subject_statuses\": ")
     w_json_str_array(mut b, subj_statuses)
     w_lit(mut b, ",\n        \"subject_kinds\": ")

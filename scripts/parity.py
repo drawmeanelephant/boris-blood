@@ -25,12 +25,15 @@ Usage:
   scripts/parity.py --write-pin --corpus EXPORT_DIR
 """
 import argparse
+import glob
 import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+
+from edge_sites import EDGE_LAYOUT, edge_layouts, edge_sites
 
 PIN_FILE = "docs/oracle-corpus.sha256"
 PINNED_PATHS = ["LICENSE", "build.zig.zon", "content", "docs/contracts/fixtures",
@@ -130,9 +133,12 @@ def synthetic_cases():
          "files": [("real.md", b"# Real\n"), ("actual/page.md", b"# Page\n")],
          "symlinks": [("actual", "linked")]},
         {"name": "wiki-repeated-via-include", "content": None,
-         "files": [("content/index.md", "---\\nid: index\\ntitle: Home\\n---\\n\\n# Home\\n\\n[[guides/target#section-one]] via direct\\n\\n{{include includes/blurb.md}}\\n".encode()),
-                  ("content/includes/blurb.md", "Repeated via include: [[guides/target#section-one|Section from include]]\\n".encode()),
-                  ("content/guides/target.md", "---\\nid: guides/target\\ntitle: Target\\n---\\n\\n# Target Page\\n\\n## Section One\\n\\nBody\\n".encode())]},
+         "files": [("index.md", b"---\nid: index\ntitle: Home\n---\n\n# Home\n\n"
+                                b"[[guides/target#section-one]] via direct\n\n{{include includes/blurb.md}}\n"),
+                   ("includes/blurb.md",
+                    b"Repeated via include: [[guides/target#section-one|Section from include]]\n"),
+                   ("guides/target.md", b"---\nid: guides/target\ntitle: Target\n---\n\n"
+                                        b"# Target Page\n\n## Section One\n\nBody\n")]},
         {"name": "inline-asides", "content": None,
          "files": [("index.md", b"# Home\n\n<Aside kind=\"note\">\nparent: not-a-parent\n</Aside>\n")]},
     ]
@@ -167,6 +173,29 @@ def html_cases(corpus):
     content["overrides"] = [("index.md", b"# Home\n\n[[missing]]\n")]
     cases.append(content)
     return cases
+
+
+def edge_cases():
+    layouts = edge_layouts()
+    return [{"name": "edge-" + name, "content": None, "files": files, "omit_themes": True,
+             "layout_bytes": layouts.get(name, EDGE_LAYOUT), "commands": ["html-nonquiet", "validate-explicit", "ir"]}
+            for name, files in edge_sites().items()]
+
+
+# The fixtures link to pages that do not exist. An external base keeps the link
+# audit out of the way so the rendered Markdown is what gets compared.
+MARKDOWN_LAYOUT = b'<base href="https://example.invalid/">\n{{content}}\n'
+
+
+def markdown_cases(corpus):
+    """One page per fixture of the Markdown library the oracle was built with."""
+    found = glob.glob(os.path.join(corpus, "zig-pkg", "oliver-*", "tests/fixtures/markdown"))
+    if len(found) != 1:
+        raise InvalidRun("expected one Oliver package under %s/zig-pkg, found %d; build the oracle there first"
+                         % (corpus, len(found)))
+    return [{"name": "markdown-" + entry[:-3], "content": os.path.join(found[0], entry),
+             "omit_themes": True, "layout_bytes": MARKDOWN_LAYOUT, "commands": ["html"]}
+            for entry in sorted(os.listdir(found[0])) if entry.endswith(".md")]
 
 
 def validation_cases(corpus):
@@ -610,7 +639,7 @@ def run(ap, args, blood_root):
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
-             validation_cases(args.corpus) + [probe_case(blood_root)])
+             validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

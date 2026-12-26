@@ -18,6 +18,12 @@ pub struct SearchDocument {
     pub sections: Vec<SearchSection>
 }
 
+/// The published index and the documents it was rendered from.
+pub struct SearchIndex {
+    pub json: str
+    pub documents: Vec<SearchDocument>
+}
+
 struct RawSection {
     level: u64
     heading: str

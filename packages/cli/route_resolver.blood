@@ -1,0 +1,103 @@
+/// Resolves rendered local URLs to output paths, the way a static host would
+/// serve them.
+namespace boris
+
+/// Decoding to stability defeats multiply encoded traversal such as
+/// `%252e%252e`; the bound stops a decoding loop.
+const MAX_ROUTE_DECODES: u64 = 4
+
+pub enum Route {
+    Path(str)
+    /// The target climbs above the output root.
+    Escapes
+    MalformedEscape
+}
+
+pub fn before_byte(text: str, mark: u8) -> str {
+    let bytes: [u8] = text
+    text[0..std.bytes.find_byte(bytes, 0, bytes.len(), mark)].clone()
+}
+
+/// Text after the first `#`.
+pub fn url_fragment(target: str) -> Option<str> {
+    let bytes: [u8] = target
+    let at: u64 = std.bytes.find_byte(bytes, 0, bytes.len(), 35)
+    if at == bytes.len() { return .None }
+    .Some(target[at + 1..target.len()].clone())
+}
+
+/// Empty, protocol-relative, or carrying any URI scheme.
+pub fn is_external_url(target: str) -> bool {
+    target.is_empty() || target.starts_with("//") || has_scheme(target)
+}
+
+/// `None` when a percent escape is incomplete or not hexadecimal.
+fn decode_escapes(raw: [u8], strict: bool) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        if raw[at] == 37 {
+            let high: u8 = if at + 2 < raw.len() { hex_value(raw[at + 1]) } else { 255 }
+            let low: u8 = if at + 2 < raw.len() { hex_value(raw[at + 2]) } else { 255 }
+            if high < 16 && low < 16 {
+                out.push(high * 16 + low)
+                at += 3
+                continue
+            }
+            if strict { return .None }
+        }
+        out.push(raw[at])
+        at += 1
+    }
+    .Some(out)
+}
+
+/// Decodes a URL fragment once, for comparison with an element id.
+pub fn decode_url_fragment(raw: str) -> Option<str> {
+    let decoded: Vec<u8> = decode_escapes(raw, true)?
+    .Some(std.text.from_utf8_lossy(decoded.view_of()))
+}
+
+fn decode_route(raw: str, strict: bool) -> Option<str> {
+    let current: str = raw.clone()
+    for _ in 0..MAX_ROUTE_DECODES {
+        if !current.contains("%") { break }
+        let decoded: Vec<u8> = decode_escapes(current, strict)?
+        let next: str = std.text.from_utf8_lossy(decoded.view_of())
+        if next == current { break }
+        current = next
+    }
+    .Some(current.replace("\\", "/"))
+}
+
+/// Resolves `target` as written on the page at output path `source`. With
+/// `strict` false, a malformed percent escape stays literal.
+pub fn resolve_route(source: str, target: str, strict: bool) -> Route {
+    let raw: str = before_byte(before_byte(target, 35), 63)
+    if raw.is_empty() { return .Path(source.clone()) }
+    let path: str = match decode_route(raw, strict) {
+        .Some(value) => value,
+        .None => return .MalformedEscape,
+    }
+    let segments: Vec<str> = []
+    if !path.starts_with("/") {
+        let folder: Vec<str> = source.split("/")
+        for index in 0..folder.len() - 1 {
+            if !folder[index].is_empty() && folder[index] != "." { segments.push(folder[index].clone()) }
+        }
+    }
+    let names_folder: bool = path.ends_with("/")
+    let ended_on_dots: bool = false
+    for segment in path.split("/") {
+        if segment.is_empty() { continue }
+        ended_on_dots = segment == "." || segment == ".."
+        if segment == ".." {
+            if segments.is_empty() { return .Escapes }
+            segments.truncate(segments.len() - 1)
+        } else if segment != "." {
+            segments.push(segment.clone())
+        }
+    }
+    if names_folder || ended_on_dots || segments.is_empty() { segments.push("index.html") }
+    .Path(std.text.join(segments, "/"))
+}

@@ -141,9 +141,11 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/m3-html.txt"
-      - name: Full parity report (informational until M3)
-        continue-on-error: true
-        run: python3 scripts/parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/full.txt"
+      - name: Full parity (required)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/parity.py --skip-cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/full.txt"
       - name: Upload parity reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
