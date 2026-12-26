@@ -1,0 +1,26 @@
+namespace boris.core
+
+test "decoded mapping covers scalars escapes and empty positions" {
+    let map: BmStringMap = bm_string_map("pages/test.bmark", "aé\\n\\\\\\\"\\r\\t\\u{24}z", 10)
+    assert bm_string_map_range(map, 0, 1) == .Some(BmSpan { path: "pages/test.bmark", start: 10, end: 11 })
+    assert bm_string_map_range(map, 1, 2) == .Some(BmSpan { path: "pages/test.bmark", start: 11, end: 13 })
+    assert bm_string_map_range(map, 2, 2) == .Some(BmSpan { path: "pages/test.bmark", start: 11, end: 11 })
+    assert bm_string_map_range(map, 2, 4) == .Some(BmSpan { path: "pages/test.bmark", start: 11, end: 15 })
+    assert bm_string_map_range(map, 3, 9) == .Some(BmSpan { path: "pages/test.bmark", start: 13, end: 29 })
+    assert bm_string_map_range(map, 9, 10) == .Some(BmSpan { path: "pages/test.bmark", start: 29, end: 30 })
+    assert bm_string_map_range(map, 10, 10) == .Some(BmSpan { path: "pages/test.bmark", start: 30, end: 30 })
+    assert bm_string_map_range(map, 10, 11) == .None
+    assert bm_string_map_range(map, 2, 1) == .None
+}
+
+test "empty string maps to closing quote" {
+    let map: BmStringMap = bm_string_map("empty.bmark", "", 42)
+    assert bm_string_map_range(map, 0, 0) == .Some(BmSpan { path: "empty.bmark", start: 42, end: 42 })
+    assert bm_string_map_range(map, 0, 1) == .None
+}
+
+test "roundtrip fixture Cafe title anchors original bytes" {
+    let map: BmStringMap = bm_string_map("pages/roundtrip.bmark", "Café", 69)
+    assert bm_string_map_range(map, 3, 5) == .Some(BmSpan { path: "pages/roundtrip.bmark", start: 72, end: 74 })
+    assert bm_string_map_range(map, 5, 5) == .Some(BmSpan { path: "pages/roundtrip.bmark", start: 74, end: 74 })
+}

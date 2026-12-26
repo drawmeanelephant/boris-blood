@@ -1,0 +1,80 @@
+namespace boris.core
+
+// A linear run maps ASCII bytes individually; other runs map all their bytes
+// to one complete scalar or escape. The path is stored once per string.
+@derive(Copy)
+pub struct BmMappingRun {
+    decoded_start: u64,
+    decoded_end: u64,
+    source_start: u64,
+    source_end: u64,
+    linear: bool,
+}
+
+pub struct BmStringMap {
+    path: str,
+    runs: Vec<BmMappingRun>,
+    decoded_len: u64,
+    closing_quote: u64,
+}
+
+// contents excludes quotes and must already satisfy the string lexical rules.
+// source_start is the offset of its first byte (also the closing quote for an empty string).
+pub fn bm_string_map(path: str, contents: str, source_start: u64) -> BmStringMap {
+    let bytes: [u8] = contents
+    let runs: Vec<BmMappingRun> = []
+    let i: u64 = 0
+    let decoded: u64 = 0
+    loop {
+        if i >= bytes.len() { break }
+        let start: u64 = i
+        let width: u64 = 1
+        let linear: bool = false
+        if bytes[i] == 92 {
+            if bytes[i + 1] == 117 { i = i + 6 } else { i = i + 2 }
+        } else if bytes[i] < 128 {
+            linear = true
+            i = i + 1
+            loop {
+                if i >= bytes.len() || bytes[i] >= 128 || bytes[i] == 92 { break }
+                i = i + 1
+            }
+            width = i - start
+        } else {
+            if bytes[i] < 224 { width = 2 }
+            else if bytes[i] < 240 { width = 3 }
+            else { width = 4 }
+            i = i + width
+        }
+        runs.push(BmMappingRun {
+            decoded_start: decoded, decoded_end: decoded + width,
+            source_start: source_start + start, source_end: source_start + i, linear: linear,
+        })
+        decoded = decoded + width
+    }
+    BmStringMap { path: path.clone(), runs: runs, decoded_len: decoded, closing_quote: source_start + bytes.len() }
+}
+
+fn bm_mapping_run(map: BmStringMap, byte: u64) -> BmMappingRun {
+    let low: u64 = 0
+    let high: u64 = map.runs.len()
+    loop {
+        if low >= high { break }
+        let middle: u64 = low + (high - low) / 2
+        if map.runs[middle].decoded_end <= byte { low = middle + 1 } else { high = middle }
+    }
+    map.runs[low]
+}
+
+pub fn bm_string_map_range(map: BmStringMap, start: u64, end: u64) -> Option<BmSpan> {
+    if start > end || end > map.decoded_len { return .None }
+    if start == map.decoded_len {
+        return .Some(BmSpan { path: map.path.clone(), start: map.closing_quote, end: map.closing_quote })
+    }
+    let first: BmMappingRun = bm_mapping_run(map, start)
+    let source_start: u64 = if first.linear { first.source_start + start - first.decoded_start } else { first.source_start }
+    if start == end { return .Some(BmSpan { path: map.path.clone(), start: source_start, end: source_start }) }
+    let last: BmMappingRun = bm_mapping_run(map, end - 1)
+    let source_end: u64 = if last.linear { last.source_start + end - last.decoded_start } else { last.source_end }
+    .Some(BmSpan { path: map.path.clone(), start: source_start, end: source_end })
+}

@@ -1,0 +1,96 @@
+namespace boris.core
+
+fn bm_html_escape(mut out: std.bytes.Bytes, value: str, attribute: bool) {
+    let bytes: [u8] = value
+    for byte in bytes {
+        if byte == 38 { out.push_str("&amp;") }
+        else if byte == 60 { out.push_str("&lt;") }
+        else if byte == 62 { out.push_str("&gt;") }
+        else if attribute && byte == 34 { out.push_str("&quot;") }
+        else { out.push_byte(byte) }
+    }
+}
+
+fn bm_html_inline(mut out: std.bytes.Bytes, children: Vec<BodyInline>) {
+    for child in children.view_of() {
+        match child {
+            .Text(value) => bm_html_escape(mut out, value, false),
+            .EndnoteRef(number, occurrence) => {
+                out.push_str("<sup id=\"fnref-")
+                out.push_u64(number)
+                out.push_byte(45)
+                out.push_u64(occurrence)
+                out.push_str("\"><a href=\"#fn-")
+                out.push_u64(number)
+                out.push_str("\">")
+                out.push_u64(number)
+                out.push_str("</a></sup>")
+            }
+        }
+    }
+}
+
+fn bm_html_footnote(mut out: std.bytes.Bytes, note: BodyFootnote) {
+    out.push_str("<li id=\"fn-")
+    out.push_u64(note.number)
+    out.push_str("\">")
+    bm_html_inline(mut out, note.children)
+    let occurrence: u64 = 1
+    while occurrence <= note.occurrences {
+        out.push_str(" <a href=\"#fnref-")
+        out.push_u64(note.number)
+        out.push_byte(45)
+        out.push_u64(occurrence)
+        out.push_str("\" aria-label=\"Back to reference ")
+        out.push_u64(note.number)
+        out.push_byte(46)
+        out.push_u64(occurrence)
+        out.push_str("\">↩</a>")
+        occurrence += 1
+    }
+    out.push_str("</li>\n")
+}
+
+fn bm_html_endnotes(mut out: std.bytes.Bytes, notes: Vec<BodyFootnote>) {
+    if notes.len() == 0 { return }
+    out.push_str("<section class=\"endnotes\"><ol>\n")
+    for note in notes.view_of() { bm_html_footnote(mut out, note) }
+    out.push_str("</ol></section>\n")
+}
+
+fn bm_html_block(mut out: std.bytes.Bytes, block: BodyBlock) -> bool {
+    match block {
+        .Heading(level, id, children) => {
+            out.push_str("<h")
+            out.push_u64(level)
+            out.push_str(" id=\"")
+            bm_html_escape(mut out, id, true)
+            out.push_str("\">")
+            bm_html_inline(mut out, children)
+            out.push_str("</h")
+            out.push_u64(level)
+            out.push_str(">\n")
+            false
+        }
+        .Paragraph(children) => {
+            out.push_str("<p>")
+            bm_html_inline(mut out, children)
+            out.push_str("</p>\n")
+            false
+        }
+        .Pony => true,
+    }
+}
+
+/// Render the typed Blood Mark body subset to its canonical HTML fragment.
+/// Pony is collected from its authored position and emitted after endnotes.
+pub fn bm_body_html(body: BloodmarkBody) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let has_pony: bool = false
+    for block in body.blocks.view_of() {
+        if bm_html_block(mut out, block) { has_pony = true }
+    }
+    bm_html_endnotes(mut out, body.endnotes)
+    if has_pony { out.push_str("<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n") }
+    bm_utf8(mut out)
+}

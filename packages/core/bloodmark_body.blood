@@ -1,0 +1,157 @@
+namespace boris.core
+
+// The first Bloodmark body slice. These types intentionally cover only the
+// nodes emitted by the M1 acceptance and IR round-trip cases.
+pub enum BodyInline {
+    Text(str)
+    EndnoteRef(u64, u64)
+}
+
+pub enum BodyBlock {
+    Heading(u64, str, Vec<BodyInline>)
+    Paragraph(Vec<BodyInline>)
+    Pony
+}
+
+pub struct BodyFootnote {
+    pub number: u64
+    pub id: str
+    pub children: Vec<BodyInline>
+    pub occurrences: u64
+}
+
+pub struct BloodmarkBody {
+    pub page: str
+    pub blocks: Vec<BodyBlock>
+    pub endnotes: Vec<BodyFootnote>
+}
+
+fn body_normalize(children: Vec<BodyInline>) -> Vec<BodyInline> {
+    let out: Vec<BodyInline> = []
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    for child in children.view_of() {
+        match child {
+            .Text(value) => pending.push_str(value),
+            .EndnoteRef(number, occurrence) => {
+                if pending.len() > 0 {
+                    let text: str = bm_utf8(mut pending)
+                    out.push(.Text(text))
+                    pending = std.bytes.Bytes.new()
+                }
+                out.push(.EndnoteRef(number, occurrence))
+            }
+        }
+    }
+    if pending.len() > 0 {
+        let text: str = bm_utf8(mut pending)
+        out.push(.Text(text))
+    }
+    out
+}
+
+pub fn body_text(value: str) -> BodyInline {
+    .Text(value.clone())
+}
+
+pub fn body_endnote_ref(number: u64, occurrence: u64) -> BodyInline {
+    .EndnoteRef(number, occurrence)
+}
+
+pub fn body_heading(level: u64, id: str, text: str) -> BodyBlock {
+    .Heading(level, id.clone(), body_normalize([.Text(text.clone())]))
+}
+
+pub fn body_heading_content(level: u64, id: str, children: Vec<BodyInline>) -> BodyBlock {
+    .Heading(level, id.clone(), body_normalize(children))
+}
+
+pub fn body_paragraph(children: Vec<BodyInline>) -> BodyBlock {
+    .Paragraph(body_normalize(children))
+}
+
+pub fn body_pony() -> BodyBlock {
+    .Pony
+}
+
+pub fn body_footnote(number: u64, id: str, children: Vec<BodyInline>, occurrences: u64) -> BodyFootnote {
+    BodyFootnote { number, id: id.clone(), children: body_normalize(children), occurrences }
+}
+
+pub fn bloodmark_body(page: str, blocks: Vec<BodyBlock>, endnotes: Vec<BodyFootnote>) -> BloodmarkBody {
+    BloodmarkBody { page: page.clone(), blocks: blocks.clone(), endnotes: endnotes.clone() }
+}
+
+fn body_write_inline(mut b: std.bytes.Bytes, item: BodyInline) {
+    match item {
+        .Text(value) => {
+            b.push_str("{\"kind\":\"text\",\"text\":")
+            bm_quote(mut b, value)
+            b.push_byte(125)
+        }
+        .EndnoteRef(number, occurrence) => {
+            b.push_str("{\"kind\":\"endnote_ref\",\"number\":")
+            b.push_u64(number)
+            b.push_str(",\"occurrence\":")
+            b.push_u64(occurrence)
+            b.push_byte(125)
+        }
+    }
+}
+
+fn body_write_inlines(mut b: std.bytes.Bytes, children: Vec<BodyInline>) {
+    b.push_byte(91)
+    let first: bool = true
+    for child in body_normalize(children).view_of() {
+        if !first { b.push_byte(44) }
+        first = false
+        body_write_inline(mut b, child)
+    }
+    b.push_byte(93)
+}
+
+fn body_write_block(mut b: std.bytes.Bytes, block: BodyBlock) {
+    match block {
+        .Heading(level, id, children) => {
+            b.push_str("{\"children\":")
+            body_write_inlines(mut b, children)
+            b.push_str(",\"id\":")
+            bm_quote(mut b, id)
+            b.push_str(",\"kind\":\"heading\",\"level\":")
+            b.push_u64(level)
+            b.push_byte(125)
+        }
+        .Paragraph(children) => {
+            b.push_str("{\"children\":")
+            body_write_inlines(mut b, children)
+            b.push_str(",\"kind\":\"paragraph\"}")
+        }
+        .Pony => b.push_str("{\"kind\":\"pony\"}"),
+    }
+}
+
+pub fn bloodmark_body_json(body: BloodmarkBody) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"blocks\":[")
+    for i in 0..body.blocks.len() {
+        if i > 0 { b.push_byte(44) }
+        body_write_block(mut b, body.blocks[i])
+    }
+    b.push_str("],\"endnotes\":[")
+    for i in 0..body.endnotes.len() {
+        let note: BodyFootnote = body.endnotes[i]
+        if i > 0 { b.push_byte(44) }
+        b.push_str("{\"children\":")
+        body_write_inlines(mut b, note.children)
+        b.push_str(",\"id\":")
+        bm_quote(mut b, note.id)
+        b.push_str(",\"kind\":\"footnote\",\"number\":")
+        b.push_u64(note.number)
+        b.push_str(",\"occurrences\":")
+        b.push_u64(note.occurrences)
+        b.push_byte(125)
+    }
+    b.push_str("],\"format\":\"bloodmark-body/1\",\"page\":")
+    bm_quote(mut b, body.page)
+    b.push_byte(125)
+    bm_finish(mut b)
+}

@@ -1,0 +1,52 @@
+namespace boris.core
+
+/// Half-open byte offsets into the original content-root-relative source.
+@derive(Eq, Show)
+pub struct BmSpan {
+    pub path: str
+    pub start: u64
+    pub end: u64
+}
+
+/// Blood Mark v1 spells every C0 control as a lower-case Unicode escape.
+/// Legacy Boris has a different wire format, including short escapes for LF.
+fn bm_quote(mut b: std.bytes.Bytes, s: str) {
+    let hex: str = "0123456789abcdef"
+    let bytes: [u8] = s
+    b.push_byte(34)
+    for byte in bytes {
+        if byte == 34 { b.push_str("\\\"") }
+        else if byte == 92 { b.push_str("\\\\") }
+        else if byte < 32 {
+            let hi: u64 = (byte / 16).to_u64()
+            let lo: u64 = (byte % 16).to_u64()
+            b.push_str("\\u00")
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else { b.push_byte(byte) }
+    }
+    b.push_byte(34)
+}
+
+fn bm_span_json(mut b: std.bytes.Bytes, span: BmSpan) {
+    b.push_str("{\"end\":")
+    b.push_u64(span.end)
+    b.push_str(",\"path\":")
+    bm_quote(mut b, span.path)
+    b.push_str(",\"start\":")
+    b.push_u64(span.start)
+    b.push_byte(125)
+}
+
+fn bm_finish(mut b: std.bytes.Bytes) -> str {
+    b.push_byte(10)
+    bm_utf8(mut b)
+}
+
+// These buffers only concatenate valid strings, complete scalars and ASCII.
+// An invalid byte sequence indicates an internal serialization error.
+fn bm_utf8(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => { assert false; "" }
+    }
+}

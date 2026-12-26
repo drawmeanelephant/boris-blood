@@ -1,0 +1,18 @@
+namespace boris.core
+
+fn projection_token(kind: BmTokenKind, start: u64, end: u64) -> BmToken {
+    BmToken { kind, start, end }
+}
+
+test "syntax projection preserves field order nested values and decoded byte maps" {
+    let source: str = "D { x: [\"é\\n\", 42, true], x: R {} }"
+    let tree = BmSyntaxTree { root: "DOCUMENT", error: .None, nodes: [
+        BmSyntaxNode { kind: .Record, token: projection_token(.Ident, 0, 1), end: 36, next: 6, field: .None },
+        BmSyntaxNode { kind: .Array, token: projection_token(.OpenArray, 7, 8), end: 25, next: 5, field: .Some(projection_token(.Ident, 4, 5)) },
+        BmSyntaxNode { kind: .String, token: projection_token(.String, 8, 14), end: 14, next: 3, field: .None, decoded: "é\n" },
+        BmSyntaxNode { kind: .Integer, token: projection_token(.Integer, 16, 18), end: 18, next: 4, field: .None },
+        BmSyntaxNode { kind: .Boolean, token: projection_token(.Ident, 20, 24), end: 24, next: 5, field: .None },
+        BmSyntaxNode { kind: .Record, token: projection_token(.Ident, 30, 31), end: 34, next: 6, field: .Some(projection_token(.Ident, 27, 28)) },
+    ] }
+    assert bm_syntax_json(source, tree) == "{\"root\":\"DOCUMENT\",\"value\":{\"kind\":\"record\",\"name\":\"D\",\"span\":[0,36],\"fields\":[{\"name\":\"x\",\"name_span\":[4,5],\"value\":{\"kind\":\"array\",\"span\":[7,25],\"items\":[{\"kind\":\"string\",\"span\":[8,14],\"value\":\"é\\u000a\",\"map\":[[9,11],[9,11],[11,13]]},{\"kind\":\"integer\",\"span\":[16,18],\"value\":42},{\"kind\":\"boolean\",\"span\":[20,24],\"value\":true}]}},{\"name\":\"x\",\"name_span\":[27,28],\"value\":{\"kind\":\"record\",\"name\":\"R\",\"span\":[30,34],\"fields\":[]}}]}}\n"
+}

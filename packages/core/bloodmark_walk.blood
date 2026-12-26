@@ -1,0 +1,41 @@
+namespace boris.core
+
+pub struct BmUnit {
+    pub path: str
+    pub file: BmParsedFile
+}
+
+pub struct BmBlockSite {
+    pub unit: u64
+    pub index: u64
+    pub chain: Vec<BmSpan>
+}
+
+pub struct BmExpanded {
+    pub blocks: Vec<BmBlockSite>
+    pub edges: Vec<BmGraphEdge>
+    pub error: Option<BmSyntaxError>
+    pub error_path: str
+}
+
+pub fn bm_word(file: BmParsedFile, i: u64) -> str {
+    let token = file.tree.nodes[i].token
+    file.source[token.start..token.end].clone()
+}
+
+// Index zero is the root and cannot be a field.
+pub fn bm_field(file: BmParsedFile, record: u64, name: str) -> u64 {
+    let i = record + 1
+    while i < file.tree.nodes[record].next {
+        if file.tree.nodes[i].field is .Some(t) {
+            if file.source[t.start..t.end] == name { return i }
+        }
+        i = file.tree.nodes[i].next
+    }
+    0
+}
+
+pub fn bm_at(unit: BmUnit, index: u64) -> BmSpan {
+    let node = unit.file.tree.nodes[index]
+    BmSpan { path: unit.path.clone(), start: node.token.start, end: node.end }
+}

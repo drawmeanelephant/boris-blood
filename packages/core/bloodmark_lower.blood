@@ -1,0 +1,125 @@
+namespace boris.core
+
+pub struct BmLowered {
+    pub body: BloodmarkBody
+    pub error: Option<BmSyntaxError>
+    pub error_path: str
+}
+
+struct BmlNote {
+    id: str
+    number: u64
+    occurrences: u64
+    text: str
+    defined: bool
+    unit: u64
+    index: u64
+}
+
+fn bml_valid_id(id: str) -> bool {
+    let bytes: [u8] = id
+    if bytes.len() == 0 || bytes.len() > 64 || bytes[0] < 97 || bytes[0] > 122 { return false }
+    for c in bytes {
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45) { return false }
+    }
+    true
+}
+
+fn bml_fail(page: str, unit: BmUnit, index: u64, code: str) -> BmLowered {
+    let node = unit.file.tree.nodes[index]
+    BmLowered { body: bloodmark_body(page, [], []), error: .Some(BmSyntaxError { code: code.clone(), start: node.token.start, end: node.end }), error_path: unit.path.clone() }
+}
+
+pub fn bm_lower(units: Vec<BmUnit>, sites: Vec<BmBlockSite>) -> BmLowered {
+    let root = units[0]
+    let page = root.file.tree.nodes[bm_field(root.file, 0, "id")].decoded
+    let title = root.file.tree.nodes[bm_field(root.file, 0, "title")].decoded
+    let blocks: Vec<BodyBlock> = []
+    let notes: Vec<BmlNote> = []
+    let ids: Vec<str> = []
+    let heading: u64 = 0
+    let pony = false
+    for site in sites.view_of() {
+        let unit = units[site.unit]
+        let file = unit.file
+        let name = bm_word(file, site.index)
+        if name == "Heading" {
+            let li = bm_field(file, site.index, "level")
+            let ii = bm_field(file, site.index, "id")
+            let ti = bm_field(file, site.index, "text")
+            let digits: [u8] = bm_word(file, li)
+            let level = digits[0].to_u64() - 48
+            let id = file.tree.nodes[ii].decoded
+            let text = file.tree.nodes[ti].decoded
+            if heading == 0 && level != 1 { return bml_fail(page, unit, li, "EHEADING") }
+            if heading == 0 && text != title { return bml_fail(page, unit, ti, "EHEADING") }
+            if level < 1 || level > 6 || (heading > 0 && (level == 1 || level > heading + 1)) { return bml_fail(page, unit, li, "EHEADING") }
+            if !bml_valid_id(id) { return bml_fail(page, unit, ii, "EHEADING") }
+            for previous in ids.view_of() { if previous == id { return bml_fail(page, unit, ii, "EHEADING") } }
+            ids.push(id.clone())
+            heading = level
+            blocks.push(body_heading(level, id, text))
+        } else if name == "Paragraph" {
+            let content = bm_field(file, site.index, "content")
+            let children: Vec<BodyInline> = []
+            let i = content + 1
+            while i < file.tree.nodes[content].next {
+                let inline = bm_word(file, i)
+                if inline == "Text" {
+                    let text = bm_field(file, i, "text")
+                    children.push(body_text(file.tree.nodes[text].decoded))
+                } else if inline == "Note" {
+                    let ii = bm_field(file, i, "id")
+                    let id = file.tree.nodes[ii].decoded
+                    if !bml_valid_id(id) { return bml_fail(page, unit, ii, "ENOTE") }
+                    let n: u64 = 0
+                    while n < notes.len() && notes[n].id != id { n += 1 }
+                    if n == notes.len() { notes.push(BmlNote { id: id.clone(), number: 0, occurrences: 0, text: "", defined: false, unit: site.unit, index: ii }) }
+                    if notes[n].number == 0 {
+                        let count: u64 = 0
+                        for note in notes.view_of() { if note.number > 0 { count += 1 } }
+                        notes[n].number = count + 1
+                    }
+                    notes[n].occurrences += 1
+                    children.push(body_endnote_ref(notes[n].number, notes[n].occurrences))
+                }
+                i = file.tree.nodes[i].next
+            }
+            blocks.push(body_paragraph(children))
+        } else if name == "Footnote" {
+            let ii = bm_field(file, site.index, "id")
+            let ti = bm_field(file, site.index, "text")
+            let id = file.tree.nodes[ii].decoded
+            if !bml_valid_id(id) { return bml_fail(page, unit, ii, "ENOTE") }
+            let n: u64 = 0
+            while n < notes.len() && notes[n].id != id { n += 1 }
+            if n == notes.len() { notes.push(BmlNote { id: id.clone(), number: 0, occurrences: 0, text: "", defined: false, unit: site.unit, index: ii }) }
+            if notes[n].defined { return bml_fail(page, unit, ii, "ENOTE") }
+            notes[n].defined = true
+            notes[n].text = file.tree.nodes[ti].decoded.clone()
+        } else if name == "Pony" {
+            if pony { return bml_fail(page, unit, site.index, "ECOMPONENT") }
+            pony = true
+            blocks.push(body_pony())
+        }
+    }
+    if heading == 0 { return bml_fail(page, root, bm_field(root.file, 0, "body"), "EHEADING") }
+    for note in notes.view_of() {
+        if !note.defined || note.occurrences == 0 { return bml_fail(page, units[note.unit], note.index, "ENOTE") }
+        let generated = "fn-${note.number}"
+        for id in ids.view_of() { if id == generated { return bml_fail(page, units[note.unit], note.index, "EHEADING") } }
+        let occurrence: u64 = 1
+        while occurrence <= note.occurrences {
+            let reference = "fnref-${note.number}-${occurrence}"
+            for id in ids.view_of() { if id == reference { return bml_fail(page, units[note.unit], note.index, "EHEADING") } }
+            occurrence += 1
+        }
+    }
+    let endnotes: Vec<BodyFootnote> = []
+    let number: u64 = 1
+    while number <= notes.len() {
+        for note in notes.view_of() { if note.number == number { endnotes.push(body_footnote(number, note.id, [body_text(note.text)], note.occurrences)) } }
+        number += 1
+    }
+    BmLowered { body: bloodmark_body(page, blocks, endnotes), error: .None, error_path: "" }
+}
