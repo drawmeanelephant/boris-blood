@@ -44,13 +44,14 @@ Bare and flag-only HTML invocations default to `dist/` and
 preflight with `build`, and never creates or changes output trees. Validation
 recognizes known optional slots in the shipped default theme.
 
-The explicit HTML build currently accepts a layout with exactly one
-`{{content}}` marker and no other slots. Its EventStream renderer supports
-top-level headings and paragraphs, heading attributes, basic inline formatting,
-includes, and wiki links. Unsupported Markdown structures and known optional
-layout slots fail closed during publication without publishing pages. Valid
-default-theme publication, search, proof, navigation, and asset outputs are not
-implemented yet.
+Rendering uses the Boris-owned Markdown parser and serializer
+(`packages/cli/markdown_*.blood`). On the pinned corpus
+([docs/ORACLE.md](docs/ORACLE.md)), full parity against the Zig oracle passes
+1027/1027 comparisons — default and explicit-layout builds, `validate`, IR
+and `check` — excluding only the intentional spike-render mismatch.
+Publication commands beyond the offline compiler (profiles, Pages,
+Standard.site, Nostr) remain unimplemented (M5), so this is not yet a
+Zig Boris replacement.
 
 ## Contributing
 
