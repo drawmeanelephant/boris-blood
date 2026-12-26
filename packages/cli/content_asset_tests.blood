@@ -1,0 +1,40 @@
+namespace boris
+
+test "SVG policy names the first active construct and ignores inert text" {
+    assert svg_violation("<svg><!-- <script> --><path d='M0'/></svg>").is_none()
+    assert svg_violation("<svg><![CDATA[<script>]]></svg>").is_none()
+    assert svg_violation("<svg><x:SCRIPT/></svg>") == .Some("active SVG <script> element")
+    assert svg_violation("<svg onload='x'/>") == .Some("SVG on* event-handler attribute")
+    assert svg_violation("<svg><a href='java&#x73;cript:x'/></svg>") == .Some("SVG javascript: URL")
+    assert svg_violation("<svg><set attributeName='&#111;nload'/></svg>") == .Some("SVG animation targeting an on* event-handler attribute")
+    assert svg_violation("<svg><style>@ /* x */ import 'a'</style></svg>") == .Some("SVG <style> @import of an external stylesheet")
+    assert svg_violation("<!DOCTYPE svg><svg/>") == .Some("SVG document or entity declaration")
+}
+
+test "only a page's own sibling asset tree is published, under the page id" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-content-assets")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layout.html")
+        let dist: str = std.path.join(root, "dist")
+        for dir in ["includes", "foo.assets/n", "orphan.assets"] {
+            std.sys.Fs.make_dir_all(std.path.join(content, dir))?
+        }
+        std.sys.write_text(layout, "{{content}}")?
+        for file in ["includes/part.md", "stray.png", "foo.assets/n/z.txt", "orphan.assets/lost.txt"] {
+            std.sys.write_text(std.path.join(content, file), "x\n")?
+        }
+        std.sys.write_text(std.path.join(content, "foo.md"), "---\nid: other\n---\n# Foo\n")?
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", layout.clone(), "--no-search", "--quiet"]) == 0
+        let published: Vec<str> = []
+        for file in collect_dist_files(dist.clone())?.view_of() {
+            if !file.starts_with("_boris/") { published.push(file.clone()) }
+        }
+        assert published == ["other.assets/n/z.txt", "other.html"]
+
+        std.sys.write_text(std.path.join(content, "foo.assets/bad name.png"), "x")?
+        assert run_compiler(["validate", "--input", content.clone(), "--html-dir", dist, "--html-layout", layout, "--quiet"]) == 1
+    }
+}
