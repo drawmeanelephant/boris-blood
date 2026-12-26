@@ -62,10 +62,10 @@ and record its actual suite inventory before accepting goldens.
    assets from that same revision with origin and license information.
    Include `docs/contracts/fixtures/` and `test/fixtures/`, not just
    `fixtures/`. Review any baseline refresh separately from port edits.
-2. **Replace the probe as a gate.** [The script](../scripts/oracle-diff.sh)
-   deletes and recreates `.probe-s1` under the oracle, ignores Zig and diff
-   failures, and strips HTML around two delimiters. Do not run that path
-   against a working checkout. Give the runner explicit absolute binary
+2. **Replace the probe as a gate.** Done: the original `oracle-diff.sh`
+   deleted and recreated `.probe-s1` under the oracle, ignored Zig and diff
+   failures, and stripped HTML around two delimiters. It is removed;
+   [parity.py](../scripts/parity.py) replaces it. Give the runner explicit absolute binary
    paths and a corpus root. Create fresh temporary sites for each command
    and engine, with identical relative paths, environment, assets and input
    bytes. Never infer the site from the binary path. Keep the old flavor

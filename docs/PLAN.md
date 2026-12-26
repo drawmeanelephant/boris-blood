@@ -19,7 +19,7 @@ renderer probe, not a gate.
 ## Phase 1 — scaffold + oracle harness
 - [x] workspace (core+cli), toolchain pin 0.0.21, caps least-privilege
 - [x] CLI spike binary renders via pkg/md; blood test/check green
-- [ ] scripts/oracle-diff.sh wired to fixture corpus + content/ (probe done)
+- [x] scripts/parity.py compares isolated sites over the pinned corpus + content/
 - [ ] copy contracts+fixtures in as spec; CI macos+linux blood check/lint/test/build
 
 ## Phase 2 — core slice

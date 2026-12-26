@@ -28,6 +28,25 @@ Acceptance continues to pin the source revision and rebuild the oracle in CI;
 behavioral differences are still blockers, but digest inequality alone is not
 parity evidence.
 
+Two rebuilds at the *same* path (Zig 0.17.1, darwin-arm64, 2026-12-26) also
+differ (`344a499d...` and `c1cd7936...`), and `--release=safe` builds differ
+too, so embedded export paths are not the cause. CI therefore proves
+reproducibility by behavior: it builds a second clean export and requires
+byte-identical `validate`, `ir` and `build` results from both binaries.
+Each run records both digests in its job summary.
+
+## Corpus pin
+
+`docs/oracle-corpus.sha256` lists the SHA-256 of all 607 pinned inputs:
+license, `build.zig.zon`, `content/`, `static/`, `themes/`, and the three
+fixture roots. `scripts/parity.py` refuses any other corpus. To move the pin,
+review the new Zig revision first, then run `scripts/parity.py --write-pin
+--corpus EXPORT` in a change separate from port edits.
+
+Source licenses: Zig Boris is MIT (`LICENSE`, digest in the pin file). Oliver
+1.3.1 carries its own `LICENSE` in the fetched package, as does its vendored
+Cooklang test corpus (`tests/cooklang/LICENSE`).
+
 ## Not the oracle
 
 ~/dev/boris/zig-out/bin/boris reports boris/0.9.0 and comes from the
@@ -39,7 +58,7 @@ the same revision (footer: Boris 2026.12.3), predating this clean export.
 ## Corpus inventory at b19bccc3
 
 - fixtures/content/valid: 8 files (multi-level hierarchy, nested/deep/page, satellite-child, trunk-root, empty-no-fm)
-- fixtures/content/invalid: 10 cases (file/dir units): cycle/, duplicate-id/, duplicate-key.md, invalid-page-ext-id.md, invalid-path-id.md, invalid-utf8.md, missing-parent.md, nested-mapping.md, self-parent.md, unclosed-frontmatter.md. No fixtures/manifest.json at this revision (one exists only on the benchmark branch). REPLACEMENT.md said nine suites from the local probe; inventory here counts 10 units. Reconcile grouping against pinned release tests before goldens.
+- fixtures/content/invalid: 10 cases (file/dir units): cycle/, duplicate-id/, duplicate-key.md, invalid-page-ext-id.md, invalid-path-id.md, invalid-utf8.md, missing-parent.md, nested-mapping.md, self-parent.md, unclosed-frontmatter.md. No fixtures/manifest.json at this revision (one exists only on the benchmark branch). REPLACEMENT.md said nine suites from the local probe. That count came from `fixtures/manifest.json`, which lists nine suites and omits one of the ten units on disk. The runner compares each unit separately, so grouping does not affect acceptance.
 - docs/contracts/fixtures/: valid, semantic-relations, wiki-heading-fragments, wiki-heading-missing, nostr-publication, publication-plan, cycles, self-parent, theme-site, head-metadata, theme-hooks, invalid-tags-trailing-comma (expand per-milestone)
 - test/fixtures/: valid-site, html, empty-page, utf8-bom, layouts, doctor-slice-1, doc-links, doc-links-missing, component-fail
 - repo content/: 27 pages smoke count per REPLACEMENT.md (validate exit 0)

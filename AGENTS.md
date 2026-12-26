@@ -3,7 +3,7 @@
 - Separate-repo Blood port of Zig Boris. Zig repo is oracle, not target:
   never edit ~/dev/boris from here except by explicit user order.
 - Definition of done: byte-identical dist/, IR JSON, diagnostics vs Zig
-  oracle on fixtures+content (scripts/oracle-diff.sh). Contracts in the
+  oracle on fixtures+content (scripts/parity.py). Contracts in the
   Zig repo docs/contracts are the spec until copied in (Phase 1).
 - Blood inner loop: blood test after edits. Finish gate once at end:
   blood check + blood lint (advice on external pkg/md is known) + blood build.
