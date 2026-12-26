@@ -50,10 +50,10 @@ Use the [replacement spec](REPLACEMENT.md) for oracle and cutover rules.
 
 **Goal:** Reproduce publication plans and evidence without accidental external writes.
 
-- **Match profiles, Pages and proof verification.** Compare normalized plans and proof packs. Tamper with a binding and require the same refusal as Zig.
-- **Port Standard.site.** Compare offline records, plans and verification. Test session handling, reconciliation and prune refusal against a controlled endpoint. Require TLS review before live use.
-- **Port Nostr commands.** Verify library feasibility early. Compare offline plans and signing with public test vectors. Exercise publish reports against a local relay only. Require dependency review.
+- **Match profiles, Pages and proof verification.** Compare normalized plans and proof packs. Tamper with a binding and require the same refusal as Zig. ✓ landed in #72
 - **Preserve optional adapters.** Match Textile and Cooklang fixtures and `recipe-scale`. Check recipe IR 0.4.0, including recipes with relations. Verify adapters remain opt-in and scaling does not rewrite inputs.
+
+> **Scope note (2026-12-26):** Standard.site and Nostr were explicitly retired from Blood — see #23 and #24. They are not required for M5 completion.
 
 ## M6: Support existing hosts
 
