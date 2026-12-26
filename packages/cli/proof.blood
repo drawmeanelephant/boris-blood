@@ -174,8 +174,14 @@ fn dims_bmp(bytes: [u8]) -> Option<Dims> {
     sanitize_dims(w, h)
 }
 
+/// `open_tag` stops before its `>`.
+fn svg_attribute(open_tag: str, name: str) -> Option<str> {
+    let bounds: HtmlTag = HtmlTag { name: "svg", closing: false, self_closing: false, end: open_tag.len() + 1 }
+    attribute_value(tag_attributes(open_tag, 0, bounds), name)
+}
+
 fn numeric_attr_value(tag: str, attr: str) -> Option<u64> {
-    let value: str = match attr_find(tag, attr) {
+    let value: str = match svg_attribute(tag, attr) {
         .Some(v) => v,
         .None => return .None,
     }
@@ -218,7 +224,7 @@ fn dims_svg(bytes: [u8]) -> Option<Dims> {
         },
         .None => {}
     }
-    let vb: str = match attr_find(open_tag, "viewBox") {
+    let vb: str = match svg_attribute(open_tag, "viewbox") {
         .Some(v) => v,
         .None => return .None,
     }
@@ -509,30 +515,22 @@ fn duplicate_id_findings(page: HtmlPage) -> Vec<Finding> {
         .None => 999999999,
     }
     let occs: Vec<IdOcc> = []
-    loop (at: u64 = 0) {
-        if at >= bs.len { break }
-        let open: u64 = match find_sub(bs, at, "<") {
-            .Some(v) => v,
-            .None => break,
-        }
-        let gt: u64 = match tag_end_of(bs, open) {
-            .Some(v) => v,
-            .None => break,
-        }
-        let tag: str = html[open..gt + 1]
-        if !is_closing(tag) {
-            match attr_find(tag, "id") {
-                .Some(idv) => {
-                    if !idv.is_empty() {
-                        let (line, col) = line_col_of(bs, open)
-                        let owner: str = if open >= body_at && open < body_at + body_html.len() { "content" } else { "theme" }
-                        occs.push(IdOcc { value: idv, line: line, col: col, owner: owner })
+    let at: u64 = next_open_angle(bs, 0)
+    while at < bs.len {
+        let next: u64 = at + 1
+        if scan_tag(bs, at) is .Tag(tag) {
+            next = tag.end
+            if !tag.closing {
+                if attribute_value(tag_attributes(bs, at, tag), "id") is .Some(id) {
+                    if !id.is_empty() {
+                        let (line, col) = line_col_of(bs, at)
+                        let owner: str = if at >= body_at && at < body_at + body_html.len() { "content" } else { "theme" }
+                        occs.push(IdOcc { value: id, line: line, col: col, owner: owner })
                     }
                 }
-                .None => {}
             }
         }
-        continue(gt + 1)
+        at = next_open_angle(bs, next)
     }
     occs.sort_by(|a: IdOcc, b: IdOcc| -> Ordering {
         let c1: Ordering = boris.core.cmp_str(a.value, b.value)

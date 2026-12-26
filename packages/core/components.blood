@@ -1,0 +1,495 @@
+/// `<Aside>` and `<Details>` components: a constrained tag grammar recognized
+/// outside fenced code and inline code, not general HTML or MDX.
+namespace boris.core
+
+const MAX_COMPONENT_ID_BYTES: u64 = 64
+const MAX_DETAILS_SUMMARY_BYTES: u64 = 256
+const COMPONENT_HINT: str = "Use only <Aside kind=\"…\" id=\"…\"> with allowlisted kind/id, outside fenced code"
+
+pub enum SegmentKind {
+    Markdown
+    Aside { kind: str, id: str }
+    Details { summary: str, id: str, open: bool }
+}
+
+/// A slice of the page body. For a component this is the text between its
+/// tags.
+pub struct Segment {
+    pub kind: SegmentKind
+    pub body: ByteSpan
+}
+
+pub struct ComponentScan {
+    pub segments: Vec<Segment>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+struct OpenComponent {
+    name: str
+    kind: SegmentKind
+    tag_start: u64
+    body_start: u64
+}
+
+struct Attribute {
+    key: str
+    value: str
+}
+
+fn is_blank_byte(b: u8) -> bool {
+    b == 32 || b == 9
+}
+
+fn is_component_name_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45
+}
+
+fn component_name_end(bs: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < bs.len() && is_component_name_byte(bs[at]) { at += 1 }
+    at
+}
+
+fn skip_blanks(bs: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < bs.len() && is_blank_byte(bs[at]) { at += 1 }
+    at
+}
+
+fn valid_component_id(id: str) -> bool {
+    let bs: [u8] = id
+    if bs.len() == 0 || bs.len() > MAX_COMPONENT_ID_BYTES || bs[0] == 95 || bs[0] == 45 { return false }
+    component_name_end(bs, 0) == bs.len()
+}
+
+fn valid_aside_kind(kind: str) -> bool {
+    kind == "note" || kind == "tip" || kind == "info" || kind == "warning" || kind == "danger"
+}
+
+/// Reads one `key="value"` attribute and returns it with the next offset, or
+/// the message for the author.
+fn read_attribute(text: str, from: u64) -> Result<(Attribute, u64), str> {
+    let malformed: str = "malformed component attribute (quoted values only)"
+    let bs: [u8] = text
+    let key_end: u64 = component_name_end(bs, from)
+    if key_end == from { return .Err(malformed) }
+    let at: u64 = skip_blanks(bs, key_end)
+    if at >= bs.len() || bs[at] != 61 { return .Err(malformed) }
+    at = skip_blanks(bs, at + 1)
+    if at >= bs.len() || bs[at] != 34 { return .Err(malformed) }
+    let value_start: u64 = at + 1
+    at = value_start
+    while at < bs.len() && bs[at] != 34 { at += 1 }
+    if at >= bs.len() { return .Err("unterminated quote in component attribute") }
+    .Ok((Attribute { key: text[from..key_end].clone(), value: text[value_start..at].clone() }, at + 1))
+}
+
+fn parse_aside_attributes(text: str) -> Result<SegmentKind, str> {
+    let kind: Option<str> = .None
+    let id: Option<str> = .None
+    let at: u64 = skip_blanks(text, 0)
+    while at < text.len() {
+        let (attribute, next) = match read_attribute(text, at) {
+            .Ok(value) => value,
+            .Err(message) => return .Err(message),
+        }
+        if attribute.key == "kind" || attribute.key == "type" {
+            if kind.is_some() { return .Err("duplicate component attribute") }
+            if !valid_aside_kind(attribute.value) {
+                return .Err("invalid Aside kind (allowlist: note, tip, info, warning, danger)")
+            }
+            kind = .Some(attribute.value.clone())
+        } else if attribute.key == "id" {
+            if id.is_some() { return .Err("duplicate component attribute") }
+            if !valid_component_id(attribute.value) {
+                return .Err("invalid component id (must match [A-Za-z0-9][A-Za-z0-9_-]* length 1..64)")
+            }
+            id = .Some(attribute.value.clone())
+        } else {
+            return .Err("unknown component attribute")
+        }
+        at = skip_blanks(text, next)
+    }
+    .Ok(.Aside { kind: kind ?? "note", id: id ?? "" })
+}
+
+fn parse_details_attributes(text: str) -> Result<SegmentKind, str> {
+    let summary: Option<str> = .None
+    let id: Option<str> = .None
+    let open: bool = false
+    let at: u64 = skip_blanks(text, 0)
+    while at < text.len() {
+        let (attribute, next) = match read_attribute(text, at) {
+            .Ok(value) => value,
+            .Err(message) => return .Err(message),
+        }
+        if attribute.key == "summary" {
+            if summary.is_some() { return .Err("duplicate component attribute") }
+            if attribute.value.is_empty() || attribute.value.len() > MAX_DETAILS_SUMMARY_BYTES {
+                return .Err("invalid Details summary (required plain text, length 1..256 bytes)")
+            }
+            summary = .Some(attribute.value.clone())
+        } else if attribute.key == "id" {
+            if id.is_some() { return .Err("duplicate component attribute") }
+            if !valid_component_id(attribute.value) {
+                return .Err("invalid component id (must match [A-Za-z0-9][A-Za-z0-9_-]* length 1..64)")
+            }
+            id = .Some(attribute.value.clone())
+        } else if attribute.key == "open" {
+            if open { return .Err("duplicate component attribute") }
+            if attribute.value != "true" {
+                return .Err("invalid Details open attribute (only open=\"true\" is accepted)")
+            }
+            open = true
+        } else {
+            return .Err("unknown component attribute")
+        }
+        at = skip_blanks(text, next)
+    }
+    match summary {
+        .Some(value) => .Ok(.Details { summary: value, id: id ?? "", open: open }),
+        .None => .Err("invalid Details summary (required plain text, length 1..256 bytes)"),
+    }
+}
+
+/// A close tag must be alone on its line. Returns its name and line end.
+fn close_tag_at(bs: [u8], line_start: u64) -> Option<(str, u64)> {
+    let at: u64 = skip_blanks(bs, line_start)
+    let name: str = if bytes_match(bs, at, "</Aside>") {
+        "Aside"
+    } else if bytes_match(bs, at, "</Details>") {
+        "Details"
+    } else {
+        return .None
+    }
+    let end: u64 = at + name.len() + 3
+    while end < bs.len() && (is_blank_byte(bs[end]) || bs[end] == 13) { end += 1 }
+    if end < bs.len() && bs[end] != 10 { return .None }
+    .Some((name, end))
+}
+
+/// Offset of the `>` that ends an open tag on the same line.
+fn open_tag_end(bs: [u8], from: u64) -> Option<u64> {
+    let at: u64 = from
+    let quoted: bool = false
+    while at < bs.len() && bs[at] != 10 && bs[at] != 13 {
+        if bs[at] == 34 { quoted = !quoted }
+        if !quoted && bs[at] == 62 { return .Some(at) }
+        if !quoted && bs[at] == 60 { return .None }
+        at += 1
+    }
+    .None
+}
+
+fn tag_name_boundary(bs: [u8], at: u64) -> bool {
+    at >= bs.len() || is_blank_byte(bs[at]) || bs[at] == 47 || bs[at] == 62 || bs[at] == 10 || bs[at] == 13
+}
+
+fn push_markdown_segment(mut segments: Vec<Segment>, start: u64, end: u64) {
+    if start < end { segments.push(Segment { kind: .Markdown, body: ByteSpan { start: start, end: end } }) }
+}
+
+fn component_diagnostic(body: str, path: str, line_base: u64, offset: u64, name: str, message: str) -> Diagnostic {
+    let (line, col) = line_col(body, offset, line_base)
+    make_diag(path, "ECOMPONENT", line, col, "${name}: ${message}", COMPONENT_HINT)
+}
+
+pub fn scan_components(body: str, path: str, line_base: u64) -> ComponentScan {
+    let bs: [u8] = body
+    let segments: Vec<Segment> = []
+    let diagnostics: Vec<Diagnostic> = []
+    let open: Option<OpenComponent> = .None
+    let scanner: CodeScanner = CodeScanner.new()
+    let markdown_start: u64 = 0
+    let last_tag: u64 = 0
+    let at: u64 = 0
+    while at < bs.len() {
+        if scanner.skip_code(body, at) is .Some(next) {
+            at = next
+            continue
+        }
+        if open is .Some(component) && at_line_start(bs, at) {
+            if close_tag_at(bs, at) is .Some((name, end)) {
+                if name != component.name {
+                    // The contract locates this error at the preceding component tag.
+                    diagnostics.push(component_diagnostic(body, path, line_base, last_tag, name, "cross-nested component close tag is not supported"))
+                    at = end
+                    continue
+                }
+                push_markdown_segment(mut segments, markdown_start, component.tag_start)
+                segments.push(Segment {
+                    kind: component.kind.clone(), body: ByteSpan { start: component.body_start, end: at },
+                })
+                open = .None
+                at = if end < bs.len() { end + 1 } else { end }
+                markdown_start = at
+                continue
+            }
+        }
+        if bs[at] != 60 || at + 1 >= bs.len() || bs[at + 1] < 65 || bs[at + 1] > 90 {
+            at += 1
+            continue
+        }
+        let name_end: u64 = component_name_end(bs, at + 1)
+        if !tag_name_boundary(bs, name_end) {
+            at += 1
+            continue
+        }
+        last_tag = at
+        let name: str = body[at + 1..name_end].clone()
+        let tag_end: u64 = match open_tag_end(bs, name_end) {
+            .Some(value) => value,
+            .None => {
+                diagnostics.push(component_diagnostic(body, path, line_base, at, name, "component open tag is missing closing '>'"))
+                at += 1
+                continue
+            }
+        }
+        if name != "Aside" && name != "Details" {
+            diagnostics.push(component_diagnostic(body, path, line_base, at, name, "unregistered component tag"))
+        } else if open.is_some() {
+            diagnostics.push(component_diagnostic(body, path, line_base, at, name, "nested or cross-nested component is not supported"))
+        } else {
+            let attributes: str = body[name_end..tag_end].clone()
+            let parsed: Result<SegmentKind, str> = if name == "Aside" {
+                parse_aside_attributes(attributes)
+            } else {
+                parse_details_attributes(attributes)
+            }
+            match parsed {
+                .Ok(kind) => {
+                    open = .Some(OpenComponent { name: name, kind: kind, tag_start: at, body_start: tag_end + 1 })
+                }
+                .Err(message) => diagnostics.push(component_diagnostic(body, path, line_base, at, name, message)),
+            }
+        }
+        at = tag_end + 1
+    }
+    if open is .Some(component) {
+        diagnostics.push(component_diagnostic(body, path, line_base, component.tag_start, component.name,
+            "unterminated ${component.name} (missing line-start </${component.name}>)"))
+    }
+    push_markdown_segment(mut segments, markdown_start, bs.len())
+    ComponentScan { segments: segments, diagnostics: diagnostics }
+}
+
+/// Where a run of segment text came from in the page body.
+@derive(Copy)
+pub struct TextRun {
+    pub start: u64
+    pub body: ByteSpan
+}
+
+/// A segment's text after footnote definitions have moved next to their
+/// references. Unmoved segments have one run.
+pub struct SegmentText {
+    pub kind: SegmentKind
+    pub text: str
+    pub runs: Vec<TextRun>
+}
+
+struct FootnoteDefinition {
+    label: str
+    span: ByteSpan
+}
+
+struct FootnoteUse {
+    refs: Set<str>
+    definitions: Vec<FootnoteDefinition>
+}
+
+struct FootnoteMove {
+    from: u64
+    to: u64
+    span: ByteSpan
+}
+
+/// Label end when `[^label]` starts at `at`.
+fn footnote_label_end(bs: [u8], at: u64, end: u64) -> Option<u64> {
+    if at + 2 >= end || bs[at] != 91 || bs[at + 1] != 94 { return .None }
+    let cursor: u64 = at + 2
+    while cursor < end && bs[cursor] != 93 && bs[cursor] != 91 && !is_blank_byte(bs[cursor]) { cursor += 1 }
+    if cursor >= end || bs[cursor] != 93 || cursor == at + 2 { return .None }
+    .Some(cursor)
+}
+
+fn collect_footnote_refs(text: str, from: u64, end: u64, mut refs: Set<str>) {
+    let bs: [u8] = text
+    let at: u64 = from
+    while at < end {
+        if bs[at] == 96 {
+            let line: [u8] = bs[0..end]
+            at = match inline_code_end(line, at) {
+                .Some(close) => close,
+                .None => at + backtick_run(line, at),
+            }
+            continue
+        }
+        at = match footnote_label_end(bs, at, end) {
+            .Some(label_end) => {
+                refs.insert(text[at + 2..label_end].clone())
+                label_end + 1
+            }
+            .None => at + 1,
+        }
+    }
+}
+
+fn definition_end(text: str, from: u64) -> u64 {
+    let bs: [u8] = text
+    let end: u64 = from
+    while end < bs.len() && is_blank_byte(bs[end]) && fence_at(text, end).is_none() { end = line_end(bs, end) }
+    end
+}
+
+fn find_footnotes(text: str) -> FootnoteUse {
+    let bs: [u8] = text
+    let found: FootnoteUse = FootnoteUse { refs: Set.new<str>(), definitions: [] }
+    let fence: Option<Fence> = .None
+    let at: u64 = 0
+    while at < bs.len() {
+        let next: u64 = line_end(bs, at)
+        let content_end: u64 = if bs[next - 1] == 10 { next - 1 } else { next }
+        let marker: Option<Fence> = fence_at(text, at)
+        if fence is .Some(opener) {
+            if marker is .Some(closer) {
+                if closer.ch == opener.ch && closer.run >= opener.run { fence = .None }
+            }
+        } else if marker.is_some() {
+            fence = marker
+        } else {
+            let label_start: u64 = at
+            while label_start < content_end && label_start < at + 3 && bs[label_start] == 32 { label_start += 1 }
+            let label_end: Option<u64> = footnote_label_end(bs, label_start, content_end)
+            if label_end is .Some(close) && close + 1 < content_end && bs[close + 1] == 58 {
+                let end: u64 = definition_end(text, next)
+                found.definitions.push(FootnoteDefinition {
+                    label: text[label_start + 2..close].clone(), span: ByteSpan { start: at, end: end },
+                })
+                collect_footnote_refs(text, close + 1, content_end, mut found.refs)
+                at = end
+                continue
+            }
+            collect_footnote_refs(text, at, content_end, mut found.refs)
+        }
+        at = next
+    }
+    found
+}
+
+fn plan_footnote_moves(uses: Vec<FootnoteUse>) -> Vec<FootnoteMove> {
+    let moves: Vec<FootnoteMove> = []
+    for from in 0..uses.len() {
+        for definition in uses[from].definitions.view_of() {
+            if uses[from].refs.contains(definition.label) { continue }
+            for to in 0..uses.len() {
+                if uses[to].refs.contains(definition.label) {
+                    moves.push(FootnoteMove { from: from, to: to, span: definition.span })
+                    break
+                }
+            }
+        }
+    }
+    moves
+}
+
+fn trim_leading_newlines(body: str, span: ByteSpan) -> ByteSpan {
+    let bs: [u8] = body
+    let start: u64 = span.start
+    while start < span.end && bs[start] == 10 { start += 1 }
+    ByteSpan { start: start, end: span.end }
+}
+
+fn append_run(mut out: std.bytes.Bytes, mut runs: Vec<TextRun>, body: str, span: ByteSpan) {
+    runs.push(TextRun { start: out.len(), body: span })
+    out.push_str(body[span.start..span.end])
+}
+
+/// Drops trailing newlines from the text and from the runs that cover them.
+fn trim_trailing_newlines(mut out: std.bytes.Bytes, mut runs: Vec<TextRun>) {
+    let end: u64 = out.len()
+    while end > 0 && out.view_of()[end - 1] == 10 { end -= 1 }
+    out.truncate(end)
+    while runs.len() > 0 && runs[runs.len() - 1].start >= end { runs.truncate(runs.len() - 1) }
+    if runs.len() > 0 {
+        let last: u64 = runs.len() - 1
+        runs[last].body.end = runs[last].body.start + end - runs[last].start
+    }
+}
+
+fn rebuild_segment(body: str, segments: Vec<Segment>, moves: Vec<FootnoteMove>, index: u64) -> SegmentText {
+    let base: ByteSpan = segments[index].body
+    let receives: bool = false
+    let kept: Vec<ByteSpan> = []
+    let cursor: u64 = base.start
+    for move_ in moves.view_of() {
+        if move_.to == index { receives = true }
+        if move_.from != index { continue }
+        if cursor < base.start + move_.span.start {
+            kept.push(ByteSpan { start: cursor, end: base.start + move_.span.start })
+        }
+        cursor = base.start + move_.span.end
+    }
+    if cursor < base.end { kept.push(ByteSpan { start: cursor, end: base.end }) }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let runs: Vec<TextRun> = []
+    for span in kept.view_of() {
+        append_run(mut out, mut runs, body, if receives && out.is_empty() { trim_leading_newlines(body, span) } else { span })
+    }
+    for move_ in moves.view_of() {
+        if move_.to != index { continue }
+        trim_trailing_newlines(mut out, mut runs)
+        out.push_str("\n\n")
+        let origin: u64 = segments[move_.from].body.start
+        append_run(mut out, mut runs, body,
+            ByteSpan { start: origin + move_.span.start, end: origin + move_.span.end })
+    }
+    SegmentText { kind: .Markdown, text: out.into_str_lossy(), runs: runs }
+}
+
+/// Markdown segments render separately, so a component between a footnote
+/// reference and its definition would break the pair. Each such definition
+/// moves to the first segment that references it.
+pub fn segment_texts(body: str, segments: Vec<Segment>) -> Vec<SegmentText> {
+    let uses: Vec<FootnoteUse> = []
+    for segment in segments.view_of() {
+        uses.push(if segment.kind is .Markdown {
+            find_footnotes(body[segment.body.start..segment.body.end])
+        } else {
+            FootnoteUse { refs: Set.new<str>(), definitions: [] }
+        })
+    }
+    let moves: Vec<FootnoteMove> = plan_footnote_moves(uses)
+    let texts: Vec<SegmentText> = []
+    for index in 0..segments.len() {
+        let touched: bool = false
+        for move_ in moves.view_of() {
+            if move_.from == index || move_.to == index { touched = true }
+        }
+        texts.push(if touched {
+            rebuild_segment(body, segments, moves, index)
+        } else {
+            SegmentText {
+                kind: segments[index].kind.clone(),
+                text: body[segments[index].body.start..segments[index].body.end].clone(),
+                runs: [TextRun { start: 0, body: segments[index].body }],
+            }
+        })
+    }
+    texts
+}
+
+/// Maps a span of segment text to the page body when one run covers it.
+pub fn SegmentText.body_span(segment: SegmentText, span: ByteSpan) -> Option<ByteSpan> {
+    for run in segment.runs.view_of() {
+        let length: u64 = run.body.end - run.body.start
+        if span.start >= run.start && span.end <= run.start + length {
+            return .Some(ByteSpan {
+                start: run.body.start + span.start - run.start,
+                end: run.body.start + span.end - run.start,
+            })
+        }
+    }
+    .None
+}

@@ -163,7 +163,19 @@ fn cycle_message(members: Vec<str>) -> str {
     "parent cycle involving $joined"
 }
 
+/// Components are part of the IR contract, so IR and check runs report their
+/// errors with every other content error.
 pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
+    compile_sources(inputs, true)
+}
+
+/// HTML runs report component errors when the page that holds them renders,
+/// after includes have been expanded.
+pub fn compile_for_html(inputs: Vec<SourceInput>) -> Compiled {
+    compile_sources(inputs, false)
+}
+
+fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled {
     let sorted: Vec<SourceInput> = copy_sources(inputs)
     sorted.sort_by(|a: SourceInput, b: SourceInput| -> Ordering { cmp_str(a.path, b.path) })
 
@@ -250,6 +262,13 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
             }
         }
         parsed_count += 1
+        let body_offset: u64 = text.len() - fm.body.len()
+        let body_line_base: u64 = line_base_before(text, body_offset)
+        if check_components {
+            for found in scan_components(fm.body, disc.source_path, body_line_base).diagnostics.view_of() {
+                diagnostics.push(found.clone())
+            }
+        }
         let id: str = match fm.id.clone() {
             .Some(v) => v,
             .None => disc.derived_id.clone(),
@@ -271,8 +290,6 @@ pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
         }
         claimed_ids.push(id.clone())
         claimed_paths.push(disc.source_path.clone())
-        let body_offset: u64 = text.len() - fm.body.len()
-        let body_line_base: u64 = line_base_before(text, body_offset)
         pages.push(Page {
             id: id, source_path: disc.source_path.clone(),
             parent: fm.parent.clone(), parent_index: .None,

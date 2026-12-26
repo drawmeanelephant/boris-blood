@@ -1,0 +1,935 @@
+/// Markdown inline structure for one leaf block: code spans and raw HTML are
+/// found first, then brackets resolve to links, and delimiter runs pair last.
+namespace boris.markdown
+
+const MAX_LABEL_CHARACTERS: u64 = 999
+const MAX_LINK_SCAN: u64 = 2048
+const MAX_DESTINATION_DEPTH: u64 = 32
+
+struct Bracketed {
+    span: Span
+    children: Vec<InlineItem>
+    image: bool
+    href: Vec<u8>
+    title: Option<Vec<u8>>
+    destination: Option<Span>
+}
+
+enum InlineItem {
+    Text(Span)
+    /// Index into the block's delimiter runs.
+    Delimiter(u64)
+    Break { hard: bool, span: Span }
+    Code { content: Vec<u8>, span: Span }
+    Bracket { ch: u8, span: Span }
+    Link(Bracketed)
+    Autolink { content: Span, email: bool, span: Span }
+    RawHtml(Span)
+    Footnote { label: Span, span: Span }
+}
+
+/// A run of `*`, `_`, or `~~`. Matching consumes openers from the back and
+/// closers from the front; `opens` lists the matched pairs, innermost first.
+struct DelimiterRun {
+    ch: u8
+    span: Span
+    front_used: u64
+    back_used: u64
+    can_open: bool
+    can_close: bool
+    opens: Vec<DelimiterKind>
+    closes: u64
+}
+
+@derive(Copy, Eq)
+enum DelimiterKind { Emphasis, Strong, Deleted }
+
+@derive(Copy)
+struct Construct {
+    span: Span
+    /// Set for code spans; raw HTML has no inner content.
+    code: Option<Span>
+}
+
+fn DelimiterRun.left(r: DelimiterRun) -> u64 {
+    r.span.end - r.span.start - r.front_used - r.back_used
+}
+
+fn InlineItem.span(item: InlineItem, runs: Vec<DelimiterRun>) -> Span {
+    match item {
+        .Text(span) => span,
+        .Delimiter(run) => runs[run].span,
+        .Break { span, .. } => span,
+        .Code { span, .. } => span,
+        .Bracket { span, .. } => span,
+        .Link(link) => link.span,
+        .Autolink { span, .. } => span,
+        .RawHtml(span) => span,
+        .Footnote { span, .. } => span,
+    }
+}
+
+fn line_index(lines: [TextLine], at: u64) -> u64 {
+    let low: u64 = 0
+    let high: u64 = lines.len()
+    while low + 1 < high {
+        let mid: u64 = low + (high - low) / 2
+        if lines[mid].start <= at { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// Source bytes of `span` without the container markers between lines.
+fn logical_bytes(src: [u8], lines: [TextLine], span: Span) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let start: u64 = span.start
+    let i: u64 = line_index(lines, span.start)
+    while i + 1 < lines.len() && lines[i].end < span.end {
+        out.push_bytes(src[start..lines[i].next])
+        start = lines[i + 1].start
+        i += 1
+    }
+    if start < span.end { out.push_bytes(src[start..span.end]) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn resolved_title(src: [u8], lines: [TextLine], title: Option<Span>) -> Option<Vec<u8>> {
+    match title {
+        .Some(span) => .Some(resolve_escapes(logical_bytes(src, lines, span))),
+        .None => .None,
+    }
+}
+
+fn next_line_start(lines: [TextLine], at: u64) -> u64 {
+    lines[line_index(lines, at) + 1].start
+}
+
+fn is_label_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+/// Label characters are counted by code point; a CRLF counts as two.
+fn next_label_character(src: [u8], lines: [TextLine], at: u64) -> u64 {
+    if src[at] == 13 && at + 1 < src.len() && src[at + 1] == 10 { return at + 1 }
+    if src[at] == 13 || src[at] == 10 { return next_line_start(lines, at) }
+    at + utf8_len(src[at])
+}
+
+/// Returns the content of the `[label]` opening at `at`.
+fn link_label(src: [u8], lines: [TextLine], at: u64, end: u64) -> Option<Span> {
+    if at >= end || src[at] != 91 { return .None }
+    let cursor: u64 = at + 1
+    let has_text: bool = false
+    let count: u64 = 0
+    while cursor < end {
+        let b: u8 = src[cursor]
+        if (b == 93 || b == 91) && !is_escaped(src, cursor) {
+            if b == 91 || !has_text { return .None }
+            return .Some(Span { start: at + 1, end: cursor })
+        }
+        if !is_label_space(b) { has_text = true }
+        count += 1
+        if count > MAX_LABEL_CHARACTERS { return .None }
+        cursor = next_label_character(src, lines, cursor)
+    }
+    .None
+}
+
+/// Case-folds and collapses whitespace. `.None` means the label is too long to
+/// be defined, so nested unmatched brackets stay cheap to reject.
+fn normalized_label(src: [u8], lines: [TextLine], label: Span, limit: u64) -> Option<Vec<u8>> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let pending_space: bool = false
+    let count: u64 = 0
+    let at: u64 = label.start
+    while at < label.end {
+        if is_label_space(src[at]) {
+            pending_space = out.len() > 0
+        } else {
+            if pending_space { out.push_byte(32) }
+            pending_space = false
+            push_case_folded(mut out, code_point(src, at))
+            if out.len() > limit { return .None }
+        }
+        count += 1
+        if count > MAX_LABEL_CHARACTERS { return .None }
+        at = next_label_character(src, lines, at)
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Skips spaces and at most one line ending.
+fn skip_link_space(src: [u8], lines: [TextLine], start: u64, end: u64) -> Option<u64> {
+    let at: u64 = start
+    let seen_break: bool = false
+    while at < end {
+        if src[at] == 32 || src[at] == 9 {
+            at += 1
+        } else if src[at] == 10 || src[at] == 13 {
+            if seen_break { return .None }
+            seen_break = true
+            at = next_line_start(lines, at)
+        } else {
+            break
+        }
+    }
+    .Some(at)
+}
+
+fn bare_destination(src: [u8], start: u64, end: u64) -> Option<u64> {
+    let at: u64 = start
+    let depth: u64 = 0
+    while at < end {
+        if at - start > MAX_LINK_SCAN { return .None }
+        let b: u8 = src[at]
+        if b <= 32 || b == 127 { break }
+        if b == 92 && at + 1 < end && is_ascii_punct(src[at + 1]) {
+            at += 2
+            continue
+        }
+        if b == 40 {
+            depth += 1
+            if depth > MAX_DESTINATION_DEPTH { return .None }
+        } else if b == 41 {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        at += 1
+    }
+    if at == start || depth != 0 { return .None }
+    .Some(at)
+}
+
+fn angle_destination(src: [u8], start: u64, end: u64) -> Option<u64> {
+    for at in start..end {
+        let b: u8 = src[at]
+        if at - start > MAX_LINK_SCAN || b == 10 || b == 13 { return .None }
+        if (b == 60 || b == 62) && !is_escaped(src, at) {
+            return if b == 62 { .Some(at) } else { .None }
+        }
+    }
+    .None
+}
+
+/// Returns the content of a quoted title; its closer sits at `end`.
+fn link_title(src: [u8], lines: [TextLine], start: u64, end: u64) -> Option<Span> {
+    if start >= end || (src[start] != 34 && src[start] != 39 && src[start] != 40) { return .None }
+    let close: u8 = if src[start] == 40 { 41 } else { src[start] }
+    let at: u64 = start + 1
+    let scanned: u64 = 1
+    while at < end {
+        if scanned > MAX_LINK_SCAN { return .None }
+        let b: u8 = src[at]
+        if b == 10 || b == 13 {
+            scanned += line_ending_len(src, at)
+            at = next_line_start(lines, at)
+            continue
+        }
+        if b == 92 && at + 1 < end && is_ascii_punct(src[at + 1]) {
+            at += 2
+            scanned += 2
+            continue
+        }
+        if b == close { return .Some(Span { start: start + 1, end: at }) }
+        at += 1
+        scanned += 1
+    }
+    .None
+}
+
+struct LinkTail {
+    end: u64
+    dest: Span
+    title: Option<Span>
+}
+
+/// Parses `(destination "title")` opening at `at`.
+fn link_tail(src: [u8], lines: [TextLine], at: u64, end: u64) -> Option<LinkTail> {
+    let cursor: u64 = match skip_link_space(src, lines, at + 1, end) { .Some(value) => value, .None => return .None }
+    let dest: Span = Span { start: at + 1, end: at + 1 }
+    if cursor < end && src[cursor] == 60 {
+        let close: u64 = match angle_destination(src, cursor + 1, end) { .Some(value) => value, .None => return .None }
+        dest = Span { start: cursor + 1, end: close }
+        cursor = close + 1
+    } else {
+        match bare_destination(src, cursor, end) {
+            .Some(close) => {
+                dest = Span { start: cursor, end: close }
+                cursor = close
+            }
+            .None => {},
+        }
+    }
+    cursor = match skip_link_space(src, lines, cursor, end) { .Some(value) => value, .None => return .None }
+    let title: Option<Span> = .None
+    if cursor < end && (src[cursor] == 34 || src[cursor] == 39 || src[cursor] == 40) {
+        title = link_title(src, lines, cursor, end)
+        match title {
+            .Some(span) => { cursor = span.end + 1 }
+            .None => return .None,
+        }
+        cursor = match skip_link_space(src, lines, cursor, end) { .Some(value) => value, .None => return .None }
+    }
+    if cursor >= end || src[cursor] != 41 { return .None }
+    .Some(LinkTail { end: cursor + 1, dest: dest, title: title })
+}
+
+fn skip_tag_space(src: [u8], start: u64, end: u64) -> Option<u64> {
+    let at: u64 = start
+    let breaks: u64 = 0
+    while at < end {
+        let len: u64 = line_ending_len(src, at)
+        if len > 0 {
+            breaks += 1
+            if breaks > 1 { return .None }
+            at += len
+        } else if src[at] == 32 || src[at] == 9 {
+            at += 1
+        } else {
+            break
+        }
+    }
+    .Some(at)
+}
+
+fn span_through(src: [u8], start: u64, from: u64, end: u64, closer: str) -> Option<Span> {
+    for at in from..end {
+        if starts_at(src, at, end, closer) { return .Some(Span { start: start, end: at + closer.len() }) }
+    }
+    .None
+}
+
+/// Raw inline HTML opening at `at`: a tag, comment, instruction, or CDATA.
+fn html_tag(src: [u8], at: u64, end: u64) -> Option<Span> {
+    if at + 2 > end { return .None }
+    let next: u8 = src[at + 1]
+    if starts_at(src, at, end, "<!--") {
+        if starts_at(src, at, end, "<!-->") { return .Some(Span { start: at, end: at + 5 }) }
+        if starts_at(src, at, end, "<!--->") { return .Some(Span { start: at, end: at + 6 }) }
+        return span_through(src, at, at + 4, end, "-->")
+    }
+    if next == 63 { return span_through(src, at, at + 2, end, "?>") }
+    if starts_at(src, at, end, "<![CDATA[") { return span_through(src, at, at + 9, end, "]]>") }
+    if next == 33 {
+        if at + 3 > end || !is_letter(src[at + 2]) { return .None }
+        return span_through(src, at, at + 3, end, ">")
+    }
+    if next == 47 {
+        let cursor: u64 = at + 2
+        if cursor >= end || !is_letter(src[cursor]) { return .None }
+        while cursor < end && is_name_byte(src[cursor]) { cursor += 1 }
+        cursor = match skip_tag_space(src, cursor, end) { .Some(value) => value, .None => return .None }
+        if cursor >= end || src[cursor] != 62 { return .None }
+        return .Some(Span { start: at, end: cursor + 1 })
+    }
+    open_tag(src, at, end)
+}
+
+fn is_unquoted_value_byte(b: u8) -> bool {
+    b != 32 && b != 9 && b != 10 && b != 13 && b != 34 && b != 39 && b != 61 && b != 60 && b != 62 && b != 96
+}
+
+fn open_tag(src: [u8], at: u64, end: u64) -> Option<Span> {
+    let cursor: u64 = at + 1
+    if cursor >= end || !is_letter(src[cursor]) { return .None }
+    while cursor < end && is_name_byte(src[cursor]) { cursor += 1 }
+    loop {
+        let name: u64 = match skip_tag_space(src, cursor, end) { .Some(value) => value, .None => return .None }
+        if name >= end { return .None }
+        if src[name] == 62 { return .Some(Span { start: at, end: name + 1 }) }
+        if src[name] == 47 {
+            return if starts_at(src, name, end, "/>") { .Some(Span { start: at, end: name + 2 }) } else { .None }
+        }
+        if name == cursor || !(is_letter(src[name]) || src[name] == 95 || src[name] == 58) { return .None }
+        cursor = name + 1
+        while cursor < end && (is_name_byte(src[cursor]) || src[cursor] == 95 || src[cursor] == 46 || src[cursor] == 58) {
+            cursor += 1
+        }
+        let equals: u64 = match skip_tag_space(src, cursor, end) { .Some(value) => value, .None => return .None }
+        if equals >= end || src[equals] != 61 { continue }
+        let value: u64 = match skip_tag_space(src, equals + 1, end) { .Some(found) => found, .None => return .None }
+        if value >= end { return .None }
+        let quote: u8 = src[value]
+        cursor = value
+        if quote == 34 || quote == 39 {
+            cursor += 1
+            while cursor < end && src[cursor] != quote { cursor += 1 }
+            if cursor >= end { return .None }
+            cursor += 1
+        } else {
+            while cursor < end && is_unquoted_value_byte(src[cursor]) { cursor += 1 }
+            if cursor == value { return .None }
+        }
+    }
+}
+
+fn backtick_run_end(src: [u8], start: u64, end: u64) -> u64 {
+    let at: u64 = start
+    while at < end && src[at] == 96 { at += 1 }
+    at
+}
+
+fn code_spans(src: [u8], start: u64, end: u64) -> Vec<Construct> {
+    let out: Vec<Construct> = []
+    let at: u64 = start
+    while at < end {
+        if src[at] != 96 || is_escaped(src, at) || (at > start && src[at - 1] == 96) {
+            at += 1
+            continue
+        }
+        let content: u64 = backtick_run_end(src, at, end)
+        let close: u64 = content
+        while close < end {
+            if src[close] != 96 {
+                close += 1
+                continue
+            }
+            let run_end: u64 = backtick_run_end(src, close, end)
+            if run_end - close == content - at { break }
+            close = run_end
+        }
+        if close < end {
+            let span: Span = Span { start: at, end: close + content - at }
+            out.push(Construct { span: span, code: .Some(Span { start: content, end: close }) })
+            at = span.end
+        } else {
+            at = content
+        }
+    }
+    out
+}
+
+/// Code spans and raw HTML in source order; where they overlap, the earlier
+/// opener wins.
+fn find_constructs(src: [u8], start: u64, end: u64) -> Vec<Construct> {
+    let codes: Vec<Construct> = code_spans(src, start, end)
+    let out: Vec<Construct> = []
+    let next_code: u64 = 0
+    let last_end: u64 = 0
+    let at: u64 = start
+    while at < end {
+        if src[at] != 60 || is_escaped(src, at) {
+            at += 1
+            continue
+        }
+        match html_tag(src, at, end) {
+            .Some(span) => {
+                while next_code < codes.len() && codes[next_code].span.start < span.start {
+                    if codes[next_code].span.start >= last_end {
+                        out.push(codes[next_code])
+                        last_end = codes[next_code].span.end
+                    }
+                    next_code += 1
+                }
+                if span.start >= last_end {
+                    out.push(Construct { span: span, code: .None })
+                    last_end = span.end
+                }
+                at = span.end
+            }
+            .None => { at += 1 },
+        }
+    }
+    while next_code < codes.len() {
+        if codes[next_code].span.start >= last_end {
+            out.push(codes[next_code])
+            last_end = codes[next_code].span.end
+        }
+        next_code += 1
+    }
+    out
+}
+
+fn code_text(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let all_spaces: bool = true
+    let at: u64 = 0
+    while at < raw.len() {
+        let len: u64 = line_ending_len(raw, at)
+        let b: u8 = if len > 0 { 32 } else { raw[at] }
+        if b != 32 { all_spaces = false }
+        out.push(b)
+        at += std.num.max(len, 1)
+    }
+    let n: u64 = out.len()
+    if n >= 2 && out[0] == 32 && out[n - 1] == 32 && !all_spaces { return out.view_of()[1..n - 1].to_vec() }
+    out
+}
+
+struct AutolinkScan {
+    content: Span
+    email: bool
+    end: u64
+}
+
+fn autolink(src: [u8], at: u64, end: u64) -> Option<AutolinkScan> {
+    match uri_autolink_end(src, at + 1, end) {
+        .Some(close) => return .Some(AutolinkScan { content: Span { start: at + 1, end: close }, email: false, end: close + 1 }),
+        .None => {},
+    }
+    match email_autolink_end(src, at + 1, end) {
+        .Some(close) => .Some(AutolinkScan { content: Span { start: at + 1, end: close }, email: true, end: close + 1 }),
+        .None => .None,
+    }
+}
+
+fn uri_autolink_end(src: [u8], start: u64, end: u64) -> Option<u64> {
+    if start >= end || !is_letter(src[start]) { return .None }
+    let at: u64 = start + 1
+    while at < end && at - start < 32 && (is_name_byte(src[at]) || src[at] == 43 || src[at] == 46) { at += 1 }
+    if at - start < 2 || at >= end || src[at] != 58 { return .None }
+    for i in at + 1..end {
+        if src[i] == 62 { return .Some(i) }
+        if src[i] <= 32 || src[i] == 127 || src[i] == 60 { return .None }
+    }
+    .None
+}
+
+fn is_email_local_byte(b: u8) -> bool {
+    is_letter(b) || is_digit(b) || (is_ascii_punct(b) && b != 34 && b != 40 && b != 41 && b != 44 &&
+        b != 58 && b != 59 && b != 60 && b != 62 && b != 64 && b != 91 && b != 92 && b != 93)
+}
+
+fn email_autolink_end(src: [u8], start: u64, end: u64) -> Option<u64> {
+    let at: u64 = start
+    while at < end && is_email_local_byte(src[at]) { at += 1 }
+    if at == start || at >= end || src[at] != 64 { return .None }
+    loop {
+        at += 1
+        let label: u64 = at
+        while at < end && is_name_byte(src[at]) { at += 1 }
+        if at == label || at - label > 63 || src[label] == 45 || src[at - 1] == 45 || at >= end { return .None }
+        if src[at] == 62 { return .Some(at) }
+        if src[at] != 46 { return .None }
+    }
+}
+
+fn delimiter_run(src: [u8], span: Span, line: TextLine) -> DelimiterRun {
+    let at_start: bool = span.start == line.start
+    let at_end: bool = span.end == line.end
+    let before: u32 = if at_start { 32 } else { code_point_before(src, span.start) }
+    let after: u32 = if at_end { 32 } else { code_point(src, span.end) }
+    let space_before: bool = is_unicode_space(before)
+    let space_after: bool = is_unicode_space(after)
+    let punct_before: bool = is_unicode_punct(before)
+    let punct_after: bool = is_unicode_punct(after)
+    let left: bool = !space_after && (!punct_after || space_before || punct_before)
+    let right: bool = !space_before && (!punct_before || space_after || punct_after)
+    let underscore: bool = src[span.start] == 95
+    DelimiterRun {
+        ch: src[span.start], span: span, front_used: 0, back_used: 0,
+        can_open: left && (!underscore || !right || punct_before),
+        can_close: right && (!underscore || !left || punct_after),
+        opens: [], closes: 0,
+    }
+}
+
+struct InlineParser {
+    lines: Vec<TextLine>
+    end: u64
+    items: Vec<InlineItem>
+    runs: Vec<DelimiterRun>
+    constructs: Vec<Construct>
+    next_construct: u64
+    /// Constructs starting before this offset lie inside an autolink.
+    excluded_until: u64
+}
+
+fn InlineParser.push_text(mut p: InlineParser, start: u64, end: u64, emit: Span) {
+    let from: u64 = std.num.max(start, emit.start)
+    let to: u64 = std.num.min(end, emit.end)
+    if from < to { p.items.push(.Text(Span { start: from, end: to })) }
+}
+
+/// Splits one line into items. `emit` excludes the line's outer whitespace,
+/// which still counts for delimiter flanking.
+fn InlineParser.scan_line(mut p: InlineParser, src: [u8], line: TextLine, emit: Span) {
+    let at: u64 = line.start
+    let text: u64 = line.start
+    while at < line.end {
+        while p.next_construct < p.constructs.len() && (p.constructs[p.next_construct].span.end <= at ||
+            p.constructs[p.next_construct].span.start < p.excluded_until) {
+            p.next_construct += 1
+        }
+        if p.next_construct < p.constructs.len() && p.constructs[p.next_construct].span.start <= at {
+            let construct: Construct = p.constructs[p.next_construct]
+            if construct.span.start == at {
+                p.push_text(text, at, emit)
+                match construct.code {
+                    .Some(content) => {
+                        let code: Vec<u8> = code_text(logical_bytes(src, p.lines, content))
+                        p.items.push(.Code { content: move code, span: construct.span })
+                    }
+                    .None => p.items.push(.RawHtml(construct.span)),
+                }
+            }
+            at = construct.span.end
+            text = at
+            continue
+        }
+        let b: u8 = src[at]
+        if (b != 33 && b != 91 && b != 93 && b != 42 && b != 95 && b != 126 && b != 60) || is_escaped(src, at) {
+            at += 1
+            continue
+        }
+        if b == 33 {
+            if at + 1 < line.end && src[at + 1] == 91 {
+                p.push_text(text, at, emit)
+                p.items.push(.Bracket { ch: b, span: Span { start: at, end: at + 2 } })
+                at += 2
+                text = at
+            } else {
+                at += 1
+            }
+        } else if b == 91 || b == 93 {
+            p.push_text(text, at, emit)
+            p.items.push(.Bracket { ch: b, span: Span { start: at, end: at + 1 } })
+            at += 1
+            text = at
+        } else if b == 60 {
+            match autolink(src, at, line.end) {
+                .Some(link) => {
+                    p.push_text(text, at, emit)
+                    p.items.push(.Autolink { content: link.content, email: link.email, span: Span { start: at, end: link.end } })
+                    p.excluded_until = std.num.max(p.excluded_until, link.end)
+                    at = link.end
+                    text = at
+                }
+                .None => { at += 1 },
+            }
+        } else {
+            let run_end: u64 = at + 1
+            while run_end < line.end && src[run_end] == b { run_end += 1 }
+            if b != 126 || run_end - at == 2 {
+                p.push_text(text, at, emit)
+                p.items.push(.Delimiter(p.runs.len()))
+                p.runs.push(delimiter_run(src, Span { start: at, end: run_end }, line))
+                text = run_end
+            }
+            at = run_end
+        }
+    }
+    p.push_text(text, at, emit)
+}
+
+struct Resolved {
+    end: u64
+    href: Vec<u8>
+    title: Option<Vec<u8>>
+    destination: Option<Span>
+}
+
+fn find_definition(src: [u8], lines: Vec<TextLine>, label: Span, end: u64, defs: Map<Vec<u8>, LinkDef>, longest: u64) -> Option<Resolved> {
+    if defs.len() == 0 { return .None }
+    let key: Vec<u8> = match normalized_label(src, lines, label, longest) { .Some(value) => value, .None => return .None }
+    match defs.get_view(key) {
+        .Some(def) => .Some(Resolved { end: end, href: def.href.clone(), title: def.title.clone(), destination: .None }),
+        .None => .None,
+    }
+}
+
+/// What the bracket pair `text` refers to, given what follows its `]`.
+fn resolve_brackets(src: [u8], p: InlineParser, text: Span, defs: Map<Vec<u8>, LinkDef>, longest: u64) -> Option<Resolved> {
+    let after: u64 = text.end + 1
+    let next: u8 = if after < p.end { src[after] } else { 0 }
+    if next == 40 {
+        match link_tail(src, p.lines, after, p.end) {
+            .Some(tail) => return .Some(Resolved {
+                end: tail.end,
+                href: resolve_escapes(src[tail.dest.start..tail.dest.end]),
+                title: resolved_title(src, p.lines, tail.title),
+                destination: .Some(tail.dest),
+            }),
+            .None => {},
+        }
+    }
+    if next != 91 { return find_definition(src, p.lines, text, after, defs, longest) }
+    if after + 1 < p.end && src[after + 1] == 93 {
+        return find_definition(src, p.lines, text, after + 2, defs, longest)
+    }
+    match link_label(src, p.lines, after, p.end) {
+        .Some(label) => find_definition(src, p.lines, label, label.end + 1, defs, longest),
+        .None => .None,
+    }
+}
+
+fn is_footnote_label(footnotes: Vec<FootnoteDef>, label: [u8]) -> bool {
+    for def in footnotes.view_of() {
+        if def.label.view_of() == label { return true }
+    }
+    false
+}
+
+fn split_items(mut items: Vec<InlineItem>, keep: u64) -> Vec<InlineItem> {
+    let tail: Vec<InlineItem> = []
+    while items.len() > keep {
+        tail.push(items.pop() catch { std.NotFound { .. } => break })
+    }
+    tail.reverse()
+    tail
+}
+
+fn InlineParser.resolve_links(mut p: InlineParser, src: [u8], footnotes: Vec<FootnoteDef>, defs: Map<Vec<u8>, LinkDef>, longest: u64) {
+    let items: Vec<InlineItem> = std.mem.take(mut p.items)
+    items.reverse()
+    let out: Vec<InlineItem> = []
+    let openers: Vec<(u64, u8, Span)> = []
+    // Links cannot nest, so `[` openers before the latest link are inactive.
+    let last_link: u64 = 0
+    while !items.is_empty() {
+        let item: InlineItem = items.pop() catch { std.NotFound { .. } => break }
+        let (ch, span) = match item {
+            .Bracket { ch, span } => (ch, span),
+            _ => (0u8, Span { start: 0, end: 0 }),
+        }
+        if ch == 91 || ch == 33 {
+            openers.push((out.len(), ch, span))
+            out.push(move item)
+            continue
+        }
+        if ch != 93 || openers.is_empty() {
+            out.push(move item)
+            continue
+        }
+        let (at, open_ch, open) = openers[openers.len() - 1]
+        openers.truncate(openers.len() - 1)
+        let image: bool = open_ch == 33
+        if !image && last_link > at {
+            out.push(move item)
+            continue
+        }
+        let text: Span = Span { start: open.end, end: span.start }
+        if !image && text.end - text.start > 1 && src[text.start] == 94 &&
+            is_footnote_label(footnotes, src[text.start + 1..text.end]) {
+            out.truncate(at)
+            out.push(.Footnote {
+                label: Span { start: text.start + 1, end: text.end },
+                span: Span { start: open.start, end: span.end },
+            })
+            continue
+        }
+        let resolved: Resolved = match resolve_brackets(src, p, text, defs, longest) {
+            .Some(value) => value,
+            .None => {
+                out.push(move item)
+                continue
+            }
+        }
+        let children: Vec<InlineItem> = split_items(mut out, at + 1)
+        out.truncate(at)
+        // Items inside the consumed tail vanish; one that straddles its end
+        // keeps the rest as text.
+        let tail_end: u64 = 0
+        while !items.is_empty() && items[items.len() - 1].span(p.runs).start < resolved.end {
+            tail_end = items[items.len() - 1].span(p.runs).end
+            items.truncate(items.len() - 1)
+        }
+        let Resolved { end, href, title, destination } = move resolved
+        out.push(.Link(Bracketed {
+            span: Span { start: open.start, end: end }, children: move children, image: image,
+            href: move href, title: move title, destination: destination,
+        }))
+        if !image { last_link = std.num.max(last_link, at) }
+        if tail_end > end { out.push(.Text(Span { start: end, end: tail_end })) }
+    }
+    p.items = move out
+}
+
+/// CommonMark's rule of three for runs that can both open and close.
+fn lengths_can_pair(open: DelimiterRun, close: DelimiterRun) -> bool {
+    if !(open.can_open && open.can_close) && !(close.can_open && close.can_close) { return true }
+    let a: u64 = open.span.end - open.span.start
+    let b: u64 = close.span.end - close.span.start
+    (a + b) % 3 != 0 || (a % 3 == 0 && b % 3 == 0)
+}
+
+fn pair_delimiters(items: Vec<InlineItem>, mut runs: Vec<DelimiterRun>) {
+    let stack: Vec<u64> = []
+    // Per character and length class: stack depth below which no opener fits.
+    let floors: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for item in items.view_of() {
+        let c: u64 = match item { .Delimiter(run) => run, _ => continue }
+        let ch: u8 = runs[c].ch
+        if runs[c].can_close {
+            let class_index: u64 = (if ch == 42 { 0 } else if ch == 95 { 3 } else { 6 }) + (runs[c].span.end - runs[c].span.start) % 3
+            while runs[c].left() > 0 {
+                let depth: u64 = stack.len()
+                while depth > floors[class_index] {
+                    let o: u64 = stack[depth - 1]
+                    if runs[o].ch == ch && (ch == 126 || lengths_can_pair(runs[o], runs[c])) { break }
+                    depth -= 1
+                }
+                if depth <= floors[class_index] {
+                    floors[class_index] = stack.len()
+                    break
+                }
+                let o: u64 = stack[depth - 1]
+                let kind: DelimiterKind = if ch == 126 { .Deleted } else if runs[o].left() >= 2 && runs[c].left() >= 2 { .Strong } else { .Emphasis }
+                let take: u64 = if kind == .Emphasis { 1 } else { 2 }
+                runs[o].back_used += take
+                runs[c].front_used += take
+                runs[o].opens.push(kind)
+                runs[c].closes += 1
+                let keep: u64 = if runs[o].left() > 0 { depth } else { depth - 1 }
+                for i in 0..9 { if floors[i] > keep { floors[i] = keep } }
+                stack.truncate(keep)
+            }
+        }
+        if runs[c].left() > 0 && runs[c].can_open { stack.push(c) }
+    }
+}
+
+/// Plain text of an image's description, markup removed.
+fn push_alt_text(src: [u8], items: Vec<InlineItem>, mut runs: Vec<DelimiterRun>, mut out: std.bytes.Bytes) {
+    pair_delimiters(items, mut runs)
+    for item in items.view_of() {
+        match item {
+            .Text(span) => out.push_bytes(resolve_escapes(src[span.start..span.end])),
+            .Code { content, .. } => out.push_bytes(content),
+            .Break { .. } => out.push_byte(10),
+            .Delimiter(run) => {
+                let r: DelimiterRun = runs[run].clone()
+                out.push_bytes(src[r.span.start + r.front_used..r.span.end - r.back_used])
+            }
+            .Bracket { span, .. } => out.push_bytes(src[span.start..span.end]),
+            .Link(link) => push_alt_text(src, link.children, mut runs, mut out),
+            .Autolink { content, .. } => out.push_bytes(src[content.start..content.end]),
+            .RawHtml(span) => out.push_bytes(src[span.start..span.end]),
+            .Footnote { .. } => {},
+        }
+    }
+}
+
+/// Appends text, extending the previous text node when the two are adjacent in
+/// the source. An escaped character always starts its own node so that it
+/// cannot complete a character reference.
+fn Document.add_text(mut d: Document, src: [u8], parent: u64, span: Span) {
+    if span.start >= span.end { return }
+    let siblings: u64 = d.nodes[parent].children.len()
+    if siblings > 0 {
+        let last: u64 = d.nodes[parent].children[siblings - 1]
+        let start: u64 = d.nodes[last].span.start
+        if d.nodes[last].kind is .Text && d.nodes[last].span.end == span.start &&
+            !(start > 0 && src[start - 1] == 92) {
+            d.nodes[last].span.end = span.end
+            return
+        }
+    }
+    let _text: u64 = d.add(parent, .Text, span)
+}
+
+fn Document.add_escaped_text(mut d: Document, src: [u8], parent: u64, span: Span) {
+    let start: u64 = span.start
+    let at: u64 = span.start
+    while at < span.end {
+        if src[at] == 92 && at + 1 < span.end && is_ascii_punct(src[at + 1]) {
+            d.add_text(src, parent, Span { start: start, end: at })
+            d.add_text(src, parent, Span { start: at + 1, end: at + 2 })
+            at += 2
+            start = at
+        } else {
+            at += 1
+        }
+    }
+    d.add_text(src, parent, Span { start: start, end: span.end })
+}
+
+fn unescape_cell_bars(text: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for at in 0..text.len() {
+        if text[at] == 124 && is_escaped(text, at) { out.truncate(out.len() - 1) }
+        out.push(text[at])
+    }
+    out
+}
+
+fn Document.add_items(mut d: Document, src: [u8], parent: u64, move items: Vec<InlineItem>, mut runs: Vec<DelimiterRun>, in_cell: bool) {
+    pair_delimiters(items, mut runs)
+    let open: Vec<u64> = []
+    let current: u64 = parent
+    for item in move items {
+        match move item {
+            .Text(span) => d.add_escaped_text(src, current, span),
+            .Bracket { span, .. } => d.add_text(src, current, span),
+            .Break { hard, span } => { let _break: u64 = d.add(current, if hard { .HardBreak } else { .SoftBreak }, span) }
+            .Code { content, span } => {
+                let code: Vec<u8> = if in_cell { unescape_cell_bars(content) } else { move content }
+                let _code: u64 = d.add(current, .CodeSpan(move code), span)
+            }
+            .RawHtml(span) => { let _html: u64 = d.add(current, .RawHtml, span) }
+            .Footnote { label, span } => {
+                let _ref: u64 = d.add(current, .FootnoteRef(src[label.start..label.end].to_vec()), span)
+            }
+            .Autolink { content, email, span } => {
+                let label: Vec<u8> = decode_references(src[content.start..content.end])
+                let href: std.bytes.Bytes = std.bytes.Bytes.new()
+                if email { href.push_str("mailto:") }
+                href.push_bytes(label)
+                let _link: u64 = d.add(current, .Autolink { href: std.bytes.Bytes.into_vec(move href), label: move label }, span)
+            }
+            .Link(link) => {
+                let Bracketed { span, children, image, href, title, destination } = move link
+                if image {
+                    let alt: std.bytes.Bytes = std.bytes.Bytes.new()
+                    push_alt_text(src, children, mut runs, mut alt)
+                    let text: Vec<u8> = std.bytes.Bytes.into_vec(move alt)
+                    if in_cell { text = unescape_cell_bars(text) }
+                    let _image: u64 = d.add(current, .Image { src: move href, alt: move text, title: move title }, span)
+                } else {
+                    let node: u64 = d.add(current, .Link { href: move href, title: move title, destination: destination }, span)
+                    d.add_items(src, node, move children, mut runs, in_cell)
+                }
+            }
+            .Delimiter(index) => {
+                let run: DelimiterRun = runs[index].clone()
+                for _ in 0..run.closes {
+                    open.truncate(open.len() - 1)
+                    current = if open.is_empty() { parent } else { open[open.len() - 1] }
+                }
+                d.add_text(src, current, Span { start: run.span.start + run.front_used, end: run.span.end - run.back_used })
+                for i in 0..run.opens.len() {
+                    let kind: NodeKind = match run.opens[run.opens.len() - 1 - i] {
+                        .Emphasis => .Emphasis,
+                        .Strong => .Strong,
+                        .Deleted => .Deleted,
+                    }
+                    current = d.add(current, move kind, run.span)
+                    open.push(current)
+                }
+            }
+        }
+    }
+}
+
+fn parse_inlines(src: [u8], mut d: Document, text: PendingText, defs: Map<Vec<u8>, LinkDef>, longest: u64) {
+    let last: u64 = text.lines.len() - 1
+    let end: u64 = text.lines[last].end
+    let p: InlineParser = InlineParser {
+        lines: text.lines.clone(), end: end, items: [], runs: [],
+        constructs: find_constructs(src, text.lines[0].start, end),
+        next_construct: 0, excluded_until: 0,
+    }
+    let inside: u64 = 0
+    for i in 0..text.lines.len() {
+        let line: TextLine = text.lines[i]
+        let emit: Span = trimmed(src, Span { start: line.start, end: line.end })
+        let hard: bool = false
+        if emit.end == line.end {
+            hard = i < last && emit.end > line.start && src[emit.end - 1] == 92 && !is_escaped(src, emit.end - 1)
+            if hard { emit.end -= 1 }
+        } else {
+            let spaces: u64 = 0
+            for at in emit.end..line.end { if src[at] == 32 { spaces += 1 } }
+            hard = spaces >= 2
+        }
+        p.scan_line(src, line, emit)
+        if i == last { break }
+        while inside < p.constructs.len() && p.constructs[inside].span.end <= line.end { inside += 1 }
+        if inside == p.constructs.len() || p.constructs[inside].span.start > line.end {
+            p.items.push(.Break { hard: hard, span: Span { start: line.end, end: line.next } })
+        }
+    }
+    p.resolve_links(src, d.footnotes, defs, longest)
+    let InlineParser { items, runs, .. } = move p
+    d.add_items(src, text.node, move items, mut runs, text.in_cell)
+}

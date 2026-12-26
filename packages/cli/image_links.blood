@@ -1,0 +1,279 @@
+/// Local Markdown images must name a file in the page's sibling
+/// `<stem>.assets/` tree; their destinations become published URLs.
+namespace boris
+
+const IMAGE_PATH_HINT: str = "Use a relative path under this page's <stem>.assets/ tree; no absolute paths, .., or backslashes"
+const IMAGE_MISSING_HINT: str = "Place the file under the page's sibling <stem>.assets/ directory"
+const IMAGE_DATA_HINT: str = "Inline data: images must declare image/png, image/jpeg, image/gif, image/webp or image/avif; image/svg+xml and document types are not images"
+const MAX_ASSET_DETAIL_BYTES: u64 = 512
+
+struct ImageHit {
+    offset: u64
+    destination: boris.core.ByteSpan
+}
+
+enum ImageTarget {
+    Unchanged
+    Published(str)
+    BadPath
+    Missing
+}
+
+/// Tracks whether a deep indent is an indented code block or the inside of a
+/// list or quote. When unsure it assumes a container, so images still count.
+struct IndentState {
+    in_list: bool
+    list_content: u64
+    in_quote: bool
+}
+
+fn is_line_blank_byte(b: u8) -> bool {
+    b == 32 || b == 9
+}
+
+fn at_text_end(body: [u8], at: u64) -> bool {
+    at >= body.len() || body[at] == 10 || body[at] == 13
+}
+
+fn is_image_thematic_break(body: [u8], from: u64) -> bool {
+    let marker: u8 = body[from]
+    if marker != 45 && marker != 42 && marker != 95 { return false }
+    let count: u64 = 0
+    let at: u64 = from
+    while !at_text_end(body, at) {
+        if body[at] == marker { count += 1 } else if body[at] != 32 { return false }
+        at += 1
+    }
+    count >= 3
+}
+
+fn is_image_atx_heading(body: [u8], from: u64) -> bool {
+    let at: u64 = from
+    while at < body.len() && body[at] == 35 { at += 1 }
+    at > from && at <= from + 6 && (at_text_end(body, at) || is_line_blank_byte(body[at]))
+}
+
+/// Content indent when a list item opens at `from`.
+fn list_item_content(body: [u8], line_start: u64, from: u64) -> Option<u64> {
+    let marker_end: u64 = from + 1
+    if body[from] >= 48 && body[from] <= 57 {
+        let at: u64 = from
+        while at < body.len() && at < from + 9 && body[at] >= 48 && body[at] <= 57 { at += 1 }
+        if at >= body.len() || (body[at] != 46 && body[at] != 41) { return .None }
+        marker_end = at + 1
+    } else if body[from] != 45 && body[from] != 43 && body[from] != 42 {
+        return .None
+    }
+    let at: u64 = marker_end
+    while at < body.len() && is_line_blank_byte(body[at]) { at += 1 }
+    let gap: u64 = at - marker_end
+    if at_text_end(body, at) || gap >= 5 { return .Some(marker_end - line_start + 1) }
+    if gap == 0 { return .None }
+    .Some(at - line_start)
+}
+
+/// Updates the container state for one line. Returns true when the line is
+/// indented code.
+fn IndentState.enter_line(mut state: IndentState, body: [u8], line_start: u64) -> bool {
+    let at: u64 = line_start
+    let spaces: u64 = 0
+    let tabbed: bool = false
+    while at < body.len() && is_line_blank_byte(body[at]) {
+        if body[at] == 9 { tabbed = true } else { spaces += 1 }
+        at += 1
+    }
+    if at_text_end(body, at) {
+        state.in_quote = false
+        return false
+    }
+    let deep: bool = tabbed || spaces > 3
+    if deep { return !state.in_list && !state.in_quote }
+    if body[at] == 62 {
+        state.in_quote = true
+        return false
+    }
+    state.in_quote = false
+    if is_image_thematic_break(body, at) || is_image_atx_heading(body, at) {
+        state.in_list = false
+    } else if list_item_content(body, line_start, at) is .Some(content) {
+        state.in_list = true
+        state.list_content = content
+    } else if spaces < state.list_content {
+        state.in_list = false
+    }
+    false
+}
+
+fn skip_image_space(body: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < body.len() && (is_line_blank_byte(body[at]) || body[at] == 10) { at += 1 }
+    at
+}
+
+fn image_alt_end(body: [u8], from: u64) -> Option<u64> {
+    let depth: u64 = 1
+    let at: u64 = from
+    while at < body.len() {
+        if body[at] == 92 && at + 1 < body.len() {
+            at += 2
+            continue
+        }
+        if body[at] == 91 { depth += 1 }
+        if body[at] == 93 { depth -= 1 }
+        at += 1
+        if depth == 0 { return .Some(at) }
+    }
+    .None
+}
+
+fn image_destination(body: [u8], from: u64) -> Option<boris.core.ByteSpan> {
+    let in_angles: bool = body[from] == 60
+    let start: u64 = if in_angles { from + 1 } else { from }
+    let at: u64 = start
+    while at < body.len() {
+        let b: u8 = body[at]
+        if in_angles && (b == 62 || b == 10) { break }
+        if !in_angles && (b == 41 || b == 34 || b == 10 || is_line_blank_byte(b)) { break }
+        at += 1
+    }
+    if in_angles && (at >= body.len() || body[at] != 62) { return .None }
+    .Some(boris.core.ByteSpan { start: start, end: at })
+}
+
+fn skip_image_title(body: [u8], from: u64) -> u64 {
+    if from >= body.len() || (body[from] != 34 && body[from] != 39) { return from }
+    let at: u64 = from + 1
+    while at < body.len() && body[at] != body[from] {
+        if body[at] == 92 && at + 1 < body.len() { at += 1 }
+        at += 1
+    }
+    skip_image_space(body, if at < body.len() { at + 1 } else { at })
+}
+
+/// Parses `![alt](destination "title")` at `offset`. Returns the hit, if any,
+/// and the next offset to scan.
+fn read_image(body: [u8], offset: u64) -> (Option<ImageHit>, u64) {
+    let alt_end: u64 = match image_alt_end(body, offset + 2) {
+        .Some(value) => value,
+        .None => return (.None, offset + 1),
+    }
+    if alt_end >= body.len() || body[alt_end] != 40 { return (.None, alt_end) }
+    let start: u64 = skip_image_space(body, alt_end + 1)
+    if start >= body.len() { return (.None, start) }
+    let destination: boris.core.ByteSpan = match image_destination(body, start) {
+        .Some(value) => value,
+        .None => return (.None, offset + 1),
+    }
+    let after: u64 = if body[start] == 60 { destination.end + 1 } else { destination.end }
+    let close: u64 = skip_image_title(body, skip_image_space(body, after))
+    if close >= body.len() || body[close] != 41 { return (.None, offset + 1) }
+    if destination.start == destination.end { return (.None, close + 1) }
+    (.Some(ImageHit { offset: offset, destination: destination }), close + 1)
+}
+
+fn find_images(text: str) -> Vec<ImageHit> {
+    let body: [u8] = text
+    let hits: Vec<ImageHit> = []
+    let scanner: boris.core.CodeScanner = boris.core.CodeScanner.new()
+    let indent: IndentState = IndentState { in_list: false, list_content: 0, in_quote: false }
+    let at: u64 = 0
+    while at < body.len() {
+        if scanner.skip_code(text, at) is .Some(next) {
+            at = next
+            continue
+        }
+        if (at == 0 || body[at - 1] == 10) && indent.enter_line(body, at) {
+            while at < body.len() && body[at] != 10 { at += 1 }
+            at += 1
+            continue
+        }
+        if body[at] == 33 && at + 2 < body.len() && body[at + 1] == 91 {
+            let (hit, next) = read_image(body, at)
+            if hit is .Some(found) { hits.push(found) }
+            at = next
+            continue
+        }
+        at += 1
+    }
+    hits
+}
+
+fn is_allowed_data_url(destination: str) -> bool {
+    let bytes: [u8] = destination
+    let end: u64 = 5
+    while end < bytes.len() && bytes[end] != 59 && bytes[end] != 44 { end += 1 }
+    if end == bytes.len() { return false }
+    let media: str = lower_str(destination[5..end])
+    media == "image/png" || media == "image/jpeg" || media == "image/gif" || media == "image/webp" ||
+        media == "image/avif"
+}
+
+fn is_remote_image(destination: str) -> bool {
+    if destination.starts_with("data:") { return is_allowed_data_url(destination) }
+    destination.starts_with("https://") || destination.starts_with("http://") ||
+        destination.starts_with("//") || destination.starts_with("mailto:")
+}
+
+fn has_bad_image_segment(path: str) -> bool {
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return true }
+    }
+    false
+}
+
+fn resolve_image(destination: str, page: boris.core.Page, assets: PageAssets) -> ImageTarget {
+    if is_remote_image(destination) { return .Unchanged }
+    let bytes: [u8] = destination
+    if destination.contains("\\") || bytes[0] == 47 || (bytes.len() >= 2 && bytes[1] == 58) { return .BadPath }
+    let path: str = if destination.starts_with("./") { destination[2..destination.len()].clone() } else { destination.clone() }
+    if has_bad_image_segment(path) { return .BadPath }
+    if !assets.owners.contains(page.source_path) { return .Missing }
+    let resolved: str = match find_last_slash(page.source_path) {
+        .Some(slash) => "${page.source_path[0..slash]}/${path}",
+        .None => path,
+    }
+    let root: str = "${strip_owned_ext(page.source_path)}.assets/"
+    if !resolved.starts_with(root) || !valid_within_tree_path(resolved[root.len()..resolved.len()]) { return .BadPath }
+    for asset in assets.files.view_of() {
+        if asset.page_source == page.source_path && asset.source_rel == resolved {
+            return .Published(boris.core.relative_href(html_route(page.id), asset.output_rel))
+        }
+    }
+    .Missing
+}
+
+fn image_failure(text: str, page: boris.core.Page, hit: ImageHit, message: str, hint: str) -> boris.core.Diagnostic {
+    let destination: str = text[hit.destination.start..hit.destination.end].clone()
+    let bytes: [u8] = destination
+    let detail: str = if bytes.len() > MAX_ASSET_DETAIL_BYTES {
+        std.text.from_utf8_lossy(bytes[0..MAX_ASSET_DETAIL_BYTES])
+    } else {
+        destination.clone()
+    }
+    let (line, col) = boris.core.line_col(text, hit.offset, page.body_line_base)
+    asset_diagnostic(page.source_path, line, col, "${message}: ${detail}",
+        if destination.starts_with("data:") { IMAGE_DATA_HINT } else { hint })
+}
+
+pub fn rewrite_images(text: str, page: boris.core.Page, assets: PageAssets) -> Result<str, boris.core.Diagnostic> {
+    let hits: Vec<ImageHit> = find_images(text)
+    if hits.is_empty() { return .Ok(text.clone()) }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let cursor: u64 = 0
+    for hit in hits.view_of() {
+        match resolve_image(text[hit.destination.start..hit.destination.end].clone(), page, assets) {
+            .Unchanged => {},
+            .Published(href) => {
+                out.push_str(text[cursor..hit.destination.start])
+                out.push_str(href)
+                cursor = hit.destination.end
+            }
+            .BadPath => return .Err(image_failure(text, page, hit,
+                "invalid or out-of-tree content-local image path", IMAGE_PATH_HINT)),
+            .Missing => return .Err(image_failure(text, page, hit,
+                "content-local image asset not found in page sibling tree", IMAGE_MISSING_HINT)),
+        }
+    }
+    out.push_str(text[cursor..text.len()])
+    .Ok(out.into_str_lossy())
+}

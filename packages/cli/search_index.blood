@@ -1,5 +1,5 @@
 /// Rendered-search indexing (port of Zig src/search_index.zig).
-/// Indexes the rendered content-slot HTML: sections split at headings,
+/// Indexes the content root of an assembled page: sections split at headings,
 /// inline/block code routed to the code field, decoded + normalized
 /// prose, compiler chrome and excluded subtrees skipped.
 namespace boris
@@ -26,123 +26,79 @@ struct RawSection {
     code: str
 }
 
-fn search_tag_name(tag: str) -> str {
-    let bs: [u8] = tag
-    let i: u64 = 1
-    if i < bs.len() && bs[i] == 47 { i += 1 }
-    let start: u64 = i
-    while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 47 && bs[i] != 62 { i += 1 }
-    tag[start..i].clone()
-}
-
-fn is_closing(tag: str) -> bool {
-    tag.len() > 1 && tag.byte(1) == 47
-}
-
-fn is_self_closing(tag: str) -> bool {
-    if tag.len() < 2 { return false }
-    let bs: [u8] = tag
-    bs[bs.len() - 2] == 47
-}
-
-fn is_void_name(name: str) -> bool {
-    let voids: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
-    for v in voids {
-        if eq_ci(name, v) { return true }
+fn one_of(names: [str], name: str) -> bool {
+    for candidate in names {
+        if candidate == name { return true }
     }
     false
 }
 
-fn is_heading_name(name: str) -> bool {
-    if name.len() != 2 { return false }
-    let bs: [u8] = name
-    (bs[0] == 104 || bs[0] == 72) && bs[1] >= 49 && bs[1] <= 54
+fn is_void_name(name: str) -> bool {
+    let voids: [str; 13] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]
+    one_of(voids, name)
+}
+
+/// Uppercase raw HTML headings are prose to the index.
+fn is_heading_tag(bs: [u8], start: u64, tag: HtmlTag) -> bool {
+    if tag.name.len() != 2 || tag.name.byte(0) != 104 { return false }
+    let digit: u8 = tag.name.byte(1)
+    if digit < 49 || digit > 54 { return false }
+    let at: u64 = start + 1
+    while bs[at] == 47 || is_html_space(bs[at]) { at += 1 }
+    bs[at] == 104
 }
 
 fn is_block_name(name: str) -> bool {
     let blocks: [str; 18] = ["p", "div", "li", "section", "article", "blockquote", "pre", "details", "summary", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "dt", "dd"]
-    for v in blocks {
-        if eq_ci(name, v) { return true }
-    }
-    false
+    one_of(blocks, name)
 }
 
 fn is_always_excluded(name: str) -> bool {
     let names: [str; 8] = ["nav", "footer", "script", "style", "template", "noscript", "svg", "canvas"]
-    for v in names {
-        if eq_ci(name, v) { return true }
+    one_of(names, name)
+}
+
+struct ChromeSlot {
+    name: str
+    class: str
+}
+
+/// Slot markup the compiler emits itself. Non-strict `<nav>` slots are always
+/// excluded by name.
+const COMPILER_CHROME: [ChromeSlot; 12] = [
+    ChromeSlot { name: "dl", class: "page-metadata" },
+    ChromeSlot { name: "p", class: "table-entry" },
+    ChromeSlot { name: "ul", class: "page-tags" },
+    ChromeSlot { name: "div", class: "page-parent" },
+    ChromeSlot { name: "div", class: "site-nav" },
+    ChromeSlot { name: "div", class: "page-children" },
+    ChromeSlot { name: "div", class: "breadcrumb" },
+    ChromeSlot { name: "div", class: "page-toc" },
+    ChromeSlot { name: "section", class: "semantic-relations" },
+    ChromeSlot { name: "section", class: "semantic-backlinks" },
+    ChromeSlot { name: "div", class: "semantic-relations" },
+    ChromeSlot { name: "div", class: "semantic-backlinks" },
+]
+
+fn has_class_token(attributes: Vec<HtmlAttribute>, want: str) -> bool {
+    let classes: str = attribute_value(attributes, "class") ?? ""
+    for token in classes.replace("\t", " ").replace("\n", " ").replace("\r", " ").split(" ") {
+        if token == want { return true }
     }
     false
 }
 
-pub fn attr_find(tag: str, want: str) -> Option<str> {
-    let bs: [u8] = tag
-    loop (i: u64 = 1) {
-        if i >= bs.len() { return .None }
-        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
-        if i >= bs.len() || bs[i] == 62 { return .None }
-        if bs[i] == 47 { i += 1; continue(i) }
-        let name_start: u64 = i
-        while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 61 && bs[i] != 62 && bs[i] != 47 { i += 1 }
-        if i == name_start { i += 1; continue(i) }
-        let name: str = tag[name_start..i]
-        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
-        if i >= bs.len() || bs[i] != 61 {
-            if eq_ci(name, want) { return .Some("") }
-            continue(i)
-        }
-        i += 1
-        while i < bs.len() && is_space_byte(bs[i]) { i += 1 }
-        if i >= bs.len() { return .None }
-        let value: str = if bs[i] == 34 || bs[i] == 39 {
-            let q: u8 = bs[i]
-            i += 1
-            let vs: u64 = i
-            while i < bs.len() && bs[i] != q { i += 1 }
-            if i >= bs.len() { return .None }
-            let v: str = tag[vs..i].clone()
-            i += 1
-            v
-        } else {
-            let vs: u64 = i
-            while i < bs.len() && !is_space_byte(bs[i]) && bs[i] != 62 { i += 1 }
-            tag[vs..i].clone()
-        }
-        if eq_ci(name, want) { return .Some(value) }
-        continue(i)
+/// `whole_page` is true when the layout names no content root, so its header
+/// and aside chrome has to be skipped as well.
+fn is_excluded_tag(name: str, attributes: Vec<HtmlAttribute>, whole_page: bool) -> bool {
+    if is_always_excluded(name) || (whole_page && (name == "header" || name == "aside")) { return true }
+    let markers: [str; 5] = ["data-boris-search-exclude", "data-boris-search-ignore", "data-boris-noindex", "hidden", "inert"]
+    for marker in markers {
+        if has_attribute(attributes, marker) { return true }
     }
-}
-
-fn has_class(tag: str, want: str) -> bool {
-    let classes: str = match attr_find(tag, "class") {
-        .Some(v) => v,
-        .None => return false,
-    }
-    for cls in classes.split(" ") {
-        if cls == want { return true }
-    }
-    for cls in classes.split("\t") {
-        if cls == want { return true }
-    }
-    false
-}
-
-fn is_excluded_tag(name: str, tag: str) -> bool {
-    if is_always_excluded(name) { return true }
-    if attr_find(tag, "data-boris-search-exclude").is_some() { return true }
-    if attr_find(tag, "data-boris-search-ignore").is_some() { return true }
-    if attr_find(tag, "data-boris-noindex").is_some() { return true }
-    if attr_find(tag, "hidden").is_some() { return true }
-    if attr_find(tag, "inert").is_some() { return true }
-    let aria: str = match attr_find(tag, "aria-hidden") {
-        .Some(v) => v,
-        .None => "",
-    }
-    if aria == "true" { return true }
-    let chrome_names: [str; 10] = ["dl", "p", "ul", "div", "div", "div", "div", "div", "section", "section"]
-    let chrome_classes: [str; 10] = ["page-metadata", "table-entry", "page-tags", "page-parent", "site-nav", "page-children", "breadcrumb", "page-toc", "semantic-relations", "semantic-backlinks"]
-    for ci in 0..10 {
-        if eq_ci(name, chrome_names[ci]) && has_class(tag, chrome_classes[ci]) { return true }
+    if attribute_value(attributes, "aria-hidden") == .Some("true") { return true }
+    for slot in COMPILER_CHROME {
+        if name == slot.name && has_class_token(attributes, slot.class) { return true }
     }
     false
 }
@@ -242,8 +198,94 @@ fn whitespace_only(s: str) -> bool {
     true
 }
 
-pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchDocument {
-    let bs: [u8] = body_html
+struct SearchRoot {
+    start: u64
+    end: u64
+    declared: bool
+}
+
+/// The part of a page that holds its content: a marked root, or the first
+/// `<main>`, `<article>`, `role="main"` element, or `<body>`.
+fn find_search_root(html: [u8]) -> Result<SearchRoot, str> {
+    let marked: Option<u64> = .None
+    let main: Option<u64> = .None
+    let article: Option<u64> = .None
+    let role_main: Option<(u64, str)> = .None
+    let body: Option<u64> = .None
+    let at: u64 = next_open_angle(html, 0)
+    while at < html.len() {
+        let next: u64 = at + 1
+        if scan_tag(html, at) is .Tag(tag) {
+            next = tag.end
+            if !tag.closing && !tag.self_closing {
+                let attributes: Vec<HtmlAttribute> = tag_attributes(html, at, tag)
+                if has_attribute(attributes, "data-boris-search-root") {
+                    if marked.is_some() { return .Err("MultipleSearchRoots") }
+                    marked = .Some(at)
+                } else if main.is_none() && tag.name == "main" {
+                    main = .Some(at)
+                } else if article.is_none() && tag.name == "article" {
+                    article = .Some(at)
+                } else if role_main.is_none() && lower_str(attribute_value(attributes, "role") ?? "") == "main" {
+                    role_main = .Some((at, tag.name.clone()))
+                } else if body.is_none() && tag.name == "body" {
+                    body = .Some(at)
+                }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    let declared: bool = true
+    let content: Option<(u64, u64)> = .None
+    if marked is .Some(start) {
+        content = element_content(html, start, "main")
+    } else if main is .Some(start) {
+        content = element_content(html, start, "main")
+    } else if article is .Some(start) {
+        content = element_content(html, start, "article")
+    } else if role_main is .Some((start, name)) {
+        content = element_content(html, start, name)
+    } else if body is .Some(start) {
+        declared = false
+        content = element_content(html, start, "body")
+    } else {
+        return .Ok(SearchRoot { start: 0, end: html.len(), declared: false })
+    }
+    match content {
+        .Some((start, end)) => .Ok(SearchRoot { start: start, end: end, declared: declared }),
+        .None => .Err("MissingSearchRoot"),
+    }
+}
+
+/// The text of the page's `<title>`, or its path when it has none.
+fn document_title(html: str, path: str) -> str {
+    let bs: [u8] = html
+    let at: u64 = next_open_angle(bs, 0)
+    while at < bs.len() {
+        let next: u64 = at + 1
+        if scan_tag(bs, at) is .Tag(tag) {
+            next = tag.end
+            if !tag.closing && tag.name == "title" {
+                if element_content(bs, at, "title") is .Some((start, end)) {
+                    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+                    append_decoded(mut text, html[start..end])
+                    return normalize_str(finish(mut text))
+                }
+            }
+        }
+        at = next_open_angle(bs, next)
+    }
+    path.clone()
+}
+
+/// Indexes one assembled page. The error names why the page has no usable
+/// content root.
+pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
+    let bs: [u8] = html
+    let root: SearchRoot = match find_search_root(bs) {
+        .Ok(found) => found,
+        .Err(name) => return .Err(name),
+    }
     let raws: Vec<RawSection> = []
     let level: u64 = 0
     let heading_buf: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -258,14 +300,11 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
     let heading_marked: bool = false
     let code_depth: u64 = 0
     let excluded: u64 = 0
-    loop (i: u64 = 0) {
-        if i >= bs.len() { break }
+    loop (i: u64 = root.start) {
+        if i >= root.end { break }
         if bs[i] != 60 {
-            let end: u64 = match find_sub(bs, i, "<") {
-                .Some(v) => v,
-                .None => bs.len(),
-            }
-            let text: str = body_html[i..end]
+            let end: u64 = next_open_angle(bs, i)
+            let text: str = html[i..end]
             if excluded > 0 {
                 if title_capture.is_some() { append_decoded(mut title_buf, text) }
             } else if heading {
@@ -277,28 +316,28 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
             }
             continue(end)
         }
-        let gt: u64 = match tag_end_of(bs, i) {
-            .Some(v) => v,
-            .None => continue(i + 1),
+        let tag: HtmlTag = match scan_tag(bs, i) {
+            .Tag(found) => found,
+            .NotATag => continue(i + 1),
+            .Malformed => continue(i + 1),
         }
-        let tag: str = body_html[i..gt + 1]
-        let name: str = search_tag_name(tag)
-        if name.is_empty() || name.starts_with("!") {
-            continue(gt + 1)
-        }
-        let closing: bool = is_closing(tag)
-        let opens: bool = !closing && !is_self_closing(tag) && !is_void_name(name)
+        let name: str = tag.name.clone()
+        if name == "!comment" { continue(tag.end) }
+        let closing: bool = tag.closing
+        let is_heading: bool = is_heading_tag(bs, i, tag)
+        let attributes: Vec<HtmlAttribute> = if closing { [] } else { tag_attributes(bs, i, tag) }
+        let opens: bool = !closing && !tag.self_closing && !is_void_name(name)
         if !closing {
-            let excluded_name: bool = is_excluded_tag(name, tag)
+            let excluded_name: bool = is_excluded_tag(name, attributes, !root.declared)
             if excluded_name || excluded > 0 {
                 if opens { excluded += 1 }
             }
             if excluded > 0 {
-                if title_capture.is_none() && opens && is_heading_name(name) && attr_find(tag, "data-boris-search-title").is_some() {
+                if title_capture.is_none() && opens && is_heading && attribute_value(attributes, "data-boris-search-title").is_some() {
                     title_capture = .Some(excluded)
                     title_buf.clear()
                 }
-            } else if is_heading_name(name) {
+            } else if is_heading {
                 raws.push(RawSection {
                     level: cur_level, heading: finish(mut heading_buf), fragment: finish(mut fragment_buf),
                     prose: finish(mut prose_buf), code: finish(mut code_buf),
@@ -310,43 +349,41 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
                 cur_level = (name.byte(1) - 48).to_u64()
                 level = cur_level
                 heading = true
-                heading_marked = attr_find(tag, "data-boris-search-title").is_some()
-                match attr_find(tag, "id") {
+                heading_marked = attribute_value(attributes, "data-boris-search-title").is_some()
+                match attribute_value(attributes, "id") {
                     .Some(idv) => append_decoded(mut fragment_buf, idv),
                     .None => {}
                 }
-            } else if eq_ci(name, "code") || eq_ci(name, "pre") {
+            } else if name == "code" || name == "pre" {
                 code_depth += 1
                 code_buf.push_byte(32)
                 prose_buf.push_byte(32)
             }
-            if excluded == 0 && (is_block_name(name) || eq_ci(name, "br") || eq_ci(name, "hr")) {
+            if excluded == 0 && (is_block_name(name) || name == "br" || name == "hr") {
                 prose_buf.push_byte(32)
             }
         } else if excluded > 0 {
-            if title_capture == .Some(excluded) && is_heading_name(name) {
+            if title_capture == .Some(excluded) && is_heading {
                 title = .Some(normalize_str(finish(mut title_buf)))
                 title_buf = std.bytes.Bytes.new()
                 title_capture = .None
             }
             excluded -= 1
-        } else if is_heading_name(name) && heading {
+        } else if is_heading && heading {
             heading = false
             if heading_marked || (level == 1 && title.is_none()) {
                 let snapshot: str = std.text.from_utf8_lossy(heading_buf.view_of())
                 title = .Some(normalize_str(snapshot))
             }
             heading_marked = false
-        } else if (eq_ci(name, "code") || eq_ci(name, "pre")) && code_depth > 0 {
+        } else if (name == "code" || name == "pre") && code_depth > 0 {
             code_depth -= 1
             prose_buf.push_byte(32)
         }
-        if !closing {
-            // open branch handled above
-        } else if is_block_name(name) && excluded == 0 {
+        if closing && is_block_name(name) && excluded == 0 {
             prose_buf.push_byte(32)
         }
-        continue(gt + 1)
+        continue(tag.end)
     }
     raws.push(RawSection {
         level: cur_level, heading: finish(mut heading_buf), fragment: finish(mut fragment_buf),
@@ -354,7 +391,7 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
     })
     let final_title: str = match title.clone() {
         .Some(t) => t,
-        .None => fallback_title.clone(),
+        .None => document_title(html, path),
     }
     let drop_first: bool = raws.len() > 1 && raws[0].heading.is_empty()
         && whitespace_only(raws[0].prose) && whitespace_only(raws[0].code)
@@ -367,7 +404,7 @@ pub fn index_document(path: str, body_html: str, fallback_title: str) -> SearchD
             fragment: r.fragment, text: normalize_str(r.prose), code: normalize_str(r.code),
         })
     }
-    SearchDocument { path: path.clone(), title: final_title, sections: sections }
+    .Ok(SearchDocument { path: path.clone(), title: final_title, sections: sections })
 }
 
 fn w_json_str(mut b: std.bytes.Bytes, s: str) {
@@ -377,9 +414,9 @@ fn w_json_str(mut b: std.bytes.Bytes, s: str) {
     for c in bs {
         if c == 34 { b.push_str("\\\"") }
         else if c == 92 { b.push_str("\\\\") }
-        else if c == 10 { b.push_str("\n") }
-        else if c == 13 { b.push_str("\r") }
-        else if c == 9 { b.push_str("\t") }
+        else if c == 10 { b.push_str("\\n") }
+        else if c == 13 { b.push_str("\\r") }
+        else if c == 9 { b.push_str("\\t") }
         else if c < 32 {
             b.push_str("\\u00")
             let hi: u64 = (c / 16).to_u64()

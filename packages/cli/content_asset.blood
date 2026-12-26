@@ -10,8 +10,14 @@ pub struct ContentAsset {
     pub bytes: Vec<u8>
 }
 
+pub struct PageAssets {
+    pub files: Vec<ContentAsset>
+    /// Source paths of pages that have an asset tree, even an empty one.
+    pub owners: Vec<str>
+}
+
 pub enum AssetDiscovery {
-    Found(Vec<ContentAsset>)
+    Found(PageAssets)
     /// Oracle error name, reported without a source location.
     Rejected(str)
     UnsafeSvg(boris.core.Diagnostic)
@@ -81,6 +87,7 @@ fn unsafe_svg_diagnostic(content_root: str, page_source: str, asset: ContentAsse
 
 pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -> AssetDiscovery needs { std.sys.Fs } fails { std.sys.IoError } {
     let found: Vec<ContentAsset> = []
+    let owners: Vec<str> = []
     for page in pages.view_of() {
         let source_root: str = "${strip_owned_ext(page.source_path)}.assets"
         match asset_root_state(content_root, source_root)? {
@@ -91,6 +98,7 @@ pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -
                 _ => return .Rejected("AssetNotFile"),
             },
         }
+        owners.push(page.source_path.clone())
         let files: Vec<str> = []
         match walk_page_assets(std.path.join(content_root, source_root), "", mut files)? {
             .Some(failure) => return .Rejected(failure),
@@ -116,7 +124,7 @@ pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -
             found.push(asset)
         }
     }
-    .Found(found)
+    .Found(PageAssets { files: found, owners: owners })
 }
 
 fn paths_overlap(left: str, right: str) -> bool {

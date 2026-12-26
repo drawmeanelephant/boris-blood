@@ -214,20 +214,21 @@ fn escaped_byte(bytes: [u8], at: u64) -> bool {
     false
 }
 
-fn format_destination(href: str) -> Option<str> {
+/// Escapes an href for a Markdown link destination. With `in_angles` the
+/// caller keeps the angle brackets already around it.
+pub fn format_destination(href: str, in_angles: bool) -> Option<str> {
     let bytes: [u8] = href
-    if bare_destination_safe(bytes) { return .Some(href.clone()) }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_byte(60)
+    if !in_angles && bare_destination_safe(bytes) { return .Some(href.clone()) }
+    let escaped: std.bytes.Bytes = std.bytes.Bytes.new()
     for index in 0..bytes.len() {
         if (bytes[index] == 60 || bytes[index] == 62) && !escaped_byte(bytes, index) {
-            out.push_byte(92)
+            escaped.push_byte(92)
         }
-        out.push_byte(bytes[index])
+        escaped.push_byte(bytes[index])
     }
-    out.push_byte(62)
-    if href.len() > MAX_WIKI_DESTINATION_BYTES { return .None }
-    .Some(out.into_str_lossy())
+    if escaped.len() > MAX_WIKI_DESTINATION_BYTES { return .None }
+    let text: str = escaped.into_str_lossy()
+    .Some(if in_angles { text } else { "<${text}>" })
 }
 
 fn destination_error(link: WikiLink) -> Diagnostic {
@@ -282,7 +283,7 @@ pub fn rewrite_wiki(
             }
             .None => {},
         }
-        let destination: str = match format_destination(href.into_str_lossy()) {
+        let destination: str = match format_destination(href.into_str_lossy(), false) {
             .Some(value) => value,
             .None => return rewrite_failure([destination_error(link)]),
         }

@@ -1,18 +1,45 @@
 namespace boris
 
+fn indexed(path: str, html: str) -> SearchDocument {
+    match index_document(path, html) {
+        .Ok(document) => document,
+        .Err(name) => SearchDocument { path: name, title: "", sections: [] },
+    }
+}
+
 test "search text decodes entities" {
-    let doc: SearchDocument = index_document("x.html", "<h1>Hi</h1>\n<p>a &amp; b &lt; c</p>\n", "X")
+    let doc: SearchDocument = indexed("x.html", "<h1>Hi</h1>\n<p>a &amp; b &lt; c</p>\n")
     assert doc.sections.len() == 1
     assert doc.sections[0].text == "a & b < c"
 }
 
 test "search text decodes entities in longer prose" {
-    let doc: SearchDocument = index_document("x.html", "<p>Entity &amp; \u{a9} and escape</p>\n", "X")
+    let doc: SearchDocument = indexed("x.html", "<p>Entity &amp; \u{a9} and escape</p>\n")
     assert doc.sections[0].text == "Entity & \u{a9} and escape"
 }
 
 test "search text decodes entities across inline nodes" {
-    let doc: SearchDocument = index_document("x.html", "<p>Para with <code>code</code> and Entity &amp; \u{a9} ends</p>\n", "X")
+    let doc: SearchDocument = indexed("x.html", "<p>Para with <code>code</code> and Entity &amp; \u{a9} ends</p>\n")
     assert doc.sections[0].text == "Para with and Entity & \u{a9} ends"
     assert doc.sections[0].code == "code"
+}
+
+test "only the marked content root is indexed" {
+    let doc: SearchDocument = indexed("x.html",
+        "<title>Site</title><body><p>chrome</p><main data-boris-search-root><h2 id=\"a\">A</h2><p>kept</p></main></body>")
+    assert doc.title == "Site"
+    assert doc.sections.len() == 1
+    assert doc.sections[0].fragment == "a"
+    assert doc.sections[0].text == "kept"
+}
+
+test "a page without a content root skips header and aside chrome" {
+    let doc: SearchDocument = indexed("x.html", "<body><header>top</header><p>kept</p><aside>side</aside></body>")
+    assert doc.title == "x.html"
+    assert doc.sections[0].text == "kept"
+}
+
+test "two marked roots are rejected" {
+    let html: str = "<main data-boris-search-root>a</main><main data-boris-search-root>b</main>"
+    assert index_document("x.html", html) is .Err("MultipleSearchRoots")
 }

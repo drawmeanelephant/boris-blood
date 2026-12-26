@@ -276,3 +276,41 @@ pub fn ExpansionResult.locate_bytes(
     if text[located.span.start..located.span.end] != expected { return .None }
     .Some(located)
 }
+
+pub struct TextEdit {
+    pub span: ByteSpan
+    pub replacement: str
+}
+
+fn copy_expanded(result: ExpansionResult, from: u64, to: u64, mut out: std.bytes.Bytes, mut runs: Vec<OriginRun>) {
+    for run in result.runs.view_of() {
+        let start: u64 = if run.expanded.start > from { run.expanded.start } else { from }
+        let end: u64 = if run.expanded.end < to { run.expanded.end } else { to }
+        if start >= end { continue }
+        runs.push(OriginRun {
+            occurrence: run.occurrence,
+            path: run.path.clone(),
+            expanded: ByteSpan { start: out.len() + start - from, end: out.len() + end - from },
+            original: ByteSpan {
+                start: run.original.start + start - run.expanded.start,
+                end: run.original.start + end - run.expanded.start,
+            },
+        })
+    }
+    out.push_str(result.text[from..to])
+}
+
+/// Applies ordered, disjoint edits. Replacement text has no origin, so spans
+/// that touch it no longer locate.
+pub fn ExpansionResult.with_edits(result: ExpansionResult, edits: Vec<TextEdit>) -> ExpansionResult {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let runs: Vec<OriginRun> = []
+    let cursor: u64 = 0
+    for edit in edits.view_of() {
+        copy_expanded(result, cursor, edit.span.start, mut out, mut runs)
+        out.push_str(edit.replacement)
+        cursor = edit.span.end
+    }
+    copy_expanded(result, cursor, result.text.len(), mut out, mut runs)
+    ExpansionResult { text: out.into_str_lossy(), runs: runs, diagnostics: result.diagnostics.clone() }
+}

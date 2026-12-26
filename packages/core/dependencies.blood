@@ -160,6 +160,54 @@ fn fence_opener_between(body: str, from: u64, to: u64) -> bool {
     false
 }
 
+/// Skips fenced code and inline code for the line-oriented source scanners.
+pub struct CodeScanner {
+    fence: Option<Fence>
+}
+
+pub fn CodeScanner.new() -> CodeScanner {
+    CodeScanner { fence: .None }
+}
+
+/// Next offset when `at` is inside or opens code. Call it at every offset
+/// visited, in order. A code span never crosses a fence, and an unmatched
+/// backtick run is plain text.
+pub fn CodeScanner.skip_code(mut scanner: CodeScanner, body: str, at: u64) -> Option<u64> {
+    let bs: [u8] = body
+    let found: Option<Fence> = fence_at(body, at)
+    if scanner.fence is .Some(opener) {
+        if found is .Some(closer) {
+            if closer.ch == opener.ch && closer.run >= opener.run { scanner.fence = .None }
+        }
+        return .Some(line_end(bs, at))
+    }
+    if found is .Some(opener) {
+        scanner.fence = found
+        return .Some(opener.next)
+    }
+    if bs[at] != 96 { return .None }
+    let run_end: u64 = at + backtick_run(bs, at)
+    match inline_code_end(bs, at) {
+        .Some(end) => .Some(if fence_opener_between(body, at, end) { run_end } else { end }),
+        .None => .Some(run_end),
+    }
+}
+
+/// True when `[[` appears outside inline code in one line of link text.
+pub fn has_wiki_token(label: str) -> bool {
+    let bs: [u8] = label
+    let at: u64 = 0
+    while at < bs.len() {
+        if bs[at] == 96 {
+            at = inline_code_end(bs, at) ?? at + backtick_run(bs, at)
+            continue
+        }
+        if bs[at] == 91 && at + 1 < bs.len() && bs[at + 1] == 91 { return true }
+        at += 1
+    }
+    false
+}
+
 fn mark_inactive(mut mask: Vec<u8>, from: u64, to: u64) {
     let at: u64 = from
     while at < to {
@@ -223,7 +271,7 @@ fn active_mask(body: str) -> Vec<u8> {
     mask
 }
 
-fn line_col(body: str, offset: u64, line_base: u64) -> (u64, u64) {
+pub fn line_col(body: str, offset: u64, line_base: u64) -> (u64, u64) {
     let bs: [u8] = body
     let line: u64 = line_base + 1
     let col: u64 = 1
