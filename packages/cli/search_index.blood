@@ -404,7 +404,7 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
     let sections: Vec<SearchSection> = []
     for ri in 0..raws.len() {
         if drop_first && ri == 0 { continue }
-        let r: RawSection = raws[ri]
+        let r: RawSection = raws[ri].clone()
         sections.push(SearchSection {
             level: r.level, heading: normalize_str(r.heading),
             fragment: r.fragment, text: normalize_str(r.prose), code: normalize_str(r.code),
