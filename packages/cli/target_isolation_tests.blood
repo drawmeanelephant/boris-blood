@@ -1,0 +1,158 @@
+
+namespace boris
+
+// M4 Isolate target publication: overlapping destinations + failed target must not corrupt prior trees.
+// Minimal slice: single default target exercised sequentially to prove atomic isolation.
+
+fn iso_write_html_fixture(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let content: str = std.path.join(root, "content")
+    let layouts: str = std.path.join(root, "layouts")
+    std.sys.Fs.make_dir_all(content)?
+    std.sys.Fs.make_dir_all(layouts)?
+    std.sys.write_text(std.path.join(content, "index.md"), "# Home\n\nHello.\n")?
+    std.sys.write_text(std.path.join(content, "about.md"), "# About\n\nAbout page.\n")?
+    std.sys.write_text(std.path.join(layouts, "main.html"), "{{content}}")?
+}
+
+fn iso_collect(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    iso_collect_rec(root, "", mut out)?
+    out
+}
+fn iso_collect_rec(root: str, rel: str, mut out: Vec<str>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    for e in std.sys.Fs.list(dir)?.view_of() {
+        let child: str = if rel.is_empty() { e.name.clone() } else { "${rel}/${e.name}" }
+        match e.kind {
+            .File => { out.push(child.clone()) }
+            .Dir => { iso_collect_rec(root, child, mut out)? }
+            .Symlink => {}
+            .Other => {}
+        }
+    }
+}
+
+fn iso_snapshot_bytes(root: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = iso_collect(root)?
+    files.sort_by(|a,b| boris.core.cmp_str(a,b))
+    let blobs: Vec<Vec<u8>> = []
+    for f in files.view_of() {
+        blobs.push(std.sys.Fs.read(std.path.join(root, f))?)
+    }
+    blobs
+}
+
+fn iso_files_sorted(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = iso_collect(root)?
+    files.sort_by(|a,b| boris.core.cmp_str(a,b))
+    files
+}
+
+test "target isolation: overlapping destinations exit 2 and preserve prior tree" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-overlap")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let good_out: str = std.path.join(root, "dist")
+        // good build
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", good_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        let files_before: Vec<str> = iso_files_sorted(good_out.clone())?
+        let snap_before: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        // overlapping: html-dir inside content root should be rejected without touching good_out
+        let bad_overlap: str = std.path.join(content, "dist")
+        let rc: u8 = run_compiler(["build", "--input", content.clone(), "--html-dir", bad_overlap.clone(), "--html-layout", layout.clone(), "--quiet"])
+        assert rc == 2
+        assert !std.sys.Fs.exists(bad_overlap)?
+        assert !std.sys.Fs.exists("${bad_overlap}.boris-stage")?
+        // prior committed tree byte-identical
+        let files_after: Vec<str> = iso_files_sorted(good_out.clone())?
+        assert files_after.len() == files_before.len()
+        for i in 0..files_before.len() { assert files_after[i] == files_before[i] }
+        let snap_after: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        assert snap_after.len() == snap_before.len()
+        for i in 0..snap_before.len() { assert snap_after[i] == snap_before[i] }
+        // IR overlapping similarly
+        let ir_overlap: str = std.path.join(content, "ir")
+        let rc2: u8 = run_compiler(["--input", content.clone(), "--out", ir_overlap.clone(), "--quiet"])
+        // accept either 2 (our exit) – check preserved
+        assert rc2 == 2
+        // if rc2==2 then good_out still intact
+        let snap_after2: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        for i in 0..snap_before.len() { assert snap_after2[i] == snap_before[i] }
+    }
+}
+
+test "target isolation: successive builds to same dest are idempotent and atomic" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-idempotent")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let out: str = std.path.join(root, "dist")
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        let files1: Vec<str> = iso_files_sorted(out.clone())?
+        let snap1: Vec<Vec<u8>> = iso_snapshot_bytes(out.clone())?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+        // rebuild without changes should be byte-identical
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        let files2: Vec<str> = iso_files_sorted(out.clone())?
+        let snap2: Vec<Vec<u8>> = iso_snapshot_bytes(out.clone())?
+        assert files1.len() == files2.len()
+        for i in 0..files1.len() { assert files1[i] == files2[i] }
+        for i in 0..snap1.len() { assert snap1[i] == snap2[i] }
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+        // mutate content to remove a page: stale artifact must disappear, no leftovers
+        std.sys.Fs.remove(std.path.join(content, "about.md"))?
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        assert !std.sys.Fs.exists(std.path.join(out, "about.html"))?
+        assert std.sys.Fs.exists(std.path.join(out, "index.html"))?
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
+    }
+}
+
+test "target isolation: failed second target does not corrupt first previously committed tree" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-failed-target")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let a_out: str = std.path.join(root, "dist_a")
+        let b_out: str = std.path.join(root, "dist_b")
+        // Stage A succeeds
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", a_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        let snap_a_before: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
+        let files_a_before: Vec<str> = iso_files_sorted(a_out.clone())?
+        // Introduce failure (invalid frontmatter parent)
+        std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
+        // Target B fails
+        let rc: u8 = run_compiler(["build", "--input", content.clone(), "--html-dir", b_out.clone(), "--html-layout", layout.clone(), "--quiet"])
+        assert rc == 1
+        assert !std.sys.Fs.exists(b_out)?
+        assert !std.sys.Fs.exists("${b_out}.boris-stage")?
+        // Previously committed tree A remains byte-identical
+        let snap_a_after: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
+        let files_a_after: Vec<str> = iso_files_sorted(a_out.clone())?
+        assert files_a_after.len() == files_a_before.len()
+        for i in 0..files_a_before.len() { assert files_a_after[i] == files_a_before[i] }
+        for i in 0..snap_a_before.len() { assert snap_a_after[i] == snap_a_before[i] }
+
+        // Failed build to same directory as A also leaves it intact
+        let rc2: u8 = run_compiler(["build", "--input", content.clone(), "--html-dir", a_out.clone(), "--html-layout", layout.clone(), "--quiet"])
+        assert rc2 == 1
+        let snap_a_after2: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
+        for i in 0..snap_a_before.len() { assert snap_a_after2[i] == snap_a_before[i] }
+        assert !std.sys.Fs.exists("${a_out}.boris-stage")?
+
+        // Recovery: fixing content restores B and A independently
+        std.sys.Fs.remove(std.path.join(content, "bad.md"))?
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", b_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
+        assert std.sys.Fs.exists(std.path.join(b_out, "index.html"))?
+    }
+}
