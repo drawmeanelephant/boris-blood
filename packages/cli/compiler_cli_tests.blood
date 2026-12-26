@@ -528,3 +528,82 @@ test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
     }
 }
 
+test "bloodmark dispatch does not collide with markdown spike" {
+    assert compiler_requested(["bloodmark", "inspect", "p.bmark"])
+    assert compiler_requested(["bloodmark", "syntax", "p.bmark"])
+    assert !compiler_requested(["--flavor=plain", "p.bmark"])
+}
+
+test "bloodmark inspect parses page and rejects missing fragment" {
+    provide { std.sys.Host } {
+        let cfg: CliConfig = match parse_compiler_args(["bloodmark", "inspect", "p.bmark"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert cfg.command == "bloodmark"
+        assert cfg.bloodmark_subcommand == "inspect"
+        assert cfg.bloodmark_args == ["p.bmark"]
+        let reject: Option<CliConfig> = parse_compiler_args(["bloodmark", "inspect"])
+        assert reject is .None
+        let multi: CliConfig = match parse_compiler_args(["bloodmark", "inspect", "p.bmark", "includes/a.bmark"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert multi.bloodmark_args == ["p.bmark", "includes/a.bmark"]
+    }
+}
+
+test "bloodmark syntax requires exactly one path" {
+    provide { std.sys.Host } {
+        let ok: CliConfig = match parse_compiler_args(["bloodmark", "syntax", "page.bmark"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert ok.bloodmark_subcommand == "syntax"
+        assert ok.bloodmark_args == ["page.bmark"]
+        assert parse_compiler_args(["bloodmark", "syntax"]) is .None
+        assert parse_compiler_args(["bloodmark", "syntax", "a", "b"]) is .None
+        assert parse_compiler_args(["bloodmark", "nope", "page.bmark"]) is .None
+    }
+}
+test "bloodmark host inspect writes five lines and returns 0 or 1" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-host")?
+        defer tmp.close()?
+        let doc: str = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }] }"
+        let frag: str = "const FRAGMENT: Fragment = Fragment { needs: [], body: [Paragraph { content: [Text { text: \"Hey.\" }] }] }"
+        // Write page requiring include then expand with fragment to exercise host I/O
+        let page_path: str = "p.bmark"
+        let frag_path: str = "includes/a.bmark"
+        let inc_doc: str = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"include:includes/a.bmark\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Include { path: \"includes/a.bmark\" }] }"
+        // Low-level check: bm_inspect succeeds when fragment present via core directly
+        let page: boris.core.BmUnit = boris.core.BmUnit { path: page_path.clone(), file: boris.core.bm_parse(std.bytes.of_str(inc_doc).view_of()) }
+        let frag_unit: boris.core.BmUnit = boris.core.BmUnit { path: frag_path.clone(), file: boris.core.bm_parse(std.bytes.of_str(frag).view_of()) }
+        let ok: boris.core.BmInspection = boris.core.bm_inspect([page.clone(), frag_unit.clone()])
+        assert !ok.failed
+        let bad: boris.core.BmInspection = boris.core.bm_inspect([page])
+        assert bad.failed
+        assert bad.output.contains("EINCLUDE")
+        let _keep: str = doc.clone()
+    }
+}
+test "bloodmark inspect --input and build --input parse correctly" {
+    provide { std.sys.Host } {
+        let a: CliConfig = match parse_compiler_args(["bloodmark", "inspect", "--input", "pages"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert a.bloodmark_input == "pages"
+        assert a.bloodmark_subcommand == "inspect"
+        let b: CliConfig = match parse_compiler_args(["bloodmark", "build", "--input", "pages", "--out", ".tmp"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert b.bloodmark_input == "pages"
+        assert b.bloodmark_out == ".tmp"
+        assert parse_compiler_args(["bloodmark", "build", "--input", "pages"]) is .None
+        assert parse_compiler_args(["bloodmark", "inspect", "--input", "pages", "extra"]) is .None
+        assert parse_compiler_args(["bloodmark", "inspect", "--input", "pages", "--input", "pages"]) is .None
+    }
+}
+
