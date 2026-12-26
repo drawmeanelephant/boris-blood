@@ -1,0 +1,156 @@
+/// Content-local page assets (port of Zig content_asset discovery): a page
+/// owns exactly one sibling tree, `<stem>.assets/`, published under its id.
+namespace boris
+
+pub struct ContentAsset {
+    pub page_source: str
+    pub within_tree: str
+    pub source_rel: str
+    pub output_rel: str
+    pub bytes: Vec<u8>
+}
+
+pub enum AssetDiscovery {
+    Found(Vec<ContentAsset>)
+    /// Oracle error name, reported without a source location.
+    Rejected(str)
+    UnsafeSvg(boris.core.Diagnostic)
+}
+
+const UNSAFE_SVG_HINT: str = "Remove the named active construct or publish an inert SVG; Boris does not sanitize assets"
+const COLLISION_HINT: str = "Rename the asset or page so published paths do not collide"
+
+pub fn asset_diagnostic(path: str, line: u64, col: u64, message: str, hint: str) -> boris.core.Diagnostic {
+    boris.core.Diagnostic {
+        code: "EASSET", path: path.clone(), line: line, col: col,
+        message: message.clone(), hint: hint.clone(), page_id: .None,
+    }
+}
+
+pub fn valid_within_tree_path(path: str) -> bool {
+    if path.is_empty() { return false }
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return false }
+        let bytes: [u8] = segment
+        for c in bytes {
+            let alpha: bool = (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+            let digit: bool = c >= 48 && c <= 57
+            if !(alpha || digit || c == 46 || c == 95 || c == 45) { return false }
+        }
+    }
+    true
+}
+
+fn walk_page_assets(root: str, relative: str, mut out: Vec<str>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if relative.is_empty() { root.clone() } else { std.path.join(root, relative) }
+    for entry in std.sys.Fs.list(dir)? {
+        let child: str = if relative.is_empty() { entry.name.clone() } else { "${relative}/${entry.name}" }
+        match entry.kind {
+            .Dir => {
+                let failure: Option<str> = walk_page_assets(root, child, mut out)?
+                if failure.is_some() { return failure }
+            }
+            .File => {
+                if !valid_within_tree_path(child) { return .Some("AssetPath") }
+                out.push(child)
+            }
+            .Symlink => return .Some("AssetSymlink"),
+            .Other => {},
+        }
+    }
+    .None
+}
+
+fn asset_root_state(content_root: str, asset_root: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let slash: Option<u64> = find_last_slash(asset_root)
+    let parent: str = match slash { .Some(at) => std.path.join(content_root, asset_root[0..at].clone()), .None => content_root.clone() }
+    let name: str = match slash { .Some(at) => asset_root[at + 1..asset_root.len()].clone(), .None => asset_root.clone() }
+    for entry in std.sys.Fs.list(parent)? {
+        if entry.name == name { return .Some(entry.kind) }
+    }
+    .None
+}
+
+fn unsafe_svg_diagnostic(content_root: str, page_source: str, asset: ContentAsset, description: str) -> boris.core.Diagnostic needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source: Vec<u8> = std.sys.Fs.read(std.path.join(content_root, page_source))?
+    let mentioned: bool = find_sub(source, 0, asset.within_tree).is_some()
+    let note: str = if mentioned { "" } else { " (file not referenced by any page)" }
+    asset_diagnostic(asset.source_rel, 1, 1,
+        "content-local SVG contains active content: ${description}${note}", UNSAFE_SVG_HINT)
+}
+
+pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -> AssetDiscovery needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<ContentAsset> = []
+    for page in pages.view_of() {
+        let source_root: str = "${strip_owned_ext(page.source_path)}.assets"
+        match asset_root_state(content_root, source_root)? {
+            .None => continue,
+            .Some(kind) => match kind {
+                .Dir => {},
+                .Symlink => return .Rejected("AssetSymlink"),
+                _ => return .Rejected("AssetNotFile"),
+            },
+        }
+        let files: Vec<str> = []
+        match walk_page_assets(std.path.join(content_root, source_root), "", mut files)? {
+            .Some(failure) => return .Rejected(failure),
+            .None => {},
+        }
+        files.sort_by(|a, b| boris.core.cmp_str(a, b))
+        for within in files.view_of() {
+            let source_rel: str = "${source_root}/${within}"
+            let asset: ContentAsset = ContentAsset {
+                page_source: page.source_path.clone(),
+                within_tree: within.clone(),
+                source_rel: source_rel.clone(),
+                output_rel: "${page.id}.assets/${within}",
+                bytes: std.sys.Fs.read(std.path.join(content_root, source_rel))?,
+            }
+            if within.len() > 4 && lower_str(within).ends_with(".svg") {
+                match svg_violation(asset.bytes) {
+                    .Some(description) => return .UnsafeSvg(
+                        unsafe_svg_diagnostic(content_root, page.source_path, asset, description)?),
+                    .None => {},
+                }
+            }
+            found.push(asset)
+        }
+    }
+    .Found(found)
+}
+
+fn paths_overlap(left: str, right: str) -> bool {
+    let a: str = lower_str(left)
+    let b: str = lower_str(right)
+    a == b || a.starts_with("${b}/") || b.starts_with("${a}/")
+}
+
+/// Content asset outputs must not shadow a page, a theme asset, or each other
+/// on a case-insensitive filesystem.
+pub fn content_asset_collision(assets: Vec<ContentAsset>, pages: Vec<boris.core.Page>, theme_paths: Vec<str>) -> Option<boris.core.Diagnostic> {
+    let prefix: str = "content-local asset path collides with page or theme output"
+    for asset in assets.view_of() {
+        let owner: str = "\"${asset.output_rel}\" from \"${asset.page_source}\""
+        for page in pages.view_of() {
+            if paths_overlap(asset.output_rel, html_route(page.id)) {
+                return .Some(asset_diagnostic(page.source_path, 1, 1,
+                    "${prefix}: ${owner} collides with page \"${page.id}\" (${page.source_path})", COLLISION_HINT))
+            }
+        }
+        for theme in theme_paths.view_of() {
+            if paths_overlap(asset.output_rel, theme) {
+                return .Some(asset_diagnostic(asset.page_source, 1, 1,
+                    "${prefix}: ${owner} collides with theme output", COLLISION_HINT))
+            }
+        }
+    }
+    for i in 0..assets.len() {
+        for j in i + 1..assets.len() {
+            if paths_overlap(assets[i].output_rel, assets[j].output_rel) {
+                return .Some(asset_diagnostic(assets[i].page_source, 1, 1,
+                    "${prefix}: \"${assets[i].output_rel}\" from \"${assets[i].page_source}\" collides with another content-local asset", COLLISION_HINT))
+            }
+        }
+    }
+    .None
+}

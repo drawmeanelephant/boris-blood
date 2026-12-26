@@ -312,7 +312,7 @@ fn record_for_page(page: HtmlPage) -> ArtifactRecord {
     }
 }
 
-pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, search_json: str) -> Vec<ArtifactRecord> {
+pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, content_assets: Vec<ContentAsset>, search_json: str) -> Vec<ArtifactRecord> {
     let records: Vec<ArtifactRecord> = []
     if !search_json.is_empty() {
         let sbs: [u8] = search_json
@@ -328,6 +328,14 @@ pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, search_jso
             path: asset.rel_path.clone(), kind: "theme-asset", producer: "theme-assets",
             bytes: abs.len(), sha256: sha256_hex(abs), format_version: .None,
             dims: image_dimensions(asset.rel_path, abs), semantics: .Some("static"), advertised: .None,
+        })
+    }
+    for asset in content_assets.view_of() {
+        let abs: [u8] = asset.bytes.view_of()
+        records.push(ArtifactRecord {
+            path: asset.output_rel.clone(), kind: "content-asset", producer: "content-assets",
+            bytes: abs.len(), sha256: sha256_hex(abs), format_version: .None,
+            dims: image_dimensions(asset.output_rel, abs), semantics: .Some("content-reference"), advertised: .None,
         })
     }
     for page in pages.view_of() {
