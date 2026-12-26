@@ -92,6 +92,16 @@ jobs:
           zig build -Dvcs-revision=
           ./zig-out/bin/boris --version
           ./zig-out/bin/boris --build-info | grep -F '"vcsRevision": ""'
+          { echo '### Oracle binary digest (${{ matrix.os }})'; shasum -a 256 zig-out/bin/boris; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Rebuild oracle from a second export
+        shell: bash
+        run: |
+          export_dir="$RUNNER_TEMP/oracle-rebuild"
+          mkdir "$export_dir"
+          git -C oracle-src archive HEAD | tar -x -C "$export_dir"
+          cd "$export_dir"
+          zig build -Dvcs-revision=
+          shasum -a 256 zig-out/bin/boris | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install Blood 0.0.21
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -110,7 +120,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          report="$RUNNER_TEMP/spike-validate-report.txt"
+          mkdir -p "$RUNNER_TEMP/reports"
+          report="$RUNNER_TEMP/reports/spike-validate.txt"
           if python3 scripts/parity.py --cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$report"; then
             echo 'spike validate unexpectedly matched the oracle' >&2
             exit 1
@@ -118,16 +129,26 @@ jobs:
           grep -F 'exit: oracle=0 candidate=2' "$report"
       - name: Parity runner self-test (required)
         run: python3 scripts/parity.py --self-test --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --corpus "$GITHUB_WORKSPACE/oracle-src"
+      - name: Independent oracle builds behave identically (required)
+        run: python3 scripts/parity.py --commands validate,ir,build --skip-cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/oracle-rebuild/zig-out/bin/boris" --corpus "$GITHUB_WORKSPACE/oracle-src"
       - name: M2 graph and IR parity (required)
         shell: bash
         run: |
           set -o pipefail
-          python3 scripts/parity.py --m2 --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m2-parity-report.txt
+          python3 scripts/parity.py --m2 --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/m2.txt"
       - name: M3 explicit HTML slice (required)
         shell: bash
         run: |
           set -o pipefail
-          python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee m3-html-parity-report.txt
+          python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/m3-html.txt"
       - name: Full parity report (informational until M3)
         continue-on-error: true
-        run: python3 scripts/parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee parity-report.txt
+        run: python3 scripts/parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/full.txt"
+      - name: Upload parity reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parity-${{ matrix.os }}
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: ignore
+          retention-days: 14

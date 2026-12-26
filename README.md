@@ -63,6 +63,13 @@ CI tests the spike on standard Linux and macOS runners. Parity self-tests
 are required, and a separate required probe proves that the retained spike
 rendering entry point treats `validate` as a filename (exit 2) while oracle
 validation succeeds. The unrestricted report shows that mismatch explicitly
-alongside unsupported cases. A green build is not proof of Zig parity. The
-current oracle probe writes into the Zig checkout and can ignore failures. Do
-not run it against a working checkout.
+alongside unsupported cases. A green build is not proof of Zig parity.
+
+To compare against the oracle locally, build it from a clean export as
+described in [docs/ORACLE.md](docs/ORACLE.md), then run:
+
+    python3 scripts/parity.py --oracle EXPORT/zig-out/bin/boris --candidate ./boris-blood --corpus EXPORT
+
+The runner works in temporary sites, refuses a corpus that does not match
+`docs/oracle-corpus.sha256`, and exits 2 rather than reporting a result if a
+binary is missing, crashes, or either source tree changes.
