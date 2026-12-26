@@ -3,7 +3,7 @@
 Date: 2026-12-24. Toolchains: blood 0.0.21, zig boris v2026.12.3 oracle.
 Corpus: spike/probe.md rendered by (a) Zig boris full-site build, body
 fragment extracted from dist/probe.html, (b) this repo's CLI per flavor.
-Reproduce: scripts/oracle-diff.sh /path/to/zig-boris
+Reproduce: `scripts/parity.py --cases probe` (the original oracle-diff.sh was removed in M1)
 
 ## Result: GO with a custom event renderer — no stock flavor matches
 

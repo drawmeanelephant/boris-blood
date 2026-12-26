@@ -2,7 +2,7 @@
 ///
 /// Phase 0 S1: render Markdown bodies with Blood pkg/md after stripping
 /// frontmatter, so output can be diffed against the Zig Boris/Oliver
-/// oracle on the fixture corpus (scripts/oracle-diff.sh).
+/// oracle on the fixture corpus (scripts/parity.py).
 ///
 /// Compiler usage: bare boris builds the default HTML site, boris validate|check
 /// [--input=DIR] validates content, and boris --out=DIR emits IR.

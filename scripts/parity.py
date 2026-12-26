@@ -5,15 +5,24 @@ Compares two boris binaries on identical inputs in isolated temporary
 sites. The oracle is a reviewed Zig revision built from a clean export
 (see docs/ORACLE.md); this runner never writes into either source tree.
 
-Per case and command it captures exit code, stdout, stderr, and the
-full output tree (relative paths + sha256). Read-only validation cases
-also compare before/after snapshots so identical unwanted writes fail.
-Any difference fails with the first differing item named. Inputs are
-copied byte-for-byte, including invalid UTF-8 fixtures.
+Per case and command it captures exit code, raw stdout and stderr bytes,
+and the full output tree (relative paths, directories, and sha256).
+Read-only validation cases also compare before/after snapshots so
+identical unwanted writes fail. Any difference fails with the first
+differing item named. Inputs are copied byte-for-byte, including invalid
+UTF-8 fixtures, and nothing is trimmed, decoded or normalized before
+comparison.
+
+The corpus must match docs/oracle-corpus.sha256, and neither source tree
+may change during a run.
+
+Exit status: 0 parity, 1 a comparison failed, 2 the run itself is invalid
+(missing binary, crash, timeout, unpinned corpus, modified source tree).
 
 Usage:
   scripts/parity.py --oracle BIN --candidate BIN --corpus EXPORT_DIR
   scripts/parity.py --self-test --oracle BIN --corpus EXPORT_DIR
+  scripts/parity.py --write-pin --corpus EXPORT_DIR
 """
 import argparse
 import hashlib
@@ -22,6 +31,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+PIN_FILE = "docs/oracle-corpus.sha256"
+PINNED_PATHS = ["LICENSE", "build.zig.zon", "content", "docs/contracts/fixtures",
+                "fixtures", "static", "test/fixtures", "themes"]
+# Build products and caches; everything else in a source tree must stay put.
+VOLATILE_DIRS = {".git", ".blood", ".zig-cache", "zig-cache", "zig-out", "zig-pkg",
+                 "oracle-src", "__pycache__"}
+
+
+class InvalidRun(Exception):
+    """The harness could not produce a trustworthy comparison."""
+
 
 COMMANDS = {
     "validate": ["validate"],
@@ -246,16 +267,18 @@ def assemble_site(dest, case, corpus):
             f.write(data)
 
 
-def snapshot(root):
+def snapshot(root, skip=()):
     out = {}
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames.sort()
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for name in list(dirnames):
             p = os.path.join(dirpath, name)
             if os.path.islink(p):
                 rel = os.path.relpath(p, root)
                 out[rel] = "symlink:" + os.readlink(p)
                 dirnames.remove(name)
+            else:
+                out[os.path.relpath(p, root) + "/"] = "dir"
         for fn in sorted(filenames):
             p = os.path.join(dirpath, fn)
             rel = os.path.relpath(p, root)
@@ -271,30 +294,36 @@ def snapshot(root):
 
 
 def first_line_diff(a, b, label):
-    la, lb = a.splitlines(), b.splitlines()
+    """Name the first differing line of two byte strings, keeping terminators."""
+    if a == b:
+        return None
+    la, lb = a.split(b"\n"), b.split(b"\n")
     for i in range(max(len(la), len(lb))):
-        x = la[i] if i < len(la) else "<missing>"
-        y = lb[i] if i < len(lb) else "<missing>"
+        x = la[i] + (b"\n" if i < len(la) - 1 else b"") if i < len(la) else None
+        y = lb[i] + (b"\n" if i < len(lb) - 1 else b"") if i < len(lb) else None
         if x != y:
-            return "%s line %d: oracle=%r candidate=%r" % (label, i + 1, x[:200], y[:200])
-    return None
+            return "%s line %d: oracle=%s candidate=%s" % (label, i + 1, show(x), show(y))
+    raise AssertionError("unequal bytes without a differing line")
+
+
+def show(line):
+    if not line:
+        return "<missing>"
+    text = line.decode("utf-8", "backslashreplace")
+    return repr(text if len(text) <= 200 else text[:200] + "...")
 
 
 def first_tree_line_diff(oracle, cand, path):
-    try:
-        if os.path.islink(os.path.join(oracle["root"], path)) or os.path.islink(os.path.join(cand["root"], path)):
+    pair = []
+    for result in (oracle, cand):
+        full = os.path.join(result["root"], path)
+        if os.path.islink(full) or not os.path.isfile(full):
             return None
-        with open(os.path.join(oracle["root"], path), "rb") as f:
-            oracle_bytes = f.read()
-        with open(os.path.join(cand["root"], path), "rb") as f:
-            cand_bytes = f.read()
-        if b"\0" in oracle_bytes or b"\0" in cand_bytes:
-            return None
-        oracle_text = oracle_bytes.decode("utf-8")
-        cand_text = cand_bytes.decode("utf-8")
-    except (KeyError, OSError, UnicodeDecodeError):
+        with open(full, "rb") as f:
+            pair.append(f.read())
+    if b"\0" in pair[0] or b"\0" in pair[1]:
         return None
-    return first_line_diff(oracle_text, cand_text, "tree " + path)
+    return first_line_diff(pair[0], pair[1], "tree " + path)
 
 
 def compare_results(oracle, cand, case=None):
@@ -326,6 +355,7 @@ def compare_results(oracle, cand, case=None):
             d = first_tree_line_diff(oracle, cand, p)
             if d:
                 diffs.append(d)
+            break
     return diffs
 
 
@@ -336,19 +366,22 @@ def run_one(binary, case, corpus, cmd_name, work):
     try:
         proc = subprocess.run([binary] + COMMANDS[cmd_name], cwd=site,
                               capture_output=True, timeout=120)
-        result = {"exit": proc.returncode,
-                  "stdout": proc.stdout.decode("utf-8", "replace"),
-                  "stderr": proc.stderr.decode("utf-8", "replace"),
-                  "tree": snapshot(site), "root": site}
     except subprocess.TimeoutExpired:
-        result = {"exit": -99, "stdout": "", "stderr": "<timeout>",
-                  "tree": snapshot(site), "root": site}
+        raise InvalidRun("%s %s: %s timed out" % (case["name"], cmd_name, binary))
+    except OSError as error:
+        raise InvalidRun("cannot run %s: %s" % (binary, error.strerror))
+    if proc.returncode < 0:
+        raise InvalidRun("%s %s: %s died on signal %d" % (case["name"], cmd_name, binary, -proc.returncode))
+    result = {"exit": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr,
+              "tree": snapshot(site), "root": site}
     if before is not None:
         result["before"] = before
     return result
 
 
-def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
+def run_parity(oracle_bin, cand_bin, corpus, cases, keep=None, commands=None,
+               compare=compare_results):
+    """Run every case; `keep` is a directory that receives failing sites."""
     failures = 0
     total = 0
     requested = commands
@@ -367,7 +400,7 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
                 candidate_cmd = case.get("candidate_command", cmd)
                 o = run_one(oracle_bin, case, corpus, oracle_cmd, os.path.join(td, "o"))
                 c = run_one(cand_bin, case, corpus, candidate_cmd, os.path.join(td, "c"))
-                diffs = compare_results(o, c, case)
+                diffs = compare(o, c, case)
                 tag = "PASS" if not diffs else "FAIL"
                 if diffs:
                     failures += 1
@@ -378,12 +411,130 @@ def run_parity(oracle_bin, cand_bin, corpus, cases, keep=False, commands=None):
                 for d in diffs[:3]:
                     print("     " + d)
                 if diffs and keep:
-                    print("     artifacts retained under " + td)
+                    dest = os.path.join(keep, case["name"] + "." + cmd)
+                    shutil.rmtree(dest, ignore_errors=True)
+                    shutil.copytree(td, dest, symlinks=True)
+                    print("     artifacts retained under " + dest)
             finally:
-                if not keep or not diffs:
-                    shutil.rmtree(td)
+                shutil.rmtree(td)
     print("--- %d/%d passed" % (total - failures, total))
+    if total == 0:
+        raise InvalidRun("no comparisons selected")
     return failures
+
+
+def corpus_digests(corpus):
+    out = {}
+    for rel in PINNED_PATHS:
+        full = os.path.join(corpus, rel)
+        if os.path.isfile(full):
+            with open(full, "rb") as f:
+                out[rel] = hashlib.sha256(f.read()).hexdigest()
+        else:
+            for path, digest in snapshot(full).items():
+                if digest != "dir":
+                    out[rel + "/" + path] = digest
+    return out
+
+
+def write_pin(corpus, blood_root):
+    with open(os.path.join(blood_root, PIN_FILE), "w", encoding="utf-8") as f:
+        for path, digest in sorted(corpus_digests(corpus).items()):
+            f.write("%s  %s\n" % (digest, path))
+
+
+def verify_pin(corpus, blood_root):
+    want = {}
+    with open(os.path.join(blood_root, PIN_FILE), encoding="utf-8") as f:
+        for line in f:
+            digest, path = line.rstrip("\n").split("  ", 1)
+            want[path] = digest
+    have = corpus_digests(corpus)
+    for path in sorted(set(want) | set(have)):
+        if want.get(path) != have.get(path):
+            raise InvalidRun("corpus does not match %s at %s" % (PIN_FILE, path))
+
+
+def source_trees(corpus, blood_root):
+    return {root: snapshot(root, VOLATILE_DIRS) for root in (corpus, blood_root)}
+
+
+def verify_sources_unchanged(before):
+    for root, tree in before.items():
+        after = snapshot(root, VOLATILE_DIRS)
+        for path in sorted(set(tree) | set(after)):
+            if tree.get(path) != after.get(path):
+                raise InvalidRun("source tree changed during the run: " + os.path.join(root, path))
+
+
+# Each mutation wraps the oracle, runs it for real, and then corrupts exactly
+# one observable. (name, case, command, mutation body, expected first difference)
+MUTATIONS = [
+    ("byte", "contract-valid", "ir",
+     "p='ir/graph.json'; b=open(p,'rb').read(); open(p,'wb').write(b.replace(b'0.2.0',b'0.2.1',1))",
+     "tree: bytes differ: ir/graph.json"),
+    ("trailing-newline", "contract-valid", "ir",
+     "p='ir/graph.json'; b=open(p,'rb').read(); open(p,'wb').write(b.rstrip(b'\\n'))",
+     "tree: bytes differ: ir/graph.json"),
+    ("missing-asset", "contract-valid", "build",
+     "os.remove('dist/assets/css/'+sorted(os.listdir('dist/assets/css'))[0])",
+     "tree: missing in candidate: dist/assets/css/"),
+    ("extra-path", "contract-valid", "build",
+     "open('dist/unexpected.txt','w').close()",
+     "tree: extra in candidate: dist/unexpected.txt"),
+    ("extra-directory", "contract-valid", "build",
+     "os.mkdir('dist/unexpected')",
+     "tree: extra in candidate: dist/unexpected/"),
+    ("exit-code", "contract-valid", "validate",
+     "code=1",
+     "exit: oracle=0 candidate=1"),
+    ("diagnostic-order", "source-model-invalid", "validate",
+     "lines=err.splitlines(True); assert len(lines)>1 and lines[0]!=lines[1]; lines[0],lines[1]=lines[1],lines[0]; err=b''.join(lines)",
+     "stderr line 1: "),
+    ("stderr-newline", "contract-valid", "validate",
+     "err=err.rstrip(b'\\n')",
+     "stderr line 1: "),
+    ("stdout-invalid-byte", "contract-valid", "validate",
+     "out=out+b'\\xff'",
+     "stdout line 1: "),
+    ("sentinel", "validate-valid", "validate",
+     "open('dist/sentinel.txt','ab').write(b'!')",
+     "candidate tree changed during read-only command"),
+]
+
+MUTANT = """#!%s
+import os, subprocess, sys
+run = subprocess.run([%r] + sys.argv[1:], capture_output=True)
+code, out, err = run.returncode, run.stdout, run.stderr
+%s
+sys.stdout.buffer.write(out)
+sys.stderr.buffer.write(err)
+sys.exit(code)
+"""
+
+
+def missed_mutations(oracle_bin, corpus, compare):
+    """Run every mutant end to end and return the names `compare` failed to catch."""
+    cases = {c["name"]: c for c in corpus_cases(corpus) + validation_cases(corpus)}
+    missed = []
+    for name, case_name, cmd, body, expected in MUTATIONS:
+        caught = []
+
+        def recording(oracle, cand, case=None):
+            caught.extend(compare(oracle, cand, case))
+            return caught
+
+        with tempfile.TemporaryDirectory(prefix="parity-mutant-") as td:
+            mutant = os.path.join(td, "mutant")
+            with open(mutant, "w", encoding="utf-8") as f:
+                f.write(MUTANT % (sys.executable, oracle_bin, body))
+            os.chmod(mutant, 0o755)
+            print("mutation %s:" % name)
+            failures = run_parity(oracle_bin, mutant, corpus, [cases[case_name]],
+                                  commands=[cmd], compare=recording)
+        if failures != 1 or not caught or not caught[0].startswith(expected):
+            missed.append(name)
+    return missed
 
 
 def self_test(oracle_bin, corpus, blood_root):
@@ -396,53 +547,64 @@ def self_test(oracle_bin, corpus, blood_root):
     print("self-test 1: oracle vs oracle (must all pass)")
     fails = run_parity(oracle_bin, oracle_bin, corpus, cases)
     ok = ok and fails == 0
-    print("self-test 2: mutation detection (unit)")
-    a = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64}}
-    b = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "1" * 64}}
-    ok = ok and len(compare_results(a, b)) == 1
-    b2 = {"exit": 1, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64}}
-    ok = ok and any(d.startswith("exit:") for d in compare_results(a, b2))
-    b3 = {"exit": 0, "stdout": "ok\n", "stderr": "", "tree": {"x.txt": "0" * 64, "extra.txt": "0" * 64}}
-    ok = ok and any("extra" in d for d in compare_results(a, b3))
-    with tempfile.TemporaryDirectory(prefix="parity-self-test-") as td:
-        text_results = []
-        for label, text, digest in (("oracle", "same\noracle\n", "0" * 64),
-                                    ("candidate", "same\ncandidate\n", "1" * 64)):
-            root = os.path.join(td, label)
-            os.makedirs(root)
-            with open(os.path.join(root, "x.txt"), "w", encoding="utf-8") as f:
-                f.write(text)
-            text_results.append({"exit": 0, "stdout": "ok\n", "stderr": "",
-                                 "tree": {"x.txt": digest}, "root": root})
-        diagnostic = compare_results(text_results[0], text_results[1])
-        ok = ok and "tree x.txt line 2: oracle='oracle' candidate='candidate'" in diagnostic
-    preserve_case = {"preserve_tree": True}
-    unchanged = dict(a)
-    unchanged["before"] = dict(a["tree"])
-    changed = dict(a)
-    changed["before"] = dict(a["tree"])
-    changed["tree"] = {"x.txt": "1" * 64}
-    ok = ok and compare_results(unchanged, unchanged, preserve_case) == []
-    ok = ok and any("tree changed" in d for d in compare_results(changed, changed, preserve_case))
+    print("self-test 2: every end-to-end mutation must fail and name its difference")
+    missed = missed_mutations(oracle_bin, corpus, compare_results)
+    if missed:
+        print("missed mutations: " + ", ".join(missed))
+        ok = False
+    print("self-test 3: a comparator that ignores differences must be rejected")
+    blind = missed_mutations(oracle_bin, corpus, lambda oracle, cand, case=None: [])
+    ok = ok and len(blind) == len(MUTATIONS)
+    print("self-test 4: identical unwanted writes must fail read-only cases")
+    changed = {"exit": 0, "stdout": b"", "stderr": b"", "root": "",
+               "before": {"x.txt": "0" * 64}, "tree": {"x.txt": "1" * 64}}
+    ok = ok and any("tree changed" in d for d in compare_results(changed, changed, {"preserve_tree": True}))
+    print("self-test 5: a missing executable must invalidate the run")
+    try:
+        run_parity(oracle_bin, oracle_bin + ".missing", corpus, cases[:1], commands=["validate"])
+        ok = False
+    except InvalidRun as error:
+        print("     " + str(error))
     print("self-test:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--oracle", required=True)
+    ap.add_argument("--oracle")
     ap.add_argument("--candidate")
     ap.add_argument("--corpus", required=True, help="Zig clean-export dir (oracle pin root)")
     ap.add_argument("--cases", help="comma-separated case name filter")
+    ap.add_argument("--skip-cases", default="", help="comma-separated case names to leave out")
     ap.add_argument("--commands", help="comma-separated command name filter")
     ap.add_argument("--m2", action="store_true", help="run every graph/IR/check command except HTML build")
-    ap.add_argument("--keep", action="store_true", help="retain artifacts for differing cases")
+    ap.add_argument("--keep", metavar="DIR", help="copy both sites of each failing case under DIR")
+    ap.add_argument("--write-pin", action="store_true", help="regenerate %s from the corpus" % PIN_FILE)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
+    blood_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    args.corpus = os.path.abspath(args.corpus)
+    if args.write_pin:
+        write_pin(args.corpus, blood_root)
+        return 0
+    if not args.oracle:
+        ap.error("--oracle required")
     args.oracle = os.path.abspath(args.oracle)
     if args.candidate:
         args.candidate = os.path.abspath(args.candidate)
-    blood_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if args.keep:
+        args.keep = os.path.abspath(args.keep)
+        for root in (args.corpus, blood_root):
+            if os.path.commonpath([root, args.keep]) == root:
+                ap.error("--keep must be outside both source trees")
+    verify_pin(args.corpus, blood_root)
+    before = source_trees(args.corpus, blood_root)
+    status = run(ap, args, blood_root)
+    verify_sources_unchanged(before)
+    return status
+
+
+def run(ap, args, blood_root):
     if args.self_test:
         return self_test(args.oracle, args.corpus, blood_root)
     if not args.candidate:
@@ -454,6 +616,8 @@ def main():
     if args.cases:
         want = set(args.cases.split(","))
         cases = [c for c in cases if c["name"] in want]
+    skipped = set(args.skip_cases.split(","))
+    cases = [c for c in cases if c["name"] not in skipped]
     if args.m2 and args.commands:
         ap.error("--m2 and --commands are mutually exclusive")
     commands = M2_COMMANDS if args.m2 else (args.commands.split(",") if args.commands else None)
@@ -466,4 +630,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except InvalidRun as error:
+        print("invalid run: %s" % error, file=sys.stderr)
+        sys.exit(2)
