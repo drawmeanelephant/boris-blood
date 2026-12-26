@@ -70,6 +70,7 @@ COMMANDS = {
     "impact-json": ["impact", "{impact_id}", "--format", "json"],
     "check-json": ["check", "--format", "json"],
     "check-json-fail": ["check", "--format", "json", "--fail-on-unreferenced"],
+    "plan": ["plan", "--profile", "profile.json"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -80,7 +81,8 @@ SPIKE_COMMANDS = ["spike-validate"]
 GRAPH_COMMANDS = ["graph", "graph-dot"]
 IMPACT_COMMANDS = ["impact", "impact-json"]
 CHECK_JSON_COMMANDS = ["check-json", "check-json-fail"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS]
+PLAN_COMMANDS = ["plan"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS + PLAN_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -297,6 +299,24 @@ def check_json_cases(corpus):
         case = dict(by_name[name])
         case["commands"] = CHECK_JSON_COMMANDS
         cases.append(case)
+    return cases
+
+
+def plan_cases(corpus):
+    valid = os.path.join(corpus, "fixtures/content/valid")
+    cases = []
+    for name in ["minimal", "full", "github-pages", "nostr", "standard-site"]:
+        profile_path = os.path.join(corpus, "docs/contracts/fixtures/publication-plan", name, "profile.json")
+        with open(profile_path, "rb") as f:
+            profile_bytes = f.read()
+        cases.append({"name": "plan-" + name, "content": valid,
+                      "existing_files": [("profile.json", profile_bytes)],
+                      "commands": PLAN_COMMANDS})
+    cases.append({"name": "plan-missing-profile", "content": valid,
+                  "commands": PLAN_COMMANDS})
+    cases.append({"name": "plan-invalid-profile", "content": valid,
+                  "existing_files": [("profile.json", b"{}")],
+                  "commands": PLAN_COMMANDS})
     return cases
 
 
@@ -706,7 +726,7 @@ def run(ap, args, blood_root):
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
              validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
-             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + [probe_case(blood_root)])
+             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + plan_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

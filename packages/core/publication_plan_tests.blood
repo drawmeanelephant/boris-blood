@@ -1,0 +1,49 @@
+namespace boris.core
+
+const MINIMAL_PROFILE: str = "{\"format\":\"boris-publication-profile\",\"schema_version\":1,\"targets\":[{\"name\":\"public\",\"output\":\"dist\",\"public\":true,\"theme\":\"themes/boris\"}]}"
+
+const EXPECTED_MINIMAL_PLAN: str = """
+{
+  "format": "boris-publication-plan",
+  "schema_version": 1,
+  "input": "content",
+  "input_format": "markdown",
+  "site": null,
+  "targets": [
+    {
+      "name": "public",
+      "output": "dist",
+      "public": true,
+      "theme": "themes/boris",
+      "layout": null,
+      "layout_rules": [],
+      "projections": {
+        "html": true,
+        "sitemap": null,
+        "rss": null,
+        "llms": null,
+        "static": null
+      }
+    }
+  ],
+  "editions": {
+    "ir": null,
+    "rag": null,
+    "context": null
+  }
+}
+"""
+
+test "minimal publication profile renders the golden plan" {
+    let result: Result<str, str> = parse_publication_plan(std.bytes.of_str(MINIMAL_PROFILE), .None, .None)
+    match result {
+        .Ok(text) => assert text == "${EXPECTED_MINIMAL_PLAN}\n",
+        .Err(message) => { dbg(message); assert false },
+    }
+}
+
+test "publication plan validation errors match oracle messages" {
+    assert parse_publication_plan(std.bytes.of_str("{}"), .None, .None) == .Err("missing required field \"format\" in the profile root")
+    assert parse_publication_plan(std.bytes.of_str("{ "), .None, .None) == .Err("InvalidJson")
+    assert parse_publication_plan(std.bytes.of_str(MINIMAL_PROFILE), .Some("../x"), .None) == .Err("InvalidPath")
+}

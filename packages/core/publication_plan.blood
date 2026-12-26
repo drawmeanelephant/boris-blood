@@ -1,0 +1,1352 @@
+namespace boris.core
+
+struct PlanLayoutRule {
+    selector: str
+    layout: str
+}
+
+struct PlanPathProj {
+    path: str
+}
+
+struct PlanRssProj {
+    path: str
+    limit: i64
+}
+
+struct PlanTarget {
+    name: str
+    output: str
+    public_target: bool
+    theme: Option<str>
+    layout: Option<str>
+    layout_rules: Vec<PlanLayoutRule>
+    sitemap: Option<PlanPathProj>
+    rss: Option<PlanRssProj>
+    llms: Option<PlanPathProj>
+    static_dir: Option<str>
+}
+
+struct PlanSite {
+    url: Option<str>
+    title: Option<str>
+    description: Option<str>
+}
+
+struct PlanGithubPages {
+    base_url: str
+    origin: str
+    base_path: str
+    site_kind: str
+}
+
+struct PlanStandardSite {
+    base_url: str
+    origin: str
+    base_path: str
+    did: str
+    pds_origin: str
+    name: str
+    description: str
+    show_in_discover: bool
+    include: Vec<str>
+    exclude: Vec<str>
+    prune: bool
+}
+
+struct PlanEditionRag {
+    output: str
+    scope: Option<str>
+    split_size: Option<i64>
+    bundles_only: bool
+}
+
+struct PlanEditionContext {
+    output: str
+    scope: Option<str>
+    split_size: Option<i64>
+}
+
+struct PlanEditions {
+    ir: Option<str>
+    rag: Option<PlanEditionRag>
+    context: Option<PlanEditionContext>
+}
+
+struct PlanNostr {
+    enabled: bool
+    pubkey: str
+    articles: Vec<str>
+    relays: Vec<str>
+    timeout_ms: i64
+    retries: i64
+}
+
+struct PublicationPlan {
+    input: str
+    input_format: str
+    site: Option<PlanSite>
+    github_pages: Option<PlanGithubPages>
+    standard_site: Option<PlanStandardSite>
+    targets: Vec<PlanTarget>
+    editions: PlanEditions
+    nostr: Option<PlanNostr>
+}
+
+fn plan_bad() -> str { "InvalidJson" }
+
+fn cur_kind(c: std.json.Cursor) -> Result<std.json.Kind, str> {
+    try { .Ok(c.kind()?) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
+}
+
+fn expect_kind(c: std.json.Cursor, want: std.json.Kind, err_msg: str) -> Result<(), str> {
+    match cur_kind(c) {
+        .Ok(k) => if k == want { .Ok(()) } else { .Err(err_msg.clone()) },
+        .Err(e) => .Err(e),
+    }
+}
+
+fn scan_keys(c0: std.json.Cursor, scope: str) -> Result<Vec<str>, str> {
+    let c: std.json.Cursor = c0
+    let keys: Vec<str> = []
+    let done: bool = false
+    while !done {
+        let next: Option<std.json.Field> = try { c.next_field()? } catch {
+            std.json.Bad { .. } => return .Err(plan_bad()),
+        }
+        match next {
+            .Some(f) => {
+                let key: str = try { f.key_str()? } catch {
+                    std.json.Bad { .. } => return .Err(plan_bad()),
+                }
+                for existing in keys.view_of() {
+                    if existing == key {
+                        return .Err("duplicate key \"${key}\" in ${scope}")
+                    }
+                }
+                keys.push(key.clone())
+            }
+            .None => done = true,
+        }
+    }
+    .Ok(keys)
+}
+
+fn count_elems(c0: std.json.Cursor) -> Result<u64, str> {
+    let c: std.json.Cursor = c0
+    let count: u64 = 0
+    let done: bool = false
+    while !done {
+        let next: Option<std.json.Cursor> = try { c.next_elem()? } catch {
+            std.json.Bad { .. } => return .Err(plan_bad()),
+        }
+        match next {
+            .Some(_) => count += 1,
+            .None => done = true,
+        }
+    }
+    .Ok(count)
+}
+
+fn elem_at(c: std.json.Cursor, i: u64) -> Result<std.json.Cursor, str> {
+    try { .Ok(c.index(i)?) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
+}
+
+fn cursor_field(c: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { c.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+fn reject_unknown(keys: Vec<str>, scope: str, allowed: [str]) -> Result<(), str> {
+    for key in keys.view_of() {
+        let allowed_hit: bool = false
+        for candidate in allowed {
+            if candidate == key { allowed_hit = true }
+        }
+        if !allowed_hit { return .Err("unknown key \"${key}\" in ${scope}") }
+    }
+    .Ok(())
+}
+
+fn wrong_type_field(field: str, scope: str) -> str {
+    "wrong type for field \"${field}\" in ${scope}"
+}
+
+fn str_value(c: std.json.Cursor, field: str, scope: str) -> Result<str, str> {
+    match expect_kind(c, .Str, wrong_type_field(field, scope)) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    try { .Ok(c.as_str()?) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
+}
+
+fn bool_value(c: std.json.Cursor, field: str, scope: str) -> Result<bool, str> {
+    match expect_kind(c, .Bool, wrong_type_field(field, scope)) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    try { .Ok(c.as_bool()?) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
+}
+
+fn int_value(c: std.json.Cursor, field: str, scope: str) -> Result<i64, str> {
+    match expect_kind(c, .Number, wrong_type_field(field, scope)) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    try { .Ok(c.as_i64()?) } catch { std.json.Bad { .. } => .Err(wrong_type_field(field, scope)) }
+}
+
+fn opt_str_field(c: std.json.Cursor, name: str, scope: str) -> Result<Option<str>, str> {
+    match cursor_field(c, name) {
+        .Some(fc) => match str_value(fc, name, scope) {
+            .Ok(s) => .Ok(.Some(s.clone())),
+            .Err(e) => .Err(e),
+        },
+        .None => .Ok(.None),
+    }
+}
+
+fn req_str_field(c: std.json.Cursor, name: str, scope: str) -> Result<str, str> {
+    match cursor_field(c, name) {
+        .Some(fc) => str_value(fc, name, scope),
+        .None => .Err("missing required field \"${name}\" in ${scope}"),
+    }
+}
+
+fn opt_bool_field(c: std.json.Cursor, name: str, scope: str, fallback: bool) -> Result<bool, str> {
+    match cursor_field(c, name) {
+        .Some(fc) => bool_value(fc, name, scope),
+        .None => .Ok(fallback),
+    }
+}
+
+fn opt_int_field(c: std.json.Cursor, name: str, scope: str) -> Result<Option<i64>, str> {
+    match cursor_field(c, name) {
+        .Some(fc) => match int_value(fc, name, scope) {
+            .Ok(v) => .Ok(.Some(v)),
+            .Err(e) => .Err(e),
+        },
+        .None => .Ok(.None),
+    }
+}
+
+fn expect_object(c: std.json.Cursor, wrong_msg: str) -> Result<(), str> {
+    expect_kind(c, .Object, wrong_msg.clone())
+}
+
+fn scan_object_keys(c: std.json.Cursor, wrong_msg: str, scope: str) -> Result<Vec<str>, str> {
+    match expect_object(c, wrong_msg.clone()) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    scan_keys(c, scope.clone())
+}
+
+pub fn valid_plan_path(p: str) -> bool {
+    if p.is_empty() { return false }
+    if p.starts_with("/") || p.ends_with("/") { return false }
+    for seg in p.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." { return false }
+        if seg.contains("\\") { return false }
+    }
+    true
+}
+
+fn strip_trailing_slashes(s: str) -> str {
+    let out: str = s.clone()
+    while out.ends_with("/") && out.len() > 1 {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+fn find_byte(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { std.NotFound { .. } => .None }
+}
+
+fn normalize_url(raw: str) -> Option<str> {
+    let rest: str = if raw.starts_with("https://") {
+        raw[8..raw.len()].clone()
+    } else if raw.starts_with("http://") {
+        raw[7..raw.len()].clone()
+    } else {
+        return .None
+    }
+    if rest.is_empty() { return .None }
+    for cp in raw.chars() {
+        if cp <= 32 || cp == 127 { return .None }
+    }
+    let host: str = match find_byte(rest.clone(), "/") {
+        .Some(idx) => rest[0..idx].clone(),
+        .None => rest.clone(),
+    }
+    if host.is_empty() { return .None }
+    for cp in host.chars() {
+        let ok: bool = (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || cp == 46 || cp == 45 || cp == 58
+        if !ok { return .None }
+    }
+    .Some(strip_trailing_slashes(raw.clone()))
+}
+
+fn url_host(normalized: str) -> str {
+    let rest: str = if normalized.starts_with("https://") {
+        normalized[8..normalized.len()].clone()
+    } else if normalized.starts_with("http://") {
+        normalized[7..normalized.len()].clone()
+    } else {
+        normalized.clone()
+    }
+    match find_byte(rest.clone(), "/") {
+        .Some(idx) => rest[0..idx].clone(),
+        .None => rest,
+    }
+}
+
+fn valid_target_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for cp in name.chars() {
+        let ok: bool = (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || cp == 46 || cp == 45 || cp == 95
+        if !ok { return false }
+    }
+    true
+}
+
+fn valid_selector(selector: str) -> bool {
+    if selector == "role:trunk" || selector == "role:satellite" { return true }
+    if selector.starts_with("id:") {
+        return validate_entity_id(selector[3..selector.len()].clone())
+    }
+    false
+}
+
+fn valid_pubkey(pubkey: str) -> bool {
+    if pubkey.len() != 64 { return false }
+    for cp in pubkey.chars() {
+        let ok: bool = (cp >= 48 && cp <= 57) || (cp >= 97 && cp <= 102)
+        if !ok { return false }
+    }
+    true
+}
+
+fn normalize_relay(raw: str) -> Option<str> {
+    if !raw.starts_with("wss://") { return .None }
+    let stripped: str = strip_trailing_slashes(raw.clone())
+    let rest: str = stripped[6..stripped.len()].clone()
+    if rest.is_empty() || rest.contains("/") || rest.contains("@") || rest.contains("?") || rest.contains("#") { return .None }
+    let host: str = match find_byte(rest.clone(), ":") {
+        .Some(idx) => rest[0..idx].clone(),
+        .None => rest.clone(),
+    }
+    match find_byte(rest.clone(), ":") {
+        .Some(idx) => {
+            if rest[idx + 1..rest.len()].clone() != "443" { return .None }
+        }
+        .None => {}
+    }
+    if host.is_empty() || host.starts_with(".") || host.ends_with(".") || host.starts_with("-") || host.ends_with("-") { return .None }
+    for cp in host.chars() {
+        let ok: bool = (cp >= 48 && cp <= 57) || (cp >= 97 && cp <= 122) || cp == 46 || cp == 45
+        if !ok { return .None }
+    }
+    .Some("wss://${host}")
+}
+
+fn parse_site(c: std.json.Cursor) -> Result<PlanSite, str> {
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field("site", "site"), "site") {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, "site", ["url", "title", "description"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let raw_url: Option<str> = match opt_str_field(c, "url", "site") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let url: Option<str> = match raw_url {
+        .Some(raw) => match normalize_url(raw) {
+            .Some(norm) => .Some(norm),
+            .None => return .Err("InvalidSite"),
+        },
+        .None => .None,
+    }
+    let title: Option<str> = match opt_str_field(c, "title", "site") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match title {
+        .Some(t) => if t.is_empty() { return .Err("InvalidSite") },
+        .None => {}
+    }
+    let description: Option<str> = match opt_str_field(c, "description", "site") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match description {
+        .Some(d) => if d.is_empty() { return .Err("InvalidSite") },
+        .None => {}
+    }
+    .Ok(PlanSite { url: url, title: title, description: description })
+}
+
+fn normalize_base_path(raw: str) -> Option<str> {
+    let stripped: str = strip_trailing_slashes(raw.clone())
+    if stripped.is_empty() { return .Some("".clone()) }
+    if !stripped.starts_with("/") { return .None }
+    let segments: Vec<str> = stripped.split("/")
+    for i in 1..segments.len() {
+        let seg: str = segments[i].clone()
+        if seg.is_empty() || seg == "." || seg == ".." { return .None }
+    }
+    .Some(stripped)
+}
+
+struct PubBase {
+    base_url: str
+    origin: str
+    base_path: str
+}
+
+fn parse_pub_base(c: std.json.Cursor, site_url: Option<str>) -> Result<PubBase, str> {
+    let raw_base: str = match req_str_field(c, "base_url", "publication") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let raw_origin: str = match req_str_field(c, "origin", "publication") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let raw_path: str = match req_str_field(c, "base_path", "publication") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let base_url: str = match normalize_url(raw_base) {
+        .Some(v) => v,
+        .None => return .Err("InvalidPublication"),
+    }
+    let origin: str = match normalize_url(raw_origin) {
+        .Some(v) => v,
+        .None => return .Err("InvalidPublication"),
+    }
+    let base_path: str = match normalize_base_path(raw_path) {
+        .Some(v) => v,
+        .None => return .Err("InvalidPublication"),
+    }
+    if base_url != "${origin}${base_path}" { return .Err("InvalidPublication") }
+    match site_url {
+        .Some(su) => if su != base_url { return .Err("PublicationSiteMismatch") },
+        .None => {}
+    }
+    .Ok(PubBase { base_url: base_url, origin: origin, base_path: base_path })
+}
+
+fn parse_path_proj(c: std.json.Cursor, scope: str) -> Result<PlanPathProj, str> {
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field(scope.clone(), scope.clone()), scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["path"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let path: str = match req_str_field(c, "path", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(path.clone()) { return .Err("InvalidPath") }
+    .Ok(PlanPathProj { path: path })
+}
+
+fn parse_rss_proj(c: std.json.Cursor, scope: str) -> Result<PlanRssProj, str> {
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field("rss", scope.clone()), scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["path", "limit"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let path: str = match req_str_field(c, "path", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(path.clone()) { return .Err("InvalidPath") }
+    let limit: Option<i64> = match opt_int_field(c, "limit", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match limit {
+        .Some(v) => {
+            if v < 1 || v > 500 { return .Err("InvalidLimit") }
+            .Ok(PlanRssProj { path: path, limit: v })
+        }
+        .None => .Ok(PlanRssProj { path: path, limit: 20 }),
+    }
+}
+
+fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
+    let scope: str = "targets[${index}]"
+    let keys: Vec<str> = match scan_object_keys(c, "wrong type in ${scope}", scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["name", "output", "public", "theme", "layout", "layout_rules", "sitemap", "rss", "llms", "static"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let name: str = match req_str_field(c, "name", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_target_name(name.clone()) { return .Err("InvalidTarget") }
+    let output: str = match req_str_field(c, "output", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(output.clone()) { return .Err("InvalidPath") }
+    let public_target: bool = match opt_bool_field(c, "public", scope.clone(), false) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let theme: Option<str> = match opt_str_field(c, "theme", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match theme {
+        .Some(t) => if !valid_plan_path(t.clone()) { return .Err("InvalidPath") },
+        .None => {}
+    }
+    let layout: Option<str> = match opt_str_field(c, "layout", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match layout {
+        .Some(l) => if !valid_plan_path(l.clone()) { return .Err("InvalidPath") },
+        .None => {}
+    }
+    let layout_rules: Vec<PlanLayoutRule> = []
+    match cursor_field(c, "layout_rules") {
+        .Some(rc) => {
+            match expect_kind(rc, .Array, wrong_type_field("layout_rules", "${scope}.layout_rules")) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            let count: u64 = match count_elems(rc) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            for j in 0..count {
+                let elem: std.json.Cursor = match elem_at(rc, j) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let rule_scope: str = "${scope}.layout_rules[${j}]"
+                let rule_keys: Vec<str> = match scan_object_keys(elem, "wrong type in ${rule_scope}", rule_scope.clone()) {
+                    .Ok(k) => k,
+                    .Err(e) => return .Err(e),
+                }
+                match reject_unknown(rule_keys, rule_scope.clone(), ["selector", "layout"]) {
+                    .Ok(()) => {}
+                    .Err(e) => return .Err(e),
+                }
+                let selector: str = match req_str_field(elem, "selector", rule_scope.clone()) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let rule_layout: str = match req_str_field(elem, "layout", rule_scope.clone()) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                if !valid_selector(selector.clone()) { return .Err("InvalidLayout") }
+                if !valid_plan_path(rule_layout.clone()) { return .Err("InvalidPath") }
+                for existing in layout_rules.view_of() {
+                    if existing.selector == selector { return .Err("InvalidLayout") }
+                }
+                layout_rules.push(PlanLayoutRule { selector: selector, layout: rule_layout })
+            }
+        }
+        .None => {}
+    }
+    layout_rules.sort_by(|a: PlanLayoutRule, b: PlanLayoutRule| -> Ordering { cmp_str(a.selector.clone(), b.selector.clone()) })
+    let sitemap: Option<PlanPathProj> = .None
+    match cursor_field(c, "sitemap") {
+        .Some(sc) => {
+            let sub_scope: str = "${scope}.sitemap"
+            let sub_keys: Vec<str> = match scan_object_keys(sc, wrong_type_field("sitemap", sub_scope.clone()), sub_scope.clone()) {
+                .Ok(k) => k,
+                .Err(e) => return .Err(e),
+            }
+            match reject_unknown(sub_keys, sub_scope.clone(), ["path"]) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            let path: str = match req_str_field(sc, "path", sub_scope.clone()) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            if !valid_plan_path(path.clone()) { return .Err("InvalidPath") }
+            sitemap = .Some(PlanPathProj { path: path })
+        }
+        .None => {}
+    }
+    let rss: Option<PlanRssProj> = .None
+    match cursor_field(c, "rss") {
+        .Some(rc) => match parse_rss_proj(rc, "${scope}.rss") {
+            .Ok(v) => rss = .Some(v),
+            .Err(e) => return .Err(e),
+        },
+        .None => {}
+    }
+    let llms: Option<PlanPathProj> = .None
+    match cursor_field(c, "llms") {
+        .Some(lc) => {
+            let sub_scope: str = "${scope}.llms"
+            let sub_keys: Vec<str> = match scan_object_keys(lc, wrong_type_field("llms", sub_scope.clone()), sub_scope.clone()) {
+                .Ok(k) => k,
+                .Err(e) => return .Err(e),
+            }
+            match reject_unknown(sub_keys, sub_scope.clone(), ["path"]) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            let path: str = match req_str_field(lc, "path", sub_scope.clone()) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            if !valid_plan_path(path.clone()) { return .Err("InvalidPath") }
+            llms = .Some(PlanPathProj { path: path })
+        }
+        .None => {}
+    }
+    let static_dir: Option<str> = .None
+    match cursor_field(c, "static") {
+        .Some(stc) => {
+            let sub_scope: str = "${scope}.static"
+            let sub_keys: Vec<str> = match scan_object_keys(stc, wrong_type_field("static", sub_scope.clone()), sub_scope.clone()) {
+                .Ok(k) => k,
+                .Err(e) => return .Err(e),
+            }
+            match reject_unknown(sub_keys, sub_scope.clone(), ["dir"]) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            let dir: str = match req_str_field(stc, "dir", sub_scope.clone()) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            if !valid_plan_path(dir.clone()) { return .Err("InvalidPath") }
+            static_dir = .Some(dir)
+        }
+        .None => {}
+    }
+    .Ok(PlanTarget {
+        name: name, output: output, public_target: public_target, theme: theme, layout: layout,
+        layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
+    })
+}
+
+fn parse_str_array(c: std.json.Cursor, field: str, scope: str) -> Result<Vec<str>, str> {
+    match expect_kind(c, .Array, wrong_type_field(field.clone(), scope.clone())) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let count: u64 = match count_elems(c) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let values: Vec<str> = []
+    for i in 0..count {
+        let elem: std.json.Cursor = match elem_at(c, i) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        match expect_kind(elem, .Str, "wrong type in ${scope}[${i}]") {
+            .Ok(()) => {}
+            .Err(e) => return .Err(e),
+        }
+        match str_value(elem, field.clone(), scope.clone()) {
+            .Ok(s) => values.push(s.clone()),
+            .Err(e) => return .Err(e),
+        }
+    }
+    .Ok(values)
+}
+
+fn parse_edition_rag(c: std.json.Cursor) -> Result<PlanEditionRag, str> {
+    let scope: str = "editions.rag"
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field("rag", scope.clone()), scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["output", "scope", "split_size", "bundles_only"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let output: str = match req_str_field(c, "output", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(output.clone()) { return .Err("InvalidPath") }
+    let scope_value: Option<str> = match opt_str_field(c, "scope", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match scope_value {
+        .Some(s) => if !valid_plan_path(s.clone()) { return .Err("InvalidPath") },
+        .None => {}
+    }
+    let split_size: Option<i64> = match opt_int_field(c, "split_size", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match split_size {
+        .Some(v) => if v < 1 { return .Err("InvalidLimit") },
+        .None => {}
+    }
+    let bundles_only: bool = match opt_bool_field(c, "bundles_only", scope.clone(), false) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(PlanEditionRag { output: output, scope: scope_value, split_size: split_size, bundles_only: bundles_only })
+}
+
+fn parse_edition_context(c: std.json.Cursor) -> Result<PlanEditionContext, str> {
+    let scope: str = "editions.context"
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field("context", scope.clone()), scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["output", "scope", "split_size"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let output: str = match req_str_field(c, "output", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(output.clone()) { return .Err("InvalidPath") }
+    let scope_value: Option<str> = match opt_str_field(c, "scope", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match scope_value {
+        .Some(s) => if !valid_plan_path(s.clone()) { return .Err("InvalidPath") },
+        .None => {}
+    }
+    let split_size: Option<i64> = match opt_int_field(c, "split_size", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match split_size {
+        .Some(v) => if v < 1 { return .Err("InvalidLimit") },
+        .None => {}
+    }
+    .Ok(PlanEditionContext { output: output, scope: scope_value, split_size: split_size })
+}
+
+fn parse_nostr(c: std.json.Cursor) -> Result<PlanNostr, str> {
+    let scope: str = "nostr"
+    let keys: Vec<str> = match scan_object_keys(c, wrong_type_field("nostr", scope.clone()), scope.clone()) {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, scope.clone(), ["enabled", "pubkey", "articles", "relays", "timeout_ms", "retries"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let enabled: bool = match opt_bool_field(c, "enabled", scope.clone(), false) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let pubkey: Option<str> = match opt_str_field(c, "pubkey", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let articles: Vec<str> = []
+    let articles_present: bool = false
+    match cursor_field(c, "articles") {
+        .Some(ac) => {
+            articles_present = true
+            match parse_str_array(ac, "articles", "nostr.articles") {
+                .Ok(v) => articles = v,
+                .Err(e) => return .Err(e),
+            }
+        }
+        .None => {}
+    }
+    let relays: Vec<str> = []
+    match cursor_field(c, "relays") {
+        .Some(rc) => match parse_str_array(rc, "relays", "nostr.relays") {
+            .Ok(v) => relays = v,
+            .Err(e) => return .Err(e),
+        },
+        .None => {}
+    }
+    let timeout_ms: Option<i64> = match opt_int_field(c, "timeout_ms", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let retries: Option<i64> = match opt_int_field(c, "retries", scope.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if enabled {
+        match pubkey {
+            .Some(_) => {}
+            .None => return .Err("missing required field \"pubkey\" in nostr"),
+        }
+        if !articles_present { return .Err("missing required field \"articles\" in nostr") }
+    }
+    let pubkey_value: str = "".clone()
+    match pubkey {
+        .Some(pk) => {
+            if !valid_pubkey(pk.clone()) { return .Err("InvalidNostr") }
+            pubkey_value = pk.clone()
+        }
+        .None => {}
+    }
+    if articles_present && !enabled { return .Err("InvalidNostr") }
+    for article in articles.view_of() {
+        if article.is_empty() { return .Err("InvalidNostr") }
+    }
+    articles.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+    for i in 1..articles.len() {
+        if articles[i] == articles[i - 1] { return .Err("InvalidNostr") }
+    }
+    let normalized_relays: Vec<str> = []
+    for relay in relays.view_of() {
+        match normalize_relay(relay.clone()) {
+            .Some(norm) => normalized_relays.push(norm),
+            .None => return .Err("InvalidNostr"),
+        }
+    }
+    normalized_relays.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+    for i in 1..normalized_relays.len() {
+        if normalized_relays[i] == normalized_relays[i - 1] { return .Err("InvalidNostr") }
+    }
+    let timeout_value: i64 = match timeout_ms {
+        .Some(v) => {
+            if v < 1 { return .Err("InvalidNostr") }
+            v
+        }
+        .None => 10000,
+    }
+    let retries_value: i64 = match retries {
+        .Some(v) => {
+            if v < 0 { return .Err("InvalidNostr") }
+            v
+        }
+        .None => 0,
+    }
+    .Ok(PlanNostr {
+        enabled: enabled, pubkey: pubkey_value, articles: articles, relays: normalized_relays,
+        timeout_ms: timeout_value, retries: retries_value,
+    })
+}
+
+fn plan_q(mut b: std.bytes.Bytes, s: str) {
+    w_q(mut b, s)
+}
+
+fn plan_opt_str(mut b: std.bytes.Bytes, value: Option<str>) {
+    match value {
+        .Some(s) => w_q(mut b, s),
+        .None => b.push_str("null"),
+    }
+}
+
+fn plan_bool_text(value: bool) -> str {
+    if value { "true" } else { "false" }
+}
+
+fn render_plan(plan: PublicationPlan) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\n  \"format\": \"boris-publication-plan\",\n  \"schema_version\": 1,\n  \"input\": ")
+    plan_q(mut b, plan.input.clone())
+    b.push_str(",\n  \"input_format\": ")
+    plan_q(mut b, plan.input_format.clone())
+    b.push_str(",\n  \"site\": ")
+    match plan.site {
+        .Some(site) => {
+            b.push_str("{\n    \"url\": ")
+            plan_opt_str(mut b, site.url)
+            b.push_str(",\n    \"title\": ")
+            plan_opt_str(mut b, site.title)
+            b.push_str(",\n    \"description\": ")
+            plan_opt_str(mut b, site.description)
+            b.push_str("\n  }")
+        }
+        .None => b.push_str("null"),
+    }
+    match plan.github_pages {
+        .Some(pubn) => {
+            b.push_str(",\n  \"publication\": {\n    \"target\": \"github-pages\",\n    \"base_url\": ")
+            plan_q(mut b, pubn.base_url.clone())
+            b.push_str(",\n    \"origin\": ")
+            plan_q(mut b, pubn.origin.clone())
+            b.push_str(",\n    \"base_path\": ")
+            plan_q(mut b, pubn.base_path.clone())
+            b.push_str(",\n    \"site_kind\": ")
+            plan_q(mut b, pubn.site_kind.clone())
+            b.push_str("\n  }")
+        }
+        .None => {}
+    }
+    match plan.standard_site {
+        .Some(pubn) => {
+            b.push_str(",\n  \"publication\": {\n    \"target\": \"standard-site\",\n    \"base_url\": ")
+            plan_q(mut b, pubn.base_url.clone())
+            b.push_str(",\n    \"origin\": ")
+            plan_q(mut b, pubn.origin.clone())
+            b.push_str(",\n    \"base_path\": ")
+            plan_q(mut b, pubn.base_path.clone())
+            b.push_str(",\n    \"did\": ")
+            plan_q(mut b, pubn.did.clone())
+            b.push_str(",\n    \"pds_origin\": ")
+            plan_q(mut b, pubn.pds_origin.clone())
+            b.push_str(",\n    \"name\": ")
+            plan_q(mut b, pubn.name.clone())
+            b.push_str(",\n    \"description\": ")
+            plan_q(mut b, pubn.description.clone())
+            b.push_str(",\n    \"show_in_discover\": ${plan_bool_text(pubn.show_in_discover)},\n    \"include\": [")
+            for i in 0..pubn.include.len() {
+                if i > 0 { b.push_str(",") }
+                plan_q(mut b, pubn.include[i].clone())
+            }
+            b.push_str("],\n    \"exclude\": [")
+            for i in 0..pubn.exclude.len() {
+                if i > 0 { b.push_str(",") }
+                plan_q(mut b, pubn.exclude[i].clone())
+            }
+            b.push_str("],\n    \"prune\": ${plan_bool_text(pubn.prune)}\n  }")
+        }
+        .None => {}
+    }
+    b.push_str(",\n  \"targets\": [")
+    for ti in 0..plan.targets.len() {
+        let target: PlanTarget = plan.targets[ti].clone()
+        if ti > 0 { b.push_str(",") }
+        b.push_str("\n    {\n      \"name\": ")
+        plan_q(mut b, target.name.clone())
+        b.push_str(",\n      \"output\": ")
+        plan_q(mut b, target.output.clone())
+        b.push_str(",\n      \"public\": ${plan_bool_text(target.public_target)},\n      \"theme\": ")
+        plan_opt_str(mut b, target.theme.clone())
+        b.push_str(",\n      \"layout\": ")
+        plan_opt_str(mut b, target.layout.clone())
+        b.push_str(",\n      \"layout_rules\": [")
+        for ri in 0..target.layout_rules.len() {
+            let rule: PlanLayoutRule = target.layout_rules[ri].clone()
+            if ri > 0 { b.push_str(",") }
+            b.push_str("\n        {\"selector\": ")
+            plan_q(mut b, rule.selector.clone())
+            b.push_str(", \"layout\": ")
+            plan_q(mut b, rule.layout.clone())
+            b.push_str("}")
+        }
+        if target.layout_rules.len() > 0 { b.push_str("\n      ") }
+        b.push_str("],\n      \"projections\": {\n        \"html\": true,\n        \"sitemap\": ")
+        match target.sitemap {
+            .Some(proj) => {
+                b.push_str("{\"path\": ")
+                plan_q(mut b, proj.path.clone())
+                b.push_str("}")
+            }
+            .None => b.push_str("null"),
+        }
+        b.push_str(",\n        \"rss\": ")
+        match target.rss {
+            .Some(proj) => {
+                b.push_str("{\"path\": ")
+                plan_q(mut b, proj.path.clone())
+                b.push_str(", \"limit\": ${proj.limit}}")
+            }
+            .None => b.push_str("null"),
+        }
+        b.push_str(",\n        \"llms\": ")
+        match target.llms {
+            .Some(proj) => {
+                b.push_str("{\"path\": ")
+                plan_q(mut b, proj.path.clone())
+                b.push_str("}")
+            }
+            .None => b.push_str("null"),
+        }
+        b.push_str(",\n        \"static\": ")
+        match target.static_dir.clone() {
+            .Some(dir) => {
+                b.push_str("{\"dir\": ")
+                plan_q(mut b, dir.clone())
+                b.push_str("}")
+            }
+            .None => b.push_str("null"),
+        }
+        b.push_str("\n      }\n    }")
+    }
+    b.push_str("\n  ],\n  \"editions\": {\n    \"ir\": ")
+    match plan.editions.ir.clone() {
+        .Some(output) => {
+            b.push_str("{\"output\": ")
+            plan_q(mut b, output.clone())
+            b.push_str("}")
+        }
+        .None => b.push_str("null"),
+    }
+    b.push_str(",\n    \"rag\": ")
+    match plan.editions.rag {
+        .Some(rag) => {
+            b.push_str("{\"output\": ")
+            plan_q(mut b, rag.output.clone())
+            b.push_str(", \"scope\": ")
+            plan_opt_str(mut b, rag.scope.clone())
+            b.push_str(", \"split_size\": ")
+            match rag.split_size {
+                .Some(v) => b.push_str("${v}"),
+                .None => b.push_str("null"),
+            }
+            b.push_str(", \"bundles_only\": ${plan_bool_text(rag.bundles_only)}}")
+        }
+        .None => b.push_str("null"),
+    }
+    b.push_str(",\n    \"context\": ")
+    match plan.editions.context {
+        .Some(ctx) => {
+            b.push_str("{\"output\": ")
+            plan_q(mut b, ctx.output.clone())
+            b.push_str(", \"scope\": ")
+            plan_opt_str(mut b, ctx.scope.clone())
+            b.push_str(", \"split_size\": ")
+            match ctx.split_size {
+                .Some(v) => b.push_str("${v}"),
+                .None => b.push_str("null"),
+            }
+            b.push_str("}")
+        }
+        .None => b.push_str("null"),
+    }
+    b.push_str("\n  }")
+    match plan.nostr {
+        .Some(nostr) => {
+            b.push_str(",\n  \"nostr\": {\n    \"enabled\": ${plan_bool_text(nostr.enabled)},\n    \"kind\": 30023,\n    \"pubkey\": ")
+            plan_q(mut b, nostr.pubkey.clone())
+            b.push_str(",\n    \"articles\": [")
+            for i in 0..nostr.articles.len() {
+                if i > 0 { b.push_str(",") }
+                b.push_str("\n      ")
+                plan_q(mut b, nostr.articles[i].clone())
+            }
+            if nostr.articles.len() > 0 { b.push_str("\n    ") }
+            b.push_str("],\n    \"relays\": [")
+            for i in 0..nostr.relays.len() {
+                if i > 0 { b.push_str(",") }
+                b.push_str("\n      ")
+                plan_q(mut b, nostr.relays[i].clone())
+            }
+            if nostr.relays.len() > 0 { b.push_str("\n    ") }
+            b.push_str("],\n    \"timeout_ms\": ${nostr.timeout_ms},\n    \"retries\": ${nostr.retries}\n  }")
+        }
+        .None => {}
+    }
+    b.push_str("\n}\n")
+    b.into_str_lossy()
+}
+
+pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_override: Option<str>) -> Result<str, str> {
+    let root: std.json.Cursor = std.json.Cursor.new(src)
+    let skipped: Result<(), str> = try { root.skip_value()?; .Ok(()) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
+    match skipped {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    if !root.at_end() { return .Err(plan_bad()) }
+    let root: std.json.Cursor = std.json.Cursor.new(src)
+    let keys: Vec<str> = match scan_object_keys(root, "wrong type in the profile root", "the profile root") {
+        .Ok(k) => k,
+        .Err(e) => return .Err(e),
+    }
+    match reject_unknown(keys, "the profile root", ["format", "schema_version", "input", "input_format", "site", "publication", "targets", "editions", "nostr"]) {
+        .Ok(()) => {}
+        .Err(e) => return .Err(e),
+    }
+    let format: str = match req_str_field(root, "format", "the profile root") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if format != "boris-publication-profile" { return .Err("InvalidFormat") }
+    let schema_version: i64 = match cursor_field(root, "schema_version") {
+        .Some(c) => match int_value(c, "schema_version", "the profile root") {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        },
+        .None => return .Err("missing required field \"schema_version\" in the profile root"),
+    }
+    if schema_version != 1 { return .Err("InvalidSchemaVersion") }
+    let input: str = match opt_str_field(root, "input", "the profile root") {
+        .Ok(.Some(v)) => v,
+        .Ok(.None) => "content".clone(),
+        .Err(e) => return .Err(e),
+    }
+    if !valid_plan_path(input.clone()) { return .Err("InvalidPath") }
+    let input_format: str = match opt_str_field(root, "input_format", "the profile root") {
+        .Ok(.Some(v)) => v,
+        .Ok(.None) => "markdown".clone(),
+        .Err(e) => return .Err(e),
+    }
+    if input_format != "markdown" && input_format != "textile" { return .Err("InvalidInputFormat") }
+    let site: Option<PlanSite> = .None
+    match cursor_field(root, "site") {
+        .Some(sc) => match parse_site(sc) {
+            .Ok(v) => site = .Some(v),
+            .Err(e) => return .Err(e),
+        },
+        .None => {}
+    }
+    let site_url: Option<str> = match site.clone() {
+        .Some(s) => s.url.clone(),
+        .None => .None,
+    }
+    let github_pages: Option<PlanGithubPages> = .None
+    let standard_site: Option<PlanStandardSite> = .None
+    match cursor_field(root, "publication") {
+        .Some(pc) => {
+            let pub_keys: Vec<str> = match scan_object_keys(pc, wrong_type_field("publication", "publication"), "publication") {
+                .Ok(k) => k,
+                .Err(e) => return .Err(e),
+            }
+            let pub_target: str = match req_str_field(pc, "target", "publication") {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            if pub_target == "github-pages" {
+                match reject_unknown(pub_keys, "publication", ["target", "base_url", "origin", "base_path"]) {
+                    .Ok(()) => {}
+                    .Err(e) => return .Err(e),
+                }
+                let base: PubBase = match parse_pub_base(pc, site_url.clone()) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let site_kind: str = if !base.base_path.is_empty() {
+                    "project-site".clone()
+                } else if url_host(base.origin.clone()).ends_with(".github.io") {
+                    "root-site".clone()
+                } else {
+                    "custom-domain".clone()
+                }
+                github_pages = .Some(PlanGithubPages { base_url: base.base_url, origin: base.origin, base_path: base.base_path, site_kind: site_kind })
+            } else if pub_target == "standard-site" {
+                match reject_unknown(pub_keys, "publication", ["target", "base_url", "origin", "base_path", "did", "pds", "name", "description", "show_in_discover", "include", "exclude", "prune"]) {
+                    .Ok(()) => {}
+                    .Err(e) => return .Err(e),
+                }
+                let base: PubBase = match parse_pub_base(pc, site_url.clone()) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let did: str = match req_str_field(pc, "did", "publication") {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let pds_raw: Option<str> = match opt_str_field(pc, "pds", "publication") {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let pds_origin: str = match pds_raw {
+                    .Some(raw) => match normalize_url(raw) {
+                        .Some(norm) => norm,
+                        .None => return .Err("InvalidPublication"),
+                    },
+                    .None => return .Err("InvalidPublication"),
+                }
+                let ss_name: Option<str> = match opt_str_field(pc, "name", "publication") {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let ss_description: Option<str> = match opt_str_field(pc, "description", "publication") {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let show_in_discover: bool = match opt_bool_field(pc, "show_in_discover", "publication", false) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                let include: Vec<str> = []
+                match cursor_field(pc, "include") {
+                    .Some(ic) => match parse_str_array(ic, "include", "publication.include") {
+                        .Ok(v) => include = v,
+                        .Err(e) => return .Err(e),
+                    },
+                    .None => return .Err("InvalidPublication"),
+                }
+                let exclude: Vec<str> = []
+                match cursor_field(pc, "exclude") {
+                    .Some(ec) => match parse_str_array(ec, "exclude", "publication.exclude") {
+                        .Ok(v) => exclude = v,
+                        .Err(e) => return .Err(e),
+                    },
+                    .None => return .Err("InvalidPublication"),
+                }
+                let prune: bool = match opt_bool_field(pc, "prune", "publication", false) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                match ss_name {
+                    .Some(_) => {}
+                    .None => return .Err("InvalidPublication"),
+                }
+                match ss_description {
+                    .Some(_) => {}
+                    .None => return .Err("InvalidPublication"),
+                }
+                standard_site = .Some(PlanStandardSite {
+                    base_url: base.base_url, origin: base.origin, base_path: base.base_path, did: did,
+                    pds_origin: pds_origin,
+                    name: match ss_name { .Some(v) => v, .None => "".clone() },
+                    description: match ss_description { .Some(v) => v, .None => "".clone() },
+                    show_in_discover: show_in_discover, include: include, exclude: exclude, prune: prune,
+                })
+            } else {
+                return .Err("InvalidPublication")
+            }
+        }
+        .None => {}
+    }
+    let targets: Vec<PlanTarget> = []
+    match cursor_field(root, "targets") {
+        .Some(tc) => {
+            match expect_kind(tc, .Array, wrong_type_field("targets", "targets")) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            let count: u64 = match count_elems(tc) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            for i in 0..count {
+                let elem: std.json.Cursor = match elem_at(tc, i) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(e),
+                }
+                match parse_target(elem, i) {
+                    .Ok(t) => targets.push(t),
+                    .Err(e) => return .Err(e),
+                }
+            }
+        }
+        .None => {}
+    }
+    if targets.is_empty() { return .Err("NoPublicationOutput") }
+    for i in 1..targets.len() {
+        for j in 0..i {
+            if targets[i].name == targets[j].name { return .Err("InvalidTarget") }
+        }
+    }
+    targets.sort_by(|a: PlanTarget, b: PlanTarget| -> Ordering { cmp_str(a.name.clone(), b.name.clone()) })
+    let site_has_url: bool = match site.clone() {
+        .Some(s) => s.url.is_some(),
+        .None => false,
+    }
+    let site_has_title: bool = match site.clone() {
+        .Some(s) => s.title.is_some(),
+        .None => false,
+    }
+    let site_has_description: bool = match site.clone() {
+        .Some(s) => s.description.is_some(),
+        .None => false,
+    }
+    for target in targets.view_of() {
+        if target.sitemap.is_some() || target.llms.is_some() {
+            if !target.public_target { return .Err("PublicArtifactRequiresPublicTarget") }
+            if !site_has_url { return .Err("PublicArtifactRequiresSiteUrl") }
+        }
+        if target.rss.is_some() {
+            if !target.public_target { return .Err("PublicArtifactRequiresPublicTarget") }
+            if !site_has_url { return .Err("PublicArtifactRequiresSiteUrl") }
+            if !site_has_title || !site_has_description { return .Err("RssRequiresSiteMetadata") }
+        }
+    }
+    let editions: PlanEditions = PlanEditions { ir: .None, rag: .None, context: .None }
+    match cursor_field(root, "editions") {
+        .Some(ec) => {
+            let ed_keys: Vec<str> = match scan_object_keys(ec, wrong_type_field("editions", "editions"), "editions") {
+                .Ok(k) => k,
+                .Err(e) => return .Err(e),
+            }
+            match reject_unknown(ed_keys, "editions", ["ir", "rag", "context"]) {
+                .Ok(()) => {}
+                .Err(e) => return .Err(e),
+            }
+            match cursor_field(ec, "ir") {
+                .Some(ic) => {
+                    let ir_scope: str = "editions.ir"
+                    let ir_keys: Vec<str> = match scan_object_keys(ic, wrong_type_field("ir", ir_scope.clone()), ir_scope.clone()) {
+                        .Ok(k) => k,
+                        .Err(e) => return .Err(e),
+                    }
+                    match reject_unknown(ir_keys, ir_scope.clone(), ["output"]) {
+                        .Ok(()) => {}
+                        .Err(e) => return .Err(e),
+                    }
+                    let ir_output: str = match req_str_field(ic, "output", ir_scope.clone()) {
+                        .Ok(v) => v,
+                        .Err(e) => return .Err(e),
+                    }
+                    if !valid_plan_path(ir_output.clone()) { return .Err("InvalidPath") }
+                    editions.ir = .Some(ir_output)
+                }
+                .None => {}
+            }
+            match cursor_field(ec, "rag") {
+                .Some(rc) => match parse_edition_rag(rc) {
+                    .Ok(v) => editions.rag = .Some(v),
+                    .Err(e) => return .Err(e),
+                },
+                .None => {}
+            }
+            match cursor_field(ec, "context") {
+                .Some(cc) => match parse_edition_context(cc) {
+                    .Ok(v) => editions.context = .Some(v),
+                    .Err(e) => return .Err(e),
+                },
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    let nostr: Option<PlanNostr> = .None
+    match cursor_field(root, "nostr") {
+        .Some(nc) => match parse_nostr(nc) {
+            .Ok(v) => nostr = .Some(v),
+            .Err(e) => return .Err(e),
+        },
+        .None => {}
+    }
+    match nostr.clone() {
+        .Some(n) => {
+            if n.enabled && github_pages.is_none() && standard_site.is_none() {
+                return .Err("NostrRequiresPublication")
+            }
+        }
+        .None => {}
+    }
+    let final_input: str = input.clone()
+    match input_override.clone() {
+        .Some(over) => {
+            if !valid_plan_path(over.clone()) { return .Err("InvalidPath") }
+            final_input = over.clone()
+        }
+        .None => {}
+    }
+    match html_dir_override.clone() {
+        .Some(over) => {
+            if targets.len() != 1 { return .Err("AmbiguousHtmlOverride") }
+            if !valid_plan_path(over.clone()) { return .Err("InvalidPath") }
+            targets[0].output = over.clone()
+        }
+        .None => {}
+    }
+    .Ok(render_plan(PublicationPlan {
+        input: final_input, input_format: input_format, site: site, github_pages: github_pages,
+        standard_site: standard_site, targets: targets, editions: editions, nostr: nostr,
+    }))
+}
