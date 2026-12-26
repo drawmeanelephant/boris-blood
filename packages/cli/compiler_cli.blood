@@ -22,6 +22,7 @@ struct CliConfig {
     jobs: u64
     incremental: bool
     quiet: bool
+    no_search: bool
     policy: boris.core.CheckPolicy
 }
 
@@ -29,7 +30,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
     if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "--version" { return true }
     for word in args.view_of() {
-        if word == "--no-rag" || word == "--quiet" || word == "--input" || word == "--out" ||
+        if word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
             word.starts_with("--input=") || word.starts_with("--out=") ||
             word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
@@ -66,6 +67,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let __static_dir_set: bool = false
     let jobs: u64 = 1
     let incremental: bool = false
+    let no_search: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
 
     loop (i: u64 = start) {
@@ -148,6 +150,10 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if word == "--incremental" {
             incremental = true
+            continue(i + 1)
+        }
+        if word == "--no-search" {
+            no_search = true
             continue(i + 1)
         }
         if word == "--no-rag" {
@@ -245,6 +251,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         jobs: jobs,
         incremental: incremental,
         quiet: quiet,
+        no_search: no_search,
         policy: policy,
     })
 }
@@ -913,7 +920,7 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     let theme_assets: Vec<ThemeAsset> = []
     let asset_code: u8 = copy_theme_assets(config.html_layout, stage, mut theme_assets)?
     if asset_code != 0 { std.sys.Fs.remove_tree(stage)?; return asset_code }
-    let search_json: str = publish_search_index(pages, stage)?
+    let search_json: str = if config.no_search { "" } else { publish_search_index(pages, stage)? }
     let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, search_json)
     let artifacts: str = artifacts_json(records)
     let proof_dir: str = std.path.join(stage, "_boris/proof")

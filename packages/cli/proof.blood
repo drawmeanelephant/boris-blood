@@ -314,12 +314,14 @@ fn record_for_page(page: HtmlPage) -> ArtifactRecord {
 
 pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, search_json: str) -> Vec<ArtifactRecord> {
     let records: Vec<ArtifactRecord> = []
-    let sbs: [u8] = search_json
-    records.push(ArtifactRecord {
-        path: "_boris/search/search-index.json", kind: "rendered-search",
-        producer: "rendered-search", bytes: sbs.len(), sha256: sha256_hex(sbs),
-        format_version: .Some("1"), dims: .None, semantics: .None, advertised: .None,
-    })
+    if !search_json.is_empty() {
+        let sbs: [u8] = search_json
+        records.push(ArtifactRecord {
+            path: "_boris/search/search-index.json", kind: "rendered-search",
+            producer: "rendered-search", bytes: sbs.len(), sha256: sha256_hex(sbs),
+            format_version: .Some("1"), dims: .None, semantics: .None, advertised: .None,
+        })
+    }
     for asset in assets.view_of() {
         let abs: [u8] = asset.bytes.view_of()
         records.push(ArtifactRecord {
@@ -638,9 +640,13 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
     }
-    let search_mismatch: bool = match written_search.clone() {
-        .Some(w) => w != search_json,
-        .None => true,
+    let search_mismatch: bool = if search_json.is_empty() {
+        written_search.is_some()
+    } else {
+        match written_search.clone() {
+            .Some(w) => w != search_json,
+            .None => true,
+        }
     }
     if search_mismatch {
         findings.push(make_finding("SEARCH_CONTENT_MISMATCH", "artifact", "error", "publication",
@@ -664,10 +670,12 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
 
     let html_coverage_v: str = "complete"
     let search_coverage_v: str = "complete"
+    let search_eligible: u64 = if search_json.is_empty() { 0 } else { 1 }
+    let search_checked: u64 = if search_json.is_empty() { 0 } else { 1 }
     let lines: Vec<CheckLine> = [
         CheckLine { id: "artifact-integrity", status: integrity_status.clone(), coverage: integrity_coverage.clone(), eligible: records.len(), checked: checked_count, findings_count: integrity_count, errors: count_sev(findings, 0, integrity_count, "error"), warnings: count_sev(findings, 0, integrity_count, "warning"), infos: count_sev(findings, 0, integrity_count, "info"), subject_digest: all_digest.clone(), supporting_digest: empty_d.clone(), subj_statuses: ["committed"], subj_kinds: [], supp_statuses: [], supp_kinds: [] },
         CheckLine { id: "rendered-html", status: html_status.clone(), coverage: html_coverage_v, eligible: pages.len(), checked: pages.len(), findings_count: html_count, errors: count_sev(findings, html_offset, html_count, "error"), warnings: count_sev(findings, html_offset, html_count, "warning"), infos: count_sev(findings, html_offset, html_count, "info"), subject_digest: html_digest.clone(), supporting_digest: all_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["html-page"], supp_statuses: ["committed"], supp_kinds: [] },
-        CheckLine { id: "rendered-search", status: search_status.clone(), coverage: search_coverage_v, eligible: 1, checked: 1, findings_count: search_count, errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info"), subject_digest: search_digest.clone(), supporting_digest: html_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["rendered-search"], supp_statuses: ["committed"], supp_kinds: ["html-page"] },
+        CheckLine { id: "rendered-search", status: search_status.clone(), coverage: search_coverage_v, eligible: search_eligible, checked: search_checked, findings_count: search_count, errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info"), subject_digest: search_digest.clone(), supporting_digest: html_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["rendered-search"], supp_statuses: ["committed"], supp_kinds: ["html-page"] },
     ]
 
     let checks_text: str = checks_json(records, artifacts_text, lines, findings,
