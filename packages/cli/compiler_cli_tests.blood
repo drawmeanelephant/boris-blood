@@ -577,14 +577,14 @@ test "bloodmark host inspect writes five lines and returns 0 or 1" {
         let frag_path: str = "includes/a.bmark"
         let inc_doc: str = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"include:includes/a.bmark\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Include { path: \"includes/a.bmark\" }] }"
         // Low-level check: bm_inspect succeeds when fragment present via core directly
-        let page: boris.core.BmUnit = boris.core.BmUnit { path: page_path.clone(), file: boris.core.bm_parse(std.bytes.of_str(inc_doc).view_of()) }
-        let frag_unit: boris.core.BmUnit = boris.core.BmUnit { path: frag_path.clone(), file: boris.core.bm_parse(std.bytes.of_str(frag).view_of()) }
+        let page: boris.core.BmUnit = boris.core.BmUnit { path: page_path, file: boris.core.bm_parse(std.bytes.of_str(inc_doc).view_of()) }
+        let frag_unit: boris.core.BmUnit = boris.core.BmUnit { path: frag_path, file: boris.core.bm_parse(std.bytes.of_str(frag).view_of()) }
         let ok: boris.core.BmInspection = boris.core.bm_inspect([page.clone(), frag_unit.clone()])
         assert !ok.failed
         let bad: boris.core.BmInspection = boris.core.bm_inspect([page])
         assert bad.failed
         assert bad.output.contains("EINCLUDE")
-        let _keep: str = doc.clone()
+        let _keep: str = doc
     }
 }
 test "bloodmark inspect --input and build --input parse correctly" {

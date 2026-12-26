@@ -1609,7 +1609,7 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             for frag in frags.view_of() { all.push(frag.clone()) }
             let inspection: boris.core.BmInspection = boris.core.bm_inspect(all)
             if inspection.failed {
-                try { std.sys.Stdio.write_err_bytes(inspection.output)? } catch { std.sys.IoError { .. } => {} }
+                try { std.sys.Stdio.write_err_bytes(inspection.output)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: unable to write diagnostics") } }
                 failures += 1
                 continue
             }
@@ -1619,7 +1619,7 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             let provenance: str = if lines.len() > 1 { "${lines[1]}\n" } else { "" }
             let dependencies: str = if lines.len() > 2 { "${lines[2]}\n" } else { "" }
             let sources: str = if lines.len() > 3 { "${lines[3]}\n" } else { "" }
-            let html_quoted: str = if lines.len() > 4 { lines[4].clone() } else { "" }
+            let _html_quoted: str = if lines.len() > 4 { lines[4].clone() } else { "" }
             let page_id: str = page.file.tree.nodes[boris.core.bm_field(page.file, 0, "id")].decoded.clone()
             let dir: str = std.path.join(stage, page_id.clone())
             // Derive HTML by re-running inspection to get raw string rather than de-quoting JSON escapes manually
@@ -1639,7 +1639,7 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             }
         }
         if failures > 0 {
-            try { std.sys.Fs.remove_tree(stage)? } catch { std.sys.IoError { .. } => {} }
+            try { std.sys.Fs.remove_tree(stage)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: unable to clean staged output") } }
             return 1
         }
         try {
