@@ -71,6 +71,8 @@ COMMANDS = {
     "check-json": ["check", "--format", "json"],
     "check-json-fail": ["check", "--format", "json", "--fail-on-unreferenced"],
     "plan": ["plan", "--profile", "profile.json"],
+    "check-stale": ["check", "--as-of", "2026-12-26", "--max-age-days", "30"],
+    "check-stale-fail": ["check", "--as-of", "2026-12-26", "--max-age-days", "30", "--fail-on-stale"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -82,7 +84,8 @@ GRAPH_COMMANDS = ["graph", "graph-dot"]
 IMPACT_COMMANDS = ["impact", "impact-json"]
 CHECK_JSON_COMMANDS = ["check-json", "check-json-fail"]
 PLAN_COMMANDS = ["plan"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS + PLAN_COMMANDS]
+CHECK_STALE_COMMANDS = ["check-stale", "check-stale-fail"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS + PLAN_COMMANDS + CHECK_STALE_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -318,6 +321,29 @@ def plan_cases(corpus):
                   "existing_files": [("profile.json", b"{}")],
                   "commands": PLAN_COMMANDS})
     return cases
+
+
+def check_stale_cases(corpus):
+    by_name = {c["name"]: c for c in corpus_cases(corpus)}
+    valid = dict(by_name["fixtures-valid"])
+    valid["name"] = "check-stale-fixtures-valid"
+    valid["commands"] = CHECK_STALE_COMMANDS
+    def fm(title, pub=None, status="published"):
+        text = "---\ntitle: %s\n" % title
+        if pub:
+            text += "published_at: %s\nsummary: %s summary\n" % (pub, title)
+        return (text + "status: %s\n---\n# %s\n" % (status, title)).encode()
+    synth = {"name": "check-stale-synthetic", "content": None, "commands": CHECK_STALE_COMMANDS,
+             "files": [
+                 ("old.md", fm("Old", "2026-01-01T00:00:00Z")),
+                 ("fresh.md", fm("Fresh", "2026-12-20T00:00:00Z")),
+                 ("undated.md", fm("Undated")),
+                 ("draftold.md", fm("DraftOld", "2026-01-01T00:00:00Z", "draft")),
+                 ("edge.md", fm("Edge", "2026-11-26T00:00:00Z")),
+                 ("future.md", fm("Future", "2027-06-01T12:30:00Z")),
+                 ("leap.md", fm("Leap", "2024-02-29T23:59:59Z")),
+             ]}
+    return [valid, synth]
 
 
 def probe_case(blood_root):
@@ -726,7 +752,7 @@ def run(ap, args, blood_root):
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
              validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
-             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + plan_cases(args.corpus) + [probe_case(blood_root)])
+             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + plan_cases(args.corpus) + check_stale_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:
