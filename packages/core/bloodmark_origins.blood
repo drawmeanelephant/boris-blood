@@ -1,0 +1,114 @@
+namespace boris.core
+
+fn bmo_index(parent: str, index: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(parent)
+    b.push_byte(47)
+    b.push_u64(index)
+    bm_utf8(mut b)
+}
+
+fn bmo_origin(unit: BmUnit, index: u64, chain: Vec<BmSpan>) -> BmOrigin {
+    BmOrigin { span: bm_at(unit, index), include_chain: chain.clone() }
+}
+
+fn bmo_add(mut entries: Vec<BmProvenanceEntry>, pointer: str, origins: Vec<BmOrigin>) {
+    entries.push(BmProvenanceEntry { pointer: pointer.clone(), origins: origins.clone() })
+}
+
+fn bmo_node(mut entries: Vec<BmProvenanceEntry>, pointer: str, origins: Vec<BmOrigin>) {
+    bmo_add(mut entries, pointer, origins)
+    bmo_add(mut entries, bm_pointer_child(pointer, "kind"), origins)
+}
+
+fn bmo_inlines(mut entries: Vec<BmProvenanceEntry>, unit: BmUnit, site: BmBlockSite, pointer: str) {
+    let content = bm_field(unit.file, site.index, "content")
+    let i = content + 1
+    let child: u64 = 0
+    let nodes: Vec<BmOrigin> = []
+    let values: Vec<BmOrigin> = []
+    while i < unit.file.tree.nodes[content].next {
+        let name = bm_word(unit.file, i)
+        if name == "Text" {
+            let value = bm_field(unit.file, i, "text")
+            if !unit.file.tree.nodes[value].decoded.is_empty() {
+                nodes.push(bmo_origin(unit, i, site.chain))
+                values.push(bmo_origin(unit, value, site.chain))
+            }
+        } else {
+            if !nodes.is_empty() {
+                let p = bmo_index(pointer, child)
+                bmo_node(mut entries, p, nodes)
+                bmo_add(mut entries, bm_pointer_child(p, "text"), values)
+                nodes = []
+                values = []
+                child = child + 1
+            }
+            let p = bmo_index(pointer, child)
+            let origin: Vec<BmOrigin> = [bmo_origin(unit, i, site.chain)]
+            bmo_node(mut entries, p, origin)
+            bmo_add(mut entries, bm_pointer_child(p, "number"), origin)
+            bmo_add(mut entries, bm_pointer_child(p, "occurrence"), origin)
+            child = child + 1
+        }
+        i = unit.file.tree.nodes[i].next
+    }
+    if !nodes.is_empty() {
+        let p = bmo_index(pointer, child)
+        bmo_node(mut entries, p, nodes)
+        bmo_add(mut entries, bm_pointer_child(p, "text"), values)
+    }
+}
+
+pub fn bm_origins(units: Vec<BmUnit>, sites: Vec<BmBlockSite>, body: BloodmarkBody) -> BmProvenance {
+    let entries: Vec<BmProvenanceEntry> = []
+    let root = units[0]
+    let document: Vec<BmOrigin> = [bmo_origin(root, 0, [])]
+    bmo_add(mut entries, "", document)
+    bmo_add(mut entries, "/format", document)
+    bmo_add(mut entries, "/page", [bmo_origin(root, bm_field(root.file, 0, "id"), [])])
+    let block: u64 = 0
+    for site in sites.view_of() {
+        let unit = units[site.unit]
+        let name = bm_word(unit.file, site.index)
+        if name != "Footnote" {
+            let p = bmo_index("/blocks", block)
+            let origin: Vec<BmOrigin> = [bmo_origin(unit, site.index, site.chain)]
+            bmo_node(mut entries, p, origin)
+            if name == "Heading" {
+                let text: Vec<BmOrigin> = [bmo_origin(unit, bm_field(unit.file, site.index, "text"), site.chain)]
+                let cp = bmo_index(bm_pointer_child(p, "children"), 0)
+                if !unit.file.tree.nodes[bm_field(unit.file, site.index, "text")].decoded.is_empty() {
+                    bmo_node(mut entries, cp, text)
+                    bmo_add(mut entries, bm_pointer_child(cp, "text"), text)
+                }
+                bmo_add(mut entries, bm_pointer_child(p, "id"), [bmo_origin(unit, bm_field(unit.file, site.index, "id"), site.chain)])
+                bmo_add(mut entries, bm_pointer_child(p, "level"), [bmo_origin(unit, bm_field(unit.file, site.index, "level"), site.chain)])
+            } else if name == "Paragraph" {
+                bmo_inlines(mut entries, unit, site, bm_pointer_child(p, "children"))
+            }
+            block = block + 1
+        }
+    }
+    for n in 0..body.endnotes.len() {
+        let note = body.endnotes[n]
+        for site in sites.view_of() {
+            let unit = units[site.unit]
+            if bm_word(unit.file, site.index) == "Footnote" && unit.file.tree.nodes[bm_field(unit.file, site.index, "id")].decoded == note.id {
+                let p = bmo_index("/endnotes", n)
+                let origin: Vec<BmOrigin> = [bmo_origin(unit, site.index, site.chain)]
+                bmo_node(mut entries, p, origin)
+                bmo_add(mut entries, bm_pointer_child(p, "id"), [bmo_origin(unit, bm_field(unit.file, site.index, "id"), site.chain)])
+                bmo_add(mut entries, bm_pointer_child(p, "number"), origin)
+                bmo_add(mut entries, bm_pointer_child(p, "occurrences"), origin)
+                if !note.children.is_empty() {
+                    let cp = bmo_index(bm_pointer_child(p, "children"), 0)
+                    let text: Vec<BmOrigin> = [bmo_origin(unit, bm_field(unit.file, site.index, "text"), site.chain)]
+                    bmo_node(mut entries, cp, text)
+                    bmo_add(mut entries, bm_pointer_child(cp, "text"), text)
+                }
+            }
+        }
+    }
+    BmProvenance { page: body.page.clone(), entries }
+}

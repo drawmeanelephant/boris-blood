@@ -1,0 +1,48 @@
+namespace boris.core
+
+fn bmp_test_token(kind: BmTokenKind, start: u64, end: u64) -> BmToken {
+    return BmToken { kind: kind, start: start, end: end }
+}
+
+test "bloodmark parser builds preorder nodes and field names" {
+    let source = "const DOCUMENT: Document = Document { x: [true, 3,], }"
+    let tokens: Vec<BmToken> = [
+        bmp_test_token(.Ident, 0, 5), bmp_test_token(.Ident, 6, 14),
+        bmp_test_token(.Colon, 14, 15), bmp_test_token(.Ident, 16, 24),
+        bmp_test_token(.Equal, 25, 26), bmp_test_token(.Ident, 27, 35),
+        bmp_test_token(.OpenRecord, 36, 37), bmp_test_token(.Ident, 38, 39),
+        bmp_test_token(.Colon, 39, 40), bmp_test_token(.OpenArray, 41, 42),
+        bmp_test_token(.Ident, 42, 46), bmp_test_token(.Comma, 46, 47),
+        bmp_test_token(.Integer, 48, 49), bmp_test_token(.Comma, 49, 50),
+        bmp_test_token(.CloseArray, 50, 51), bmp_test_token(.Comma, 51, 52),
+        bmp_test_token(.CloseRecord, 53, 54), bmp_test_token(.Eof, 54, 54)
+    ]
+    let tree = bm_parse_tokens(source, tokens)
+    assert tree.error == .None
+    assert tree.root == "DOCUMENT"
+    assert tree.nodes.len() == 4
+    assert tree.nodes[0].kind == .Record
+    assert tree.nodes[0].next == 4
+    assert tree.nodes[0].end == 54
+    assert tree.nodes[1].kind == .Array
+    assert tree.nodes[1].next == 4
+    assert tree.nodes[1].field == .Some(bmp_test_token(.Ident, 38, 39))
+    assert tree.nodes[2].kind == .Boolean
+    assert tree.nodes[2].next == 3
+    assert tree.nodes[3].kind == .Integer
+}
+
+test "bloodmark parser reports unexpected token without partial nodes" {
+    let source = "const FRAGMENT: Fragment = Fragment { true: 1 }"
+    let tokens: Vec<BmToken> = [
+        bmp_test_token(.Ident, 0, 5), bmp_test_token(.Ident, 6, 14),
+        bmp_test_token(.Colon, 14, 15), bmp_test_token(.Ident, 16, 24),
+        bmp_test_token(.Equal, 25, 26), bmp_test_token(.Ident, 27, 35),
+        bmp_test_token(.OpenRecord, 36, 37), bmp_test_token(.Ident, 38, 42),
+        bmp_test_token(.Colon, 42, 43), bmp_test_token(.Integer, 44, 45),
+        bmp_test_token(.CloseRecord, 46, 47), bmp_test_token(.Eof, 47, 47)
+    ]
+    let tree = bm_parse_tokens(source, tokens)
+    assert tree.nodes.len() == 0
+    assert tree.error == .Some(BmSyntaxError { code: "ESYNTAX", start: 38, end: 42 })
+}

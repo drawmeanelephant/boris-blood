@@ -1,0 +1,34 @@
+namespace boris.core
+
+test "M1 body serializes acceptance blocks canonically" {
+    let body: BloodmarkBody = bloodmark_body("hello", [
+        body_heading(1, "hello", "Hello"),
+        body_paragraph([body_text("Welcome.")]),
+        body_pony(),
+    ], [])
+    assert bloodmark_body_json(body) == "{\"blocks\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"id\":\"hello\",\"kind\":\"heading\",\"level\":1},{\"children\":[{\"kind\":\"text\",\"text\":\"Welcome.\"}],\"kind\":\"paragraph\"},{\"kind\":\"pony\"}],\"endnotes\":[],\"format\":\"bloodmark-body/1\",\"page\":\"hello\"}\n"
+}
+
+test "M1 body serializes pony and footnote stream canonically" {
+    let body: BloodmarkBody = bloodmark_body("tail", [
+        body_heading(1, "tail", "Tail"),
+        body_pony(),
+        body_paragraph([body_text("After"), body_endnote_ref(1, 1)]),
+    ], [body_footnote(1, "aside", [body_text("A note.")], 1)])
+    assert bloodmark_body_json(body) == "{\"blocks\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Tail\"}],\"id\":\"tail\",\"kind\":\"heading\",\"level\":1},{\"kind\":\"pony\"},{\"children\":[{\"kind\":\"text\",\"text\":\"After\"},{\"kind\":\"endnote_ref\",\"number\":1,\"occurrence\":1}],\"kind\":\"paragraph\"}],\"endnotes\":[{\"children\":[{\"kind\":\"text\",\"text\":\"A note.\"}],\"id\":\"aside\",\"kind\":\"footnote\",\"number\":1,\"occurrences\":1}],\"format\":\"bloodmark-body/1\",\"page\":\"tail\"}\n"
+}
+
+test "M1 serializer delegates string escaping and terminates with LF" {
+    let body: BloodmarkBody = bloodmark_body("roundtrip", [
+        body_heading(1, "cafe", "Café"),
+        body_paragraph([body_text("naïve line\nfin")]),
+    ], [])
+    assert bloodmark_body_json(body) == "{\"blocks\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Café\"}],\"id\":\"cafe\",\"kind\":\"heading\",\"level\":1},{\"children\":[{\"kind\":\"text\",\"text\":\"naïve line\\u000afin\"}],\"kind\":\"paragraph\"}],\"endnotes\":[],\"format\":\"bloodmark-body/1\",\"page\":\"roundtrip\"}\n"
+}
+
+
+test "M1 body normalizes adjacent and empty text" {
+    let children: Vec<BodyInline> = [body_text(""), body_text("a"), body_text("b"), body_text(""), body_endnote_ref(2, 1), body_text(""), body_text("c"), body_text("d")]
+    let body = bloodmark_body("p", [body_heading_content(1, "h", children), body_paragraph(children), body_heading(2, "empty", "")], [body_footnote(2, "n", children, 1)])
+    assert bloodmark_body_json(body) == "{\"blocks\":[{\"children\":[{\"kind\":\"text\",\"text\":\"ab\"},{\"kind\":\"endnote_ref\",\"number\":2,\"occurrence\":1},{\"kind\":\"text\",\"text\":\"cd\"}],\"id\":\"h\",\"kind\":\"heading\",\"level\":1},{\"children\":[{\"kind\":\"text\",\"text\":\"ab\"},{\"kind\":\"endnote_ref\",\"number\":2,\"occurrence\":1},{\"kind\":\"text\",\"text\":\"cd\"}],\"kind\":\"paragraph\"},{\"children\":[],\"id\":\"empty\",\"kind\":\"heading\",\"level\":2}],\"endnotes\":[{\"children\":[{\"kind\":\"text\",\"text\":\"ab\"},{\"kind\":\"endnote_ref\",\"number\":2,\"occurrence\":1},{\"kind\":\"text\",\"text\":\"cd\"}],\"id\":\"n\",\"kind\":\"footnote\",\"number\":2,\"occurrences\":1}],\"format\":\"bloodmark-body/1\",\"page\":\"p\"}\n"
+}

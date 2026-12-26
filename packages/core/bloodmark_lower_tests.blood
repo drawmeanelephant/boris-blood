@@ -1,0 +1,28 @@
+namespace boris.core
+
+fn bml_test(source: str) -> BmLowered {
+    let bytes = std.bytes.of_str(source)
+    let file = bm_parse(bytes.view_of())
+    let body = bm_field(file, 0, "body")
+    let sites: Vec<BmBlockSite> = []
+    let i = body + 1
+    while i < file.tree.nodes[body].next {
+        sites.push(BmBlockSite { unit: 0, index: i, chain: [] })
+        i = file.tree.nodes[i].next
+    }
+    bm_lower([BmUnit { path: "test.bmark", file }], sites)
+}
+
+test "bloodmark lower numbers notes by reference and preserves blocks" {
+    let result = bml_test("const DOCUMENT: Document = Document { id: \"p\", title: \"Title\", needs: [], body: [Heading { level: 1, id: \"title\", text: \"Title\" }, Footnote { id: \"b\", text: \"B\" }, Paragraph { content: [Text { text: \"Hi \" }, Note { id: \"a\" }, Note { id: \"b\" }, Note { id: \"a\" }] }, Footnote { id: \"a\", text: \"A\" }, Pony {}] }")
+    assert result.error == .None
+    assert bloodmark_body_json(result.body) == "{\"blocks\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Title\"}],\"id\":\"title\",\"kind\":\"heading\",\"level\":1},{\"children\":[{\"kind\":\"text\",\"text\":\"Hi \"},{\"kind\":\"endnote_ref\",\"number\":1,\"occurrence\":1},{\"kind\":\"endnote_ref\",\"number\":2,\"occurrence\":1},{\"kind\":\"endnote_ref\",\"number\":1,\"occurrence\":2}],\"kind\":\"paragraph\"},{\"kind\":\"pony\"}],\"endnotes\":[{\"children\":[{\"kind\":\"text\",\"text\":\"A\"}],\"id\":\"a\",\"kind\":\"footnote\",\"number\":1,\"occurrences\":2},{\"children\":[{\"kind\":\"text\",\"text\":\"B\"}],\"id\":\"b\",\"kind\":\"footnote\",\"number\":2,\"occurrences\":1}],\"format\":\"bloodmark-body/1\",\"page\":\"p\"}\n"
+}
+
+test "bloodmark lower rejects heading mismatch and missing note" {
+    let bad = bml_test("const DOCUMENT: Document = Document { id: \"p\", title: \"Title\", needs: [], body: [Heading { level: 1, id: \"title\", text: \"Wrong\" }] }")
+    assert bad.error is .Some(err) && err.code == "EHEADING"
+    assert bad.error_path == "test.bmark"
+    let missing = bml_test("const DOCUMENT: Document = Document { id: \"p\", title: \"Title\", needs: [], body: [Heading { level: 1, id: \"title\", text: \"Title\" }, Paragraph { content: [Note { id: \"n\" }] }] }")
+    assert missing.error is .Some(err) && err.code == "ENOTE"
+}

@@ -1,0 +1,22 @@
+namespace boris.core
+
+test "bloodmark lexer tokenizes identifiers punctuation and comments" {
+    let lexed = bm_lex("const true false A_1:={}[ ],// x\r\n0")
+    assert lexed.error == .None
+    assert lexed.tokens.len() == 13
+    assert lexed.tokens[0] == BmToken { kind: .Ident, start: 0, end: 5 }
+    assert lexed.tokens[3] == BmToken { kind: .Ident, start: 17, end: 20 }
+    assert lexed.tokens[11].kind == .Integer
+    assert lexed.tokens[12].kind == .Eof
+}
+
+test "bloodmark lexer handles empty input and lexical boundaries" {
+    let empty = bm_lex("")
+    assert empty.tokens[0] == BmToken { kind: .Eof, start: 0, end: 0 }
+    assert bm_lex("4294967295").error == .None
+    assert bm_lex("4294967296").error == .Some(BmSyntaxError { code: "ELIMIT", start: 0, end: 10 })
+    assert bm_lex("000abc").error == .Some(BmSyntaxError { code: "ELEX", start: 0, end: 6 })
+    assert bm_lex("42949672960x").error == .Some(BmSyntaxError { code: "ELEX", start: 0, end: 12 })
+    assert bm_lex("//x\r").error == .Some(BmSyntaxError { code: "ELEX", start: 3, end: 4 })
+    assert bm_lex("é").error == .Some(BmSyntaxError { code: "ELEX", start: 0, end: 2 })
+}

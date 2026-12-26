@@ -1,0 +1,53 @@
+namespace boris.core
+
+pub const BM_MAX_BYTES: u64 = 8388608
+
+// Tokens and fields borrow their spelling via offsets into this source.
+pub struct BmParsedFile {
+    pub source: str
+    pub tree: BmSyntaxTree
+}
+
+fn bm_input_failure(code: str, start: u64, end: u64) -> BmParsedFile {
+    BmParsedFile { source: "", tree: BmSyntaxTree {
+        root: "", nodes: [], error: .Some(BmSyntaxError { code: code.clone(), start, end }),
+    } }
+}
+
+pub fn bm_oversize(length: u64) -> BmParsedFile {
+    bm_input_failure("ELIMIT", 0, length)
+}
+
+// The decoder points at the rejected continuation byte or EOF. A complete
+// preceding scalar must never be included in the diagnostic.
+fn bm_invalid_start(input: [u8], at: u64) -> u64 {
+    let i = at
+    while i > 0 && at - i < 3 {
+        i -= 1
+        let c = input[i]
+        if c < 128 { break }
+        if c >= 192 {
+            let width: u64 = if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+            if at - i < width { return i }
+            break
+        }
+    }
+    at
+}
+
+/// Parse exactly one source envelope. Success makes no schema or publication claim.
+pub fn bm_parse(input: [u8]) -> BmParsedFile {
+    if input.len() > BM_MAX_BYTES { return bm_oversize(input.len()) }
+    if input.len() >= 3 && input[0] == 239 && input[1] == 187 && input[2] == 191 {
+        return bm_input_failure("EUTF8", 0, 3)
+    }
+    let source: str = try { std.bytes.to_str(input)? } catch {
+        std.Malformed { at } => { let start = bm_invalid_start(input, at); return bm_input_failure("EUTF8", start, start + 1) }
+    }
+    let lexed = bm_lex(source)
+    if lexed.error is .Some(err) {
+        return bm_input_failure(err.code, err.start, err.end)
+    }
+    let tree = bm_parse_tokens(source, lexed.tokens)
+    BmParsedFile { source, tree }
+}

@@ -1,0 +1,27 @@
+namespace boris.core
+
+test "mark html matches success body including pony tail" {
+    let body: BloodmarkBody = bloodmark_body("hello", [
+        body_heading(1, "hello", "Hello"),
+        body_paragraph([body_text("Welcome.")]),
+        body_pony(),
+    ], [])
+    assert bm_body_html(body) == "<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n"
+}
+
+test "mark html preserves endnote and pony tail order" {
+    let body: BloodmarkBody = bloodmark_body("tail", [
+        body_heading(1, "tail", "Tail"),
+        body_pony(),
+        body_paragraph([body_text("After"), body_endnote_ref(1, 1)]),
+    ], [body_footnote(1, "aside", [body_text("A note.")], 1)])
+    assert bm_body_html(body) == "<h1 id=\"tail\">Tail</h1>\n<p>After<sup id=\"fnref-1-1\"><a href=\"#fn-1\">1</a></sup></p>\n<section class=\"endnotes\"><ol>\n<li id=\"fn-1\">A note. <a href=\"#fnref-1-1\" aria-label=\"Back to reference 1.1\">↩</a></li>\n</ol></section>\n<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n"
+}
+
+test "mark html escapes text and attributes once and keeps LF" {
+    let body: BloodmarkBody = bloodmark_body("escape", [
+        body_heading(2, "a&\"b", "A & <B>"),
+        body_paragraph([body_text("one\ntwo > < & \")")]),
+    ], [body_footnote(2, "note", [body_text("line\nbreak & <")], 0)])
+    assert bm_body_html(body) == "<h2 id=\"a&amp;&quot;b\">A &amp; &lt;B&gt;</h2>\n<p>one\ntwo &gt; &lt; &amp; \")</p>\n<section class=\"endnotes\"><ol>\n<li id=\"fn-2\">line\nbreak &amp; &lt;</li>\n</ol></section>\n"
+}
