@@ -472,6 +472,47 @@ test "check stale findings fail only with fail-on-stale" {
     }
 }
 
+test "proof verify parsing and subcommand errors" {
+    provide { std.sys.Host } {
+    assert compiler_requested(["proof", "verify"])
+    let plain: CliConfig = match parse_compiler_args(["proof", "verify"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert plain.command == "proof" && plain.proof_html_dir == "dist" && plain.proof_max_errors == 0 && plain.proof_max_warnings is .None
+    let tuned: CliConfig = match parse_compiler_args(["proof", "verify", "--html-dir", "out", "--max-errors", "2", "--max-warnings", "0", "--block-code", "X1"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert tuned.proof_html_dir == "out" && tuned.proof_max_errors == 2 && tuned.proof_max_warnings == .Some(0) && tuned.proof_block_code == .Some("X1")
+    assert parse_compiler_args(["proof"]) is .None
+    assert parse_compiler_args(["proof", "bogus"]) is .None
+    assert parse_compiler_args(["proof", "verify", "extra"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--bogus"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--dist", "x"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--format", "json"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--max-errors", "abc"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--max-errors"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--block-code", "A", "--block-code", "B"]) is .None
+    assert parse_compiler_args(["proof", "verify", "--quiet", "--quiet"]) is .None
+    }
+}
+
+test "proof verify verdicts follow committed checks and policy" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-proof")?
+        defer tmp.close()?
+        assert run_compiler(["proof", "verify", "--html-dir", tmp.path(), "--quiet"]) == 3
+        let proof_dir: str = std.path.join(tmp.path(), "_boris/proof")
+        std.sys.Fs.make_dir_all(proof_dir)?
+        let check_json: str = "{\"format\":\"boris-publication-checks\",\"schema_version\":1,\"target\":\"default\",\"artifact_inventory\":{\"path\":\"_boris/proof/artifacts.json\",\"bytes\":0,\"sha256\":\"x\",\"format\":\"boris-publication-artifacts\",\"schema_version\":1,\"target\":\"default\",\"artifact_count\":0},\"checks\":[{\"id\":\"artifact-integrity\",\"eligible\":true,\"ran\":true,\"status\":\"passed\",\"coverage\":\"complete\",\"scope\":{\"subject_statuses\":[],\"subject_kinds\":[],\"subject_sha256\":\"x\",\"supporting_statuses\":[],\"supporting_kinds\":[],\"supporting_sha256\":\"y\"},\"counts\":{\"eligible\":0,\"checked\":0,\"findings\":0},\"finding_offset\":0},{\"id\":\"rendered-html\",\"eligible\":true,\"ran\":true,\"status\":\"failed\",\"coverage\":\"complete\",\"scope\":{\"subject_statuses\":[],\"subject_kinds\":[],\"subject_sha256\":\"x\",\"supporting_statuses\":[],\"supporting_kinds\":[],\"supporting_sha256\":\"y\"},\"counts\":{\"eligible\":0,\"checked\":0,\"findings\":1},\"finding_offset\":0},{\"id\":\"rendered-search\",\"eligible\":true,\"ran\":true,\"status\":\"passed\",\"coverage\":\"complete\",\"scope\":{\"subject_statuses\":[],\"subject_kinds\":[],\"subject_sha256\":\"x\",\"supporting_statuses\":[],\"supporting_kinds\":[],\"supporting_sha256\":\"y\"},\"counts\":{\"eligible\":0,\"checked\":0,\"findings\":0},\"finding_offset\":1}],\"findings\":[{\"code\":\"HTML_DUPLICATE_ID\",\"domain\":\"rendered_html\",\"severity\":\"warning\",\"confidence\":\"certain\",\"owner\":\"content\",\"subject\":{\"kind\":\"page\",\"id\":\"index\",\"target\":\"default\"},\"source_location\":null,\"output_location\":null,\"configuration_location\":null,\"evidence\":{\"observed\":\"x\",\"expected\":\"y\",\"related\":[]},\"remediation\":\"fix\",\"fixability\":\"source_edit\"}]}"
+        std.sys.write_text(std.path.join(proof_dir, "checks.json"), check_json)?
+        assert run_compiler(["proof", "verify", "--html-dir", tmp.path(), "--quiet"]) == 0
+        assert run_compiler(["proof", "verify", "--html-dir", tmp.path(), "--max-warnings", "0", "--quiet"]) == 1
+        assert run_compiler(["proof", "verify", "--html-dir", tmp.path(), "--block-code", "HTML_DUPLICATE_ID", "--quiet"]) == 1
+    }
+}
+
 test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-impact")?
