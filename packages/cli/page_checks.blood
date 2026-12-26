@@ -305,6 +305,7 @@ pub fn search_fragment_findings(checks: PageChecks, documents: Vec<SearchDocumen
     for index in 0..checks.pages.len() { page_index.insert(checks.pages[index].route.clone(), index) }
     let findings: Vec<Finding> = []
     for document in documents.view_of() {
+        let path: str = document.path.clone()
         let index: u64 = match page_index.lookup(document.path) {
             .Some(value) => value,
             .None => continue,
@@ -313,7 +314,7 @@ pub fn search_fragment_findings(checks: PageChecks, documents: Vec<SearchDocumen
         for section in document.sections.view_of() {
             if section.fragment.is_empty() || checks.pages[index].has_id(section.fragment) { continue }
             findings.push(make_finding("SEARCH_CONTENT_MISMATCH", "artifact", "error", "publication",
-                "artifact", document.path.clone(),
+                "artifact", path,
                 .Some(Loc { path: "_boris/search/search-index.json", line: 1, col: 1 }),
                 "stored fragment \"${section.fragment}\" does not resolve on ${document.path}",
                 "every non-empty stored fragment matches a rendered id", [],
