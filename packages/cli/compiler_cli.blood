@@ -9,6 +9,7 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris graph [--input=DIR] [--format=mermaid|dot] [--out=FILE] [--quiet]
        boris impact <ID> [--input=DIR] [--format=human|json] [--quiet]
        boris plan --profile=FILE [--input=DIR] [--html-dir=DIR] [--quiet]
+       boris proof verify [--html-dir=DIR] [--max-errors=N] [--max-warnings=N] [--block-code=CODE] [--quiet]
        boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
@@ -33,6 +34,10 @@ struct CliConfig {
     check_as_of_days: Option<i64>
     check_max_age: Option<i64>
     plan_profile: str
+    proof_html_dir: str
+    proof_max_errors: i64
+    proof_max_warnings: Option<i64>
+    proof_block_code: Option<str>
     plan_input_override: Option<str>
     plan_html_dir_override: Option<str>
     policy: boris.core.CheckPolicy
@@ -40,7 +45,7 @@ struct CliConfig {
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
-    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "--version" { return true }
+    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
@@ -67,9 +72,16 @@ fn oracle_usage_error(message: str) -> u8 needs { std.sys.Stdio } {
 fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan") {
+    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof") {
         command = args[0].clone()
         start = 1
+    }
+    if command == "proof" {
+        if start >= args.len() || args[start] != "verify" {
+            oracle_usage_error("unknown proof subcommand (available: verify)")
+            return .None
+        }
+        start += 1
     }
 
     let input: str = "content"
@@ -104,6 +116,12 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let plan_profile_set: bool = false
     let plan_input_override: Option<str> = .None
     let plan_html_dir_override: Option<str> = .None
+    let proof_html_dir: str = "dist"
+    let proof_html_dir_set: bool = false
+    let proof_max_errors: i64 = 0
+    let proof_max_errors_set: bool = false
+    let proof_max_warnings: Option<i64> = .None
+    let proof_block_code: Option<str> = .None
 
     loop (i: u64 = start) {
         if i >= args.len() { break }
@@ -314,7 +332,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             return .None
         }
         if command == "plan" {
-            let plan_conflict: str = if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--html" { "--html" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--context" || word.starts_with("--context-dir=") || word == "--context-dir" { "--context" } else if word == "--rag" || word.starts_with("--rag-dir=") || word.starts_with("--rag-dir") { "--rag" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "".clone() }
+            let plan_conflict: str = if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--html" { "--html" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--context" || word.starts_with("--context-dir=") || word == "--context-dir" { "--context" } else if word == "--rag" || word.starts_with("--rag-dir=") || word.starts_with("--rag-dir") { "--rag" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "" }
             if !plan_conflict.is_empty() {
                 oracle_usage_error("plan conflicts with ${plan_conflict} (try --help)")
                 return .None
@@ -370,6 +388,59 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 return .None
             }
             oracle_usage_error("unexpected argument: plan (try --help)")
+            return .None
+        }
+        if command == "proof" {
+            let proof_conflict: str = if word == "--dist" || word.starts_with("--dist=") { "--dist" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--input" || word.starts_with("--input=") { "--input" } else if word == "--jobs" || word.starts_with("--jobs=") { "--jobs" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--html" { "--html" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { "--rag" } else if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") { "--context" } else if word == "--incremental" { "--incremental" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "" }
+            if !proof_conflict.is_empty() {
+                oracle_usage_error("proof verify conflicts with ${proof_conflict} (try --help)")
+                return .None
+            }
+            if word == "--theme" || word.starts_with("--theme=") {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            if word == "--quiet" {
+                if quiet { oracle_usage_error("duplicate option: proof"); return .None }
+                quiet = true
+                continue(i + 1)
+            }
+            let proof_is_html_dir: bool = word == "--html-dir" || word.starts_with("--html-dir=")
+            let proof_is_max_errors: bool = word == "--max-errors" || word.starts_with("--max-errors=")
+            let proof_is_max_warnings: bool = word == "--max-warnings" || word.starts_with("--max-warnings=")
+            let proof_is_block_code: bool = word == "--block-code" || word.starts_with("--block-code=")
+            if proof_is_html_dir || proof_is_max_errors || proof_is_max_warnings || proof_is_block_code {
+                let proof_seen: bool = if proof_is_html_dir { proof_html_dir_set } else if proof_is_max_errors { proof_max_errors_set } else if proof_is_max_warnings { proof_max_warnings.is_some() } else { proof_block_code.is_some() }
+                if proof_seen { oracle_usage_error("duplicate option: proof"); return .None }
+                let proof_value: str = if word == "--html-dir" || word == "--max-errors" || word == "--max-warnings" || word == "--block-code" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for proof"); return .None }
+                    args[i + 1].clone()
+                } else if proof_is_html_dir { word[11..word.len()].clone() } else if proof_is_max_errors { word[13..word.len()].clone() } else if proof_is_max_warnings { word[15..word.len()].clone() } else { word[13..word.len()].clone() }
+                let proof_step: u64 = if word == "--html-dir" || word == "--max-errors" || word == "--max-warnings" || word == "--block-code" { 2 } else { 1 }
+                if proof_value.is_empty() { oracle_usage_error("empty value for proof"); return .None }
+                if proof_is_html_dir {
+                    proof_html_dir = proof_value
+                    proof_html_dir_set = true
+                } else if proof_is_block_code {
+                    proof_block_code = .Some(proof_value)
+                } else if proof_is_max_errors {
+                    match parse_nonneg_i64(proof_value.clone()) {
+                        .Some(v) => { proof_max_errors = v; proof_max_errors_set = true }
+                        .None => { oracle_usage_error("invalid value for --max-errors (expected a non-negative integer)"); return .None },
+                    }
+                } else {
+                    match parse_nonneg_i64(proof_value.clone()) {
+                        .Some(v) => proof_max_warnings = .Some(v),
+                        .None => { oracle_usage_error("invalid value for --max-warnings (expected a non-negative integer)"); return .None },
+                    }
+                }
+                continue(i + proof_step)
+            }
+            if word.starts_with("-") {
+                oracle_usage_error("unknown option: proof (try --help)")
+                return .None
+            }
+            oracle_usage_error("unexpected argument: proof (try --help)")
             return .None
         }
         if word == "--input" {
@@ -567,6 +638,10 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         check_as_of_days: check_as_of_days,
         check_max_age: check_max_age,
         plan_profile: plan_profile,
+        proof_html_dir: proof_html_dir,
+        proof_max_errors: proof_max_errors,
+        proof_max_warnings: proof_max_warnings,
+        proof_block_code: proof_block_code,
         plan_input_override: plan_input_override,
         plan_html_dir_override: plan_html_dir_override,
         policy: policy,
@@ -1363,6 +1438,7 @@ fn run_plan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if config.command == "plan" { return run_plan(config)? }
+    if config.command == "proof" { return run_proof_verify(config.proof_html_dir.clone(), config.proof_max_errors, config.proof_max_warnings, config.proof_block_code.clone(), config.quiet)? }
     if !content_root_readable(config.input) {
         if config.command == "ir" {
             progress(!config.quiet, "boris: load  scanning ${config.input}\n")?

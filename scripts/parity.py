@@ -31,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import json
 import tempfile
 
 from edge_sites import EDGE_LAYOUT, edge_layouts, edge_sites
@@ -73,6 +74,9 @@ COMMANDS = {
     "plan": ["plan", "--profile", "profile.json"],
     "check-stale": ["check", "--as-of", "2026-12-26", "--max-age-days", "30"],
     "check-stale-fail": ["check", "--as-of", "2026-12-26", "--max-age-days", "30", "--fail-on-stale"],
+    "proof-verify": ["proof", "verify"],
+    "proof-verify-maxw0": ["proof", "verify", "--max-warnings", "0"],
+    "proof-verify-block": ["proof", "verify", "--block-code", "HTML_DUPLICATE_ID"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -85,7 +89,8 @@ IMPACT_COMMANDS = ["impact", "impact-json"]
 CHECK_JSON_COMMANDS = ["check-json", "check-json-fail"]
 PLAN_COMMANDS = ["plan"]
 CHECK_STALE_COMMANDS = ["check-stale", "check-stale-fail"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS + PLAN_COMMANDS + CHECK_STALE_COMMANDS]
+PROOF_COMMANDS = ["proof-verify", "proof-verify-maxw0", "proof-verify-block"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS + PLAN_COMMANDS + CHECK_STALE_COMMANDS + PROOF_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -344,6 +349,48 @@ def check_stale_cases(corpus):
                  ("leap.md", fm("Leap", "2024-02-29T23:59:59Z")),
              ]}
     return [valid, synth]
+
+
+def proof_cases(corpus):
+    valid = os.path.join(corpus, "fixtures/content/valid")
+    # Use realistic scope digests taken from a real oracle-generated report so parseChecksStream accepts it.
+    scope_ai = {"subject_statuses": ["committed"], "subject_kinds": [], "subject_sha256": "be166152cbb75b85f7294178ea541b3fbaba99ed89bf0268f715fac904dad778",
+                "supporting_statuses": [], "supporting_kinds": [], "supporting_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+    scope_html = {"subject_statuses": ["committed"], "subject_kinds": ["html-page"], "subject_sha256": "684dbcf60f9095cdb3fc8d87e29fb5aae00d4752796218e9fbcb93d7ddafb7b2",
+                  "supporting_statuses": ["committed"], "supporting_kinds": [], "supporting_sha256": "be166152cbb75b85f7294178ea541b3fbaba99ed89bf0268f715fac904dad778"}
+    scope_search = {"subject_statuses": ["committed"], "subject_kinds": ["rendered-search"], "subject_sha256": "85209f131543a2e4e7065fa1dc49ca3d74f45236712aba001c177c72fd16cde9",
+                    "supporting_statuses": ["committed"], "supporting_kinds": ["html-page"], "supporting_sha256": "684dbcf60f9095cdb3fc8d87e29fb5aae00d4752796218e9fbcb93d7ddafb7b2"}
+    def check(cid, status, findings, offset, scope):
+        return {"id": cid, "eligible": True, "ran": True, "status": status,
+                "coverage": "complete", "scope": scope,
+                "counts": {"eligible": 1, "checked": 1, "findings": findings},
+                "finding_offset": offset}
+    finding = {"code": "HTML_DUPLICATE_ID", "domain": "rendered_html", "severity": "warning",
+               "confidence": "certain", "owner": "content",
+               "subject": {"kind": "page", "id": "index", "target": "default"},
+               "source_location": None, "output_location": None, "configuration_location": None,
+               "evidence": {"observed": "x", "expected": "y", "related": []},
+               "remediation": "fix", "fixability": "source_edit"}
+    report = {"format": "boris-publication-checks", "schema_version": 1, "target": "default",
+              "artifact_inventory": {"path": "_boris/proof/artifacts.json", "bytes": 868, "sha256": "3bf75792a72f8c377c6424bdfe7eb3b98b3098bc678eeebcd643ebb9cf218e5c",
+                                     "format": "boris-publication-artifacts", "schema_version": 1,
+                                     "target": "default", "artifact_count": 2},
+              "checks": [check("artifact-integrity", "passed", 0, 0, scope_ai),
+                         check("rendered-html", "failed", 1, 0, scope_html),
+                         check("rendered-search", "passed", 0, 1, scope_search)],
+              "findings": [finding]}
+    report_bytes = json.dumps(report, indent=2).encode()
+    tampered = json.loads(report_bytes)
+    tampered["findings"][0]["code"] = "TAMPERED_CODE"
+    tampered_bytes = json.dumps(tampered, indent=2).encode()
+    return [{"name": "proof-verify-report", "content": valid,
+             "existing_files": [("dist/_boris/proof/checks.json", report_bytes)],
+             "commands": PROOF_COMMANDS},
+            {"name": "proof-verify-missing", "content": valid,
+             "commands": ["proof-verify"]},
+            {"name": "proof-verify-tampered", "content": valid,
+             "existing_files": [("dist/_boris/proof/checks.json", tampered_bytes)],
+             "commands": PROOF_COMMANDS}]
 
 
 def probe_case(blood_root):
@@ -752,7 +799,7 @@ def run(ap, args, blood_root):
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
              validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
-             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + plan_cases(args.corpus) + check_stale_cases(args.corpus) + [probe_case(blood_root)])
+             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + plan_cases(args.corpus) + check_stale_cases(args.corpus) + proof_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

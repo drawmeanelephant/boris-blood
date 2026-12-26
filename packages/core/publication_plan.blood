@@ -391,7 +391,7 @@ fn parse_site(c: std.json.Cursor) -> Result<PlanSite, str> {
 
 fn normalize_base_path(raw: str) -> Option<str> {
     let stripped: str = strip_trailing_slashes(raw.clone())
-    if stripped.is_empty() { return .Some("".clone()) }
+    if stripped.is_empty() { return .Some("") }
     if !stripped.starts_with("/") { return .None }
     let segments: Vec<str> = stripped.split("/")
     for i in 1..segments.len() {
@@ -665,7 +665,7 @@ fn parse_str_array(c: std.json.Cursor, field: str, scope: str) -> Result<Vec<str
             .Err(e) => return .Err(e),
         }
         match str_value(elem, field.clone(), scope.clone()) {
-            .Ok(s) => values.push(s.clone()),
+            .Ok(s) => values.push(s),
             .Err(e) => return .Err(e),
         }
     }
@@ -797,7 +797,7 @@ fn parse_nostr(c: std.json.Cursor) -> Result<PlanNostr, str> {
         }
         if !articles_present { return .Err("missing required field \"articles\" in nostr") }
     }
-    let pubkey_value: str = "".clone()
+    let pubkey_value: str = ""
     match pubkey {
         .Some(pk) => {
             if !valid_pubkey(pk.clone()) { return .Err("InvalidNostr") }
@@ -1083,13 +1083,13 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
     if schema_version != 1 { return .Err("InvalidSchemaVersion") }
     let input: str = match opt_str_field(root, "input", "the profile root") {
         .Ok(.Some(v)) => v,
-        .Ok(.None) => "content".clone(),
+        .Ok(.None) => "content",
         .Err(e) => return .Err(e),
     }
     if !valid_plan_path(input.clone()) { return .Err("InvalidPath") }
     let input_format: str = match opt_str_field(root, "input_format", "the profile root") {
         .Ok(.Some(v)) => v,
-        .Ok(.None) => "markdown".clone(),
+        .Ok(.None) => "markdown",
         .Err(e) => return .Err(e),
     }
     if input_format != "markdown" && input_format != "textile" { return .Err("InvalidInputFormat") }
@@ -1127,11 +1127,11 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
                     .Err(e) => return .Err(e),
                 }
                 let site_kind: str = if !base.base_path.is_empty() {
-                    "project-site".clone()
+                    "project-site"
                 } else if url_host(base.origin.clone()).ends_with(".github.io") {
-                    "root-site".clone()
+                    "root-site"
                 } else {
-                    "custom-domain".clone()
+                    "custom-domain"
                 }
                 github_pages = .Some(PlanGithubPages { base_url: base.base_url, origin: base.origin, base_path: base.base_path, site_kind: site_kind })
             } else if pub_target == "standard-site" {
@@ -1201,8 +1201,8 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
                 standard_site = .Some(PlanStandardSite {
                     base_url: base.base_url, origin: base.origin, base_path: base.base_path, did: did,
                     pds_origin: pds_origin,
-                    name: match ss_name { .Some(v) => v, .None => "".clone() },
-                    description: match ss_description { .Some(v) => v, .None => "".clone() },
+                    name: match ss_name { .Some(v) => v, .None => "" },
+                    description: match ss_description { .Some(v) => v, .None => "" },
                     show_in_discover: show_in_discover, include: include, exclude: exclude, prune: prune,
                 })
             } else {
