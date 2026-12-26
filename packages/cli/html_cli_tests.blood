@@ -312,10 +312,11 @@ test "build stages complete tree: layout nav breadcrumb children, theme assets, 
         let content: str = std.path.join(root, "content")
         let out: str = std.path.join(root, "dist")
         let layout_path: str = std.path.join(root, "themes/boris/layouts/main.html")
-        // content-local asset: image alongside page
-        std.sys.write_text(std.path.join(content, "logo.png"), "PNGFAKE")?
-        std.sys.Fs.make_dir_all(std.path.join(content, "guides"))?
-        std.sys.write_text(std.path.join(content, "guides/asset.txt"), "hello asset")?
+        std.sys.write_text(std.path.join(content, "stray.png"), "PNGFAKE")?
+        std.sys.Fs.make_dir_all(std.path.join(content, "index.assets"))?
+        std.sys.write_text(std.path.join(content, "index.assets/logo.png"), "PNGFAKE")?
+        std.sys.Fs.make_dir_all(std.path.join(content, "guides/note.assets"))?
+        std.sys.write_text(std.path.join(content, "guides/note.assets/asset.txt"), "hello asset")?
         // theme assets
         let theme_assets: str = std.path.join(root, "themes/boris/assets")
         std.sys.Fs.make_dir_all(theme_assets)?
@@ -325,9 +326,9 @@ test "build stages complete tree: layout nav breadcrumb children, theme assets, 
         std.sys.write_text(layout_path, "<html><head>{{head}}</head><body>{{breadcrumb}}{{nav}}{{content}}{{children}}{{footer}}</body></html>")?
         std.sys.write_text(std.path.join(root, "themes/boris/layouts/footer.html"), "<footer>foot</footer>")?
         assert run_compiler(html_args(content, out, layout_path)) == 0
-        // content-local assets passthrough
-        assert std.sys.Fs.read_text(std.path.join(out, "logo.png"))? == "PNGFAKE"
-        assert std.sys.Fs.read_text(std.path.join(out, "guides/asset.txt"))? == "hello asset"
+        assert std.sys.Fs.read_text(std.path.join(out, "index.assets/logo.png"))? == "PNGFAKE"
+        assert std.sys.Fs.read_text(std.path.join(out, "guides/note.assets/asset.txt"))? == "hello asset"
+        assert !std.sys.Fs.exists(std.path.join(out, "stray.png"))?
         // includes not copied
         assert !std.sys.Fs.exists(std.path.join(out, "includes"))?
         // theme assets
@@ -395,14 +396,15 @@ test "incremental builds match clean builds for include edit, rename, and asset 
         let outClean: str = std.path.join(root, "dist-clean")
         let layout: str = std.path.join(root, "layouts/main.html")
         std.sys.Fs.make_dir_all(std.path.join(content, "includes"))?
+        std.sys.Fs.make_dir_all(std.path.join(content, "index.assets"))?
         std.sys.write_text(std.path.join(content, "index.md"), "# Home\n\n{{include includes/part.md}}\n")?
         std.sys.write_text(std.path.join(content, "includes/part.md"), "Hello v1.\n")?
-        std.sys.write_text(std.path.join(content, "logo.png"), "PNG1")?
+        std.sys.write_text(std.path.join(content, "index.assets/logo.png"), "PNG1")?
         std.sys.write_text(layout, "{{content}}")?
         assert run_compiler(html_args(content, out, layout)) == 0
         let v1: str = std.sys.Fs.read_text(std.path.join(out, "index.html"))?
         assert v1.contains("Hello v1")
-        assert std.sys.Fs.exists(std.path.join(out, "logo.png"))?
+        assert std.sys.Fs.exists(std.path.join(out, "index.assets/logo.png"))?
         assert std.sys.Fs.exists(std.path.join(out, "guides/note.html"))?
         std.sys.write_text(std.path.join(content, "includes/part.md"), "Hello v2 updated.\n")?
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental"]) == 0
@@ -410,7 +412,7 @@ test "incremental builds match clean builds for include edit, rename, and asset 
         assert v2Inc.contains("Hello v2")
         assert run_compiler(html_args(content, outClean, layout)) == 0
         assert std.sys.Fs.read_text(std.path.join(outClean, "index.html"))? == v2Inc
-        assert std.sys.Fs.read_text(std.path.join(out.clone(), "logo.png"))? == std.sys.Fs.read_text(std.path.join(outClean.clone(), "logo.png"))?
+        assert std.sys.Fs.read_text(std.path.join(out.clone(), "index.assets/logo.png"))? == std.sys.Fs.read_text(std.path.join(outClean.clone(), "index.assets/logo.png"))?
         std.sys.Fs.remove(std.path.join(content, "guides/note.md"))?
         std.sys.write_text(std.path.join(content, "guides/renamed.md"), "---\ntitle: Renamed\nparent: index\n---\n\n# Renamed\n")?
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental"]) == 0
@@ -423,12 +425,12 @@ test "incremental builds match clean builds for include edit, rename, and asset 
         let outList: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(out.clone(), "guides"))?
         let cleanList: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(outClean2.clone(), "guides"))?
         assert outList.len() == cleanList.len()
-        std.sys.Fs.remove(std.path.join(content, "logo.png"))?
+        std.sys.Fs.remove(std.path.join(content, "index.assets/logo.png"))?
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental"]) == 0
-        assert !std.sys.Fs.exists(std.path.join(out.clone(), "logo.png"))?
+        assert !std.sys.Fs.exists(std.path.join(out.clone(), "index.assets/logo.png"))?
         let outClean3: str = std.path.join(root, "dist-clean3")
         assert run_compiler(html_args(content, outClean3, layout)) == 0
-        assert !std.sys.Fs.exists(std.path.join(outClean3, "logo.png"))?
+        assert !std.sys.Fs.exists(std.path.join(outClean3, "index.assets/logo.png"))?
         assert std.sys.Fs.read_text(std.path.join(out, "index.html"))? == std.sys.Fs.read_text(std.path.join(outClean3, "index.html"))?
     }
 }
