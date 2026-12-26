@@ -1,0 +1,248 @@
+/// Tag scanning for generated HTML. A pragmatic scanner for known-shape
+/// output, not an HTML5 parser. The oracle's table wrapper and link audit
+/// share these rules.
+namespace boris
+
+struct HtmlTag {
+    name: str
+    closing: bool
+    self_closing: bool
+    /// Offset after the closing `>`.
+    end: u64
+}
+
+enum TagScan {
+    Tag(HtmlTag)
+    NotATag
+    Malformed
+}
+
+fn is_html_space(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+fn is_html_name_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 58
+}
+
+fn lower_html_name(name: [u8]) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for b in name { out.push_byte(ascii_lower(b)) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn scan_comment(html: [u8], start: u64) -> TagScan {
+    let at: u64 = start + 4
+    while at + 2 < html.len() {
+        if html[at] == 45 && html[at + 1] == 45 && html[at + 2] == 62 {
+            return .Tag(HtmlTag { name: "!comment", closing: false, self_closing: true, end: at + 3 })
+        }
+        at += 1
+    }
+    .Malformed
+}
+
+fn scan_tag(html: [u8], start: u64) -> TagScan {
+    if start + 4 <= html.len() && html[start + 1] == 33 && html[start + 2] == 45 && html[start + 3] == 45 {
+        return scan_comment(html, start)
+    }
+    let at: u64 = start + 1
+    let closing: bool = at < html.len() && html[at] == 47
+    if closing { at += 1 }
+    while at < html.len() && is_html_space(html[at]) { at += 1 }
+    let name_start: u64 = at
+    while at < html.len() && is_html_name_byte(html[at]) { at += 1 }
+    if at == name_start { return .NotATag }
+    let name: str = lower_html_name(html[name_start..at])
+    let quote: u8 = 0
+    let last: u8 = 0
+    while at < html.len() {
+        let b: u8 = html[at]
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == 34 || b == 39 {
+            quote = b
+        } else if b == 62 {
+            return .Tag(HtmlTag { name: name, closing: closing, self_closing: last == 47, end: at + 1 })
+        } else if !is_html_space(b) {
+            last = b
+        }
+        at += 1
+    }
+    .Malformed
+}
+
+pub struct HtmlAttribute {
+    pub name: str
+    /// `None` for a valueless attribute such as `hidden`.
+    pub value: Option<str>
+}
+
+/// Attributes of the tag at `start` in source order, values undecoded.
+pub fn tag_attributes(html: [u8], start: u64, tag: HtmlTag) -> Vec<HtmlAttribute> {
+    let attributes: Vec<HtmlAttribute> = []
+    let end: u64 = tag.end - 1
+    let at: u64 = start + 1
+    if at < end && html[at] == 47 { at += 1 }
+    while at < end && is_html_name_byte(html[at]) { at += 1 }
+    while at < end {
+        if is_html_space(html[at]) || html[at] == 47 {
+            at += 1
+            continue
+        }
+        let name_start: u64 = at
+        while at < end && is_html_name_byte(html[at]) { at += 1 }
+        if at == name_start {
+            at += 1
+            continue
+        }
+        let name: str = lower_html_name(html[name_start..at])
+        let next: u64 = at
+        while next < end && is_html_space(html[next]) { next += 1 }
+        if next >= end || html[next] != 61 {
+            attributes.push(HtmlAttribute { name: name, value: .None })
+            continue
+        }
+        next += 1
+        while next < end && is_html_space(html[next]) { next += 1 }
+        if next >= end { break }
+        let quote: u8 = html[next]
+        let quoted: bool = quote == 34 || quote == 39
+        let value_start: u64 = if quoted { next + 1 } else { next }
+        at = value_start
+        while at < end && (if quoted { html[at] != quote } else { !is_html_space(html[at]) }) { at += 1 }
+        attributes.push(HtmlAttribute {
+            name: name, value: .Some(std.text.from_utf8_lossy(html[value_start..at])),
+        })
+        if quoted { at += 1 }
+    }
+    attributes
+}
+
+pub fn has_attribute(attributes: Vec<HtmlAttribute>, name: str) -> bool {
+    for attribute in attributes.view_of() {
+        if attribute.name == name { return true }
+    }
+    false
+}
+
+/// First value given for `name`, which must be lowercase.
+pub fn attribute_value(attributes: Vec<HtmlAttribute>, name: str) -> Option<str> {
+    for attribute in attributes.view_of() {
+        if attribute.name == name && attribute.value.is_some() { return attribute.value.clone() }
+    }
+    .None
+}
+
+/// Content range of the element opened at `start`, balancing nested elements
+/// named `name`.
+pub fn element_content(html: [u8], start: u64, name: str) -> Option<(u64, u64)> {
+    let open: HtmlTag = match scan_tag(html, start) {
+        .Tag(tag) => tag,
+        .NotATag => return .None,
+        .Malformed => return .None,
+    }
+    let depth: u64 = 1
+    let at: u64 = next_open_angle(html, open.end)
+    while at < html.len() {
+        let next: u64 = at + 1
+        if scan_tag(html, at) is .Tag(tag) {
+            next = tag.end
+            if tag.name == name && !tag.self_closing {
+                if tag.closing { depth -= 1 } else { depth += 1 }
+                if depth == 0 { return .Some((open.end, at)) }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    .None
+}
+
+fn next_open_angle(html: [u8], from: u64) -> u64 {
+    std.bytes.find_byte(html, from, html.len(), 60)
+}
+
+fn is_raw_text_element(name: str) -> bool {
+    name == "script" || name == "style" || name == "template" || name == "noscript" ||
+        name == "code" || name == "pre" || name == "textarea"
+}
+
+fn raw_text_end(html: [u8], content_start: u64, name: str) -> Option<u64> {
+    let at: u64 = next_open_angle(html, content_start)
+    while at < html.len() {
+        let next: u64 = at + 1
+        if next < html.len() && html[next] == 47 {
+            match scan_tag(html, at) {
+                .Tag(tag) => {
+                    if tag.closing && tag.name == name { return .Some(tag.end) }
+                    next = tag.end
+                }
+                .NotATag => {},
+                .Malformed => return .None,
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    .None
+}
+
+struct TableEdge {
+    offset: u64
+    closing: bool
+}
+
+/// Table boundaries outside raw text, or an empty list when the markup is
+/// malformed or its tables do not balance.
+fn table_edges(html: [u8]) -> Vec<TableEdge> {
+    let edges: Vec<TableEdge> = []
+    let depth: u64 = 0
+    let at: u64 = next_open_angle(html, 0)
+    while at < html.len() {
+        let next: u64 = at + 1
+        match scan_tag(html, at) {
+            .NotATag => {},
+            .Malformed => return [],
+            .Tag(tag) => {
+                next = tag.end
+                if !tag.closing && !tag.self_closing && is_raw_text_element(tag.name) {
+                    match raw_text_end(html, tag.end, tag.name) {
+                        .Some(end) => { next = end }
+                        .None => return [],
+                    }
+                } else if tag.name == "table" && !tag.self_closing {
+                    if tag.closing {
+                        if depth == 0 { return [] }
+                        depth -= 1
+                        edges.push(TableEdge { offset: tag.end, closing: true })
+                    } else {
+                        depth += 1
+                        edges.push(TableEdge { offset: at, closing: false })
+                    }
+                }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    if depth != 0 { return [] }
+    edges
+}
+
+/// Wraps every table in a focusable, horizontally scrollable region.
+pub fn present_tables(html: str) -> str {
+    let bytes: [u8] = html
+    let edges: Vec<TableEdge> = table_edges(bytes)
+    if edges.is_empty() { return html.clone() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let copied: u64 = 0
+    for edge in edges.view_of() {
+        out.push_bytes(bytes[copied..edge.offset])
+        out.push_str(if edge.closing {
+            "</div>"
+        } else {
+            "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">"
+        })
+        copied = edge.offset
+    }
+    out.push_bytes(bytes[copied..bytes.len()])
+    std.text.from_utf8_lossy(out.view_of())
+}

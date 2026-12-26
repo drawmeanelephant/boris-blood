@@ -1,0 +1,1157 @@
+/// Markdown block structure: one pass over the lines builds containers and
+/// leaves, then queued leaf text is parsed once every link and footnote
+/// definition in the document is known. The dialect is CommonMark 0.31.2 plus
+/// tables, strikethrough, footnotes, definition lists, and heading attributes,
+/// as published by the Zig oracle (Oliver 1.3.1).
+namespace boris.markdown
+
+const TAB_STOP: u64 = 4
+
+@derive(Copy, Eq)
+pub enum Align { None, Left, Center, Right }
+
+pub enum NodeKind {
+    Document
+    Quote
+    List { ordered: bool, start: u64 }
+    Item
+    Paragraph
+    Heading { level: u64, id: Option<Vec<u8>>, class_name: Option<Vec<u8>> }
+    DefList
+    DefTerm
+    DefBody
+    Footnote
+    Rule
+    Code { info: Vec<u8>, content: Vec<u8> }
+    Html(Vec<u8>)
+    Table(Vec<Align>)
+    Row
+    Cell { header: bool, align: Align }
+    Emphasis
+    Strong
+    Deleted
+    CodeSpan(Vec<u8>)
+    /// `destination` is the source span of an inline `(destination)`; it is
+    /// absent for reference links, whose destination lives elsewhere.
+    Link { href: Vec<u8>, title: Option<Vec<u8>>, destination: Option<Span> }
+    Image { src: Vec<u8>, alt: Vec<u8>, title: Option<Vec<u8>> }
+    Autolink { href: Vec<u8>, label: Vec<u8> }
+    FootnoteRef(Vec<u8>)
+    Text
+    RawHtml
+    SoftBreak
+    HardBreak
+}
+
+/// `span` is maintained for inline nodes only; block nodes carry their first
+/// line.
+pub struct Node {
+    pub kind: NodeKind
+    pub span: Span
+    pub loose: bool
+    pub children: Vec<u64>
+}
+
+pub struct FootnoteDef {
+    pub label: Vec<u8>
+    pub node: u64
+}
+
+/// Node 0 is the document root.
+pub struct Document {
+    pub nodes: Vec<Node>
+    pub footnotes: Vec<FootnoteDef>
+}
+
+fn Document.add(mut d: Document, parent: u64, move kind: NodeKind, span: Span) -> u64 {
+    let id: u64 = d.detached(move kind, span)
+    d.nodes[parent].children.push(id)
+    id
+}
+
+fn Document.detached(mut d: Document, move kind: NodeKind, span: Span) -> u64 {
+    let id: u64 = d.nodes.len()
+    d.nodes.push(Node { kind: move kind, span: span, loose: false, children: [] })
+    id
+}
+
+/// The unread remainder of one line. A tab may be partially consumed by a
+/// container, so `col` is tracked separately from `start`.
+@derive(Copy)
+struct View {
+    start: u64
+    end: u64
+    next: u64
+    col: u64
+}
+
+fn View.after(v: View, start: u64, col: u64) -> View {
+    View { start: start, end: v.end, next: v.next, col: col }
+}
+
+fn View.span(v: View) -> Span {
+    Span { start: v.start, end: v.end }
+}
+
+/// One line of leaf text; the terminator runs from `end` to `next`.
+@derive(Copy)
+pub struct TextLine {
+    pub start: u64
+    pub end: u64
+    pub next: u64
+}
+
+@derive(Copy, Eq)
+enum ContainerKind { Quote, List, Item }
+
+@derive(Copy)
+struct Container {
+    kind: ContainerKind
+    node: u64
+    ordered: bool
+    marker: u8
+    content_indent: u64
+    blank_start: bool
+    inert: bool
+    quotes_below: u64
+}
+
+@derive(Copy)
+enum OpenLeaf {
+    None
+    Fenced { marker: u8, len: u64, indent: u64 }
+    Indented
+    Html(u64)
+    Table
+}
+
+struct LinkDef {
+    href: Vec<u8>
+    title: Option<Vec<u8>>
+}
+
+struct PendingText {
+    node: u64
+    lines: Vec<TextLine>
+    in_cell: bool
+}
+
+struct BlockParser {
+    doc: Document
+    containers: Vec<Container>
+    paragraph: Vec<TextLine>
+    leaf: OpenLeaf
+    leaf_node: u64
+    leaf_depth: u64
+    leaf_info: Vec<u8>
+    leaf_content: std.bytes.Bytes
+    def_list: Option<u64>
+    def_body: Option<u64>
+    blank_seen: bool
+    defs: Map<Vec<u8>, LinkDef>
+    longest_label: u64
+    pending: Vec<PendingText>
+}
+
+@derive(Copy)
+struct ListMarker {
+    ordered: bool
+    marker: u8
+    start: u64
+    content_indent: u64
+    blank_start: bool
+    rest: View
+    can_interrupt: bool
+}
+
+@derive(Copy)
+struct Indent {
+    at: u64
+    cols: u64
+}
+
+fn tab_width(col: u64) -> u64 {
+    TAB_STOP - col % TAB_STOP
+}
+
+fn indent_width(src: [u8], v: View) -> u64 {
+    let col: u64 = v.col
+    for at in v.start..v.end {
+        if src[at] == 32 { col += 1 } else if src[at] == 9 { col += tab_width(col) } else { break }
+    }
+    col - v.col
+}
+
+/// Skips up to three columns of indentation; four or more means the line
+/// cannot open the block being tested.
+fn block_indent(src: [u8], v: View) -> Option<Indent> {
+    let col: u64 = v.col
+    let at: u64 = v.start
+    while at < v.end {
+        if src[at] == 32 { col += 1 } else if src[at] == 9 { col += tab_width(col) } else { break }
+        if col - v.col > 3 { return .None }
+        at += 1
+    }
+    .Some(Indent { at: at, cols: col - v.col })
+}
+
+@derive(Copy)
+struct Skipped {
+    rest: View
+    /// Columns still wanted when other text stopped the skip.
+    missing: u64
+    /// The skip ended inside a tab, whose other columns remain.
+    split_tab: bool
+}
+
+/// Consumes up to `n` columns of whitespace, stopping early at other text.
+fn skip_columns(src: [u8], v: View, n: u64) -> Skipped {
+    let col: u64 = v.col
+    let at: u64 = v.start
+    let remaining: u64 = n
+    let split_tab: bool = false
+    while remaining > 0 && at < v.end {
+        if src[at] == 32 {
+            col += 1
+            at += 1
+            remaining -= 1
+        } else if src[at] == 9 {
+            let width: u64 = tab_width(col)
+            if width <= remaining {
+                col += width
+                at += 1
+                remaining -= width
+            } else {
+                col += remaining
+                remaining = 0
+                split_tab = true
+            }
+        } else {
+            break
+        }
+    }
+    Skipped { rest: v.after(at, col), missing: remaining, split_tab: split_tab }
+}
+
+fn push_code_line(src: [u8], mut out: std.bytes.Bytes, v: View, strip: u64) {
+    let skipped: Skipped = skip_columns(src, v, strip)
+    let start: u64 = skipped.rest.start
+    if skipped.split_tab {
+        for _ in 0..tab_width(skipped.rest.col) { out.push_byte(32) }
+        start += 1
+    }
+    out.push_bytes(src[start..v.end])
+    out.push_byte(10)
+}
+
+fn trim_trailing_blank_lines(text: [u8]) -> u64 {
+    let last: u64 = text.len()
+    while last > 0 && (text[last - 1] == 32 || text[last - 1] == 9 || text[last - 1] == 10) { last -= 1 }
+    if last == 0 { return 0 }
+    let at: u64 = last - 1
+    while at < text.len() && text[at] != 10 { at += 1 }
+    at
+}
+
+fn quote_content(src: [u8], v: View) -> Option<View> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    if indent.at >= v.end || src[indent.at] != 62 { return .None }
+    let at: u64 = indent.at + 1
+    let col: u64 = v.col + indent.cols + 1
+    if at < v.end && src[at] == 32 {
+        return .Some(v.after(at + 1, col + 1))
+    }
+    if at < v.end && src[at] == 9 {
+        return .Some(v.after(if tab_width(col) > 1 { at } else { at + 1 }, col + 1))
+    }
+    .Some(v.after(at, col))
+}
+
+fn definition_content(src: [u8], v: View) -> Option<View> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    let at: u64 = indent.at
+    if at + 1 >= v.end || (src[at] != 58 && src[at] != 126) { return .None }
+    if src[at + 1] != 32 && src[at + 1] != 9 { return .None }
+    .Some(v.after(at + 2, indent.cols + 2))
+}
+
+fn list_marker(src: [u8], v: View) -> Option<ListMarker> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    let at: u64 = indent.at
+    let col: u64 = v.col + indent.cols
+    if at >= v.end { return .None }
+
+    let ordered: bool = is_digit(src[at])
+    let start: u64 = 1
+    if ordered {
+        start = 0
+        let first: u64 = at
+        while at < v.end && is_digit(src[at]) {
+            if at - first == 9 { return .None }
+            start = start * 10 + (src[at] - 48).to_u64()
+            at += 1
+        }
+        if at >= v.end || (src[at] != 46 && src[at] != 41) { return .None }
+    } else if src[at] != 45 && src[at] != 43 && src[at] != 42 {
+        return .None
+    }
+    let marker: u8 = src[at]
+    at += 1
+    let width: u64 = at - indent.at
+    col += width
+    if at < v.end && src[at] != 32 && src[at] != 9 { return .None }
+
+    let after_marker: View = v.after(at, col)
+    let spaces: u64 = 0
+    while spaces <= 5 && at < v.end && (src[at] == 32 || src[at] == 9) {
+        if src[at] == 32 || tab_width(col) == 1 { at += 1 }
+        col += 1
+        spaces += 1
+    }
+    let blank_start: bool = false
+    let rest: View = v.after(at, col)
+    if spaces >= 5 || spaces < 1 || at >= v.end {
+        rest = skip_columns(src, after_marker, if spaces > 0 { 1 } else { 0 }).rest
+        spaces = 1
+        blank_start = is_blank(src, rest.span())
+    }
+    .Some(ListMarker {
+        ordered: ordered,
+        marker: marker,
+        start: start,
+        content_indent: indent.cols + width + spaces,
+        blank_start: blank_start,
+        rest: rest,
+        can_interrupt: !blank_start && (!ordered || start == 1),
+    })
+}
+
+fn is_thematic_break(src: [u8], v: View) -> bool {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return false }
+    if indent.at >= v.end { return false }
+    let marker: u8 = src[indent.at]
+    if marker != 45 && marker != 95 && marker != 42 { return false }
+    let count: u64 = 0
+    for at in indent.at..v.end {
+        if src[at] == marker { count += 1 } else if src[at] != 32 && src[at] != 9 { return false }
+    }
+    count >= 3
+}
+
+fn list_marker_unless_break(src: [u8], v: View) -> Option<ListMarker> {
+    if is_thematic_break(src, v) { return .None }
+    list_marker(src, v)
+}
+
+struct FenceOpen {
+    marker: u8
+    len: u64
+    indent: u64
+    info: Span
+}
+
+fn fence_open(src: [u8], v: View) -> Option<FenceOpen> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    if indent.at >= v.end { return .None }
+    let marker: u8 = src[indent.at]
+    if marker != 96 && marker != 126 { return .None }
+    let at: u64 = indent.at
+    while at < v.end && src[at] == marker { at += 1 }
+    let len: u64 = at - indent.at
+    if len < 3 { return .None }
+    if marker == 96 {
+        for i in at..v.end { if src[i] == 96 { return .None } }
+    }
+    .Some(FenceOpen { marker: marker, len: len, indent: indent.cols, info: trimmed(src, Span { start: at, end: v.end }) })
+}
+
+fn is_fence_close(src: [u8], v: View, marker: u8, len: u64) -> bool {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return false }
+    let at: u64 = indent.at
+    while at < v.end && src[at] == marker { at += 1 }
+    at - indent.at >= len && is_blank(src, Span { start: at, end: v.end })
+}
+
+fn trimmed(src: [u8], span: Span) -> Span {
+    let start: u64 = span.start
+    let end: u64 = span.end
+    while start < end && (src[start] == 32 || src[start] == 9) { start += 1 }
+    while end > start && (src[end - 1] == 32 || src[end - 1] == 9) { end -= 1 }
+    Span { start: start, end: end }
+}
+
+fn setext_level(src: [u8], v: View) -> Option<u64> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    if indent.at >= v.end { return .None }
+    let marker: u8 = src[indent.at]
+    if marker != 61 && marker != 45 { return .None }
+    let at: u64 = indent.at
+    while at < v.end && src[at] == marker { at += 1 }
+    if !is_blank(src, Span { start: at, end: v.end }) { return .None }
+    .Some(if marker == 61 { 1 } else { 2 })
+}
+
+fn atx_heading(src: [u8], v: View) -> Option<(u64, Span)> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    let at: u64 = indent.at
+    while at < v.end && src[at] == 35 { at += 1 }
+    let level: u64 = at - indent.at
+    if level == 0 || level > 6 { return .None }
+    if at < v.end && src[at] != 32 && src[at] != 9 { return .None }
+    let content: Span = trimmed(src, Span { start: at, end: v.end })
+    let run: u64 = content.end
+    while run > content.start && src[run - 1] == 35 && !is_escaped(src, run - 1) { run -= 1 }
+    if run < content.end && (run == content.start || src[run - 1] == 32 || src[run - 1] == 9) {
+        content = trimmed(src, Span { start: content.start, end: run })
+    }
+    .Some((level, content))
+}
+
+struct HeadingText {
+    content: Span
+    id: Option<Vec<u8>>
+    class_name: Option<Vec<u8>>
+}
+
+/// Splits a trailing `{#id .class}` list off a heading. Any token of another
+/// shape leaves the braces as literal heading text.
+fn heading_text(src: [u8], content: Span) -> HeadingText {
+    let plain: HeadingText = HeadingText { content: content, id: .None, class_name: .None }
+    if content.end - content.start < 3 || src[content.end - 1] != 125 { return plain }
+    let open: u64 = content.end - 1
+    loop {
+        if open == content.start { return plain }
+        open -= 1
+        if src[open] == 125 { return plain }
+        if src[open] == 123 && !is_escaped(src, open) { break }
+    }
+    if open > content.start && src[open - 1] != 32 && src[open - 1] != 9 { return plain }
+
+    let id: Option<Vec<u8>> = .None
+    let class_name: Option<Vec<u8>> = .None
+    let at: u64 = open + 1
+    let last: u64 = content.end - 1
+    while at < last {
+        if src[at] == 32 || src[at] == 9 {
+            at += 1
+            continue
+        }
+        if src[at] != 35 && src[at] != 46 { return plain }
+        let end: u64 = at + 1
+        while end < last && src[end] != 32 && src[end] != 9 { end += 1 }
+        if end == at + 1 { return plain }
+        let value: Vec<u8> = src[at + 1..end].to_vec()
+        if src[at] == 35 {
+            if id.is_none() { id = .Some(move value) }
+        } else if class_name.is_none() {
+            class_name = .Some(move value)
+        }
+        at = end
+    }
+    if id.is_none() && class_name.is_none() { return plain }
+    let text: Span = Span { start: content.start, end: open }
+    while text.end > text.start && (src[text.end - 1] == 32 || src[text.end - 1] == 9) { text.end -= 1 }
+    HeadingText { content: text, id: move id, class_name: move class_name }
+}
+
+const HTML_BLOCK_TAGS: str = " address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul "
+
+fn is_block_tag(src: [u8], start: u64, end: u64) -> bool {
+    if start == end { return false }
+    let name: std.bytes.Bytes = std.bytes.Bytes.new()
+    name.push_byte(32)
+    for at in start..end {
+        let b: u8 = src[at]
+        name.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b })
+    }
+    name.push_byte(32)
+    HTML_BLOCK_TAGS.contains(std.text.from_utf8_lossy(name.view_of()))
+}
+
+fn is_verbatim_tag(src: [u8], start: u64, end: u64) -> bool {
+    let len: u64 = end - start
+    (len == 3 && starts_at_ignoring_case(src, start, end, "pre")) ||
+        (len == 6 && starts_at_ignoring_case(src, start, end, "script")) ||
+        (len == 5 && starts_at_ignoring_case(src, start, end, "style")) ||
+        (len == 8 && starts_at_ignoring_case(src, start, end, "textarea"))
+}
+
+/// Returns the CommonMark HTML block type (1-7) opened by this line.
+fn html_block_type(src: [u8], v: View, allow_any_tag: bool) -> Option<u64> {
+    let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return .None }
+    let at: u64 = indent.at
+    if at >= v.end || src[at] != 60 { return .None }
+
+    let name_end: u64 = at + 1
+    while name_end < v.end && is_name_byte(src[name_end]) { name_end += 1 }
+    if is_verbatim_tag(src, at + 1, name_end) &&
+        (name_end == v.end || src[name_end] == 32 || src[name_end] == 9 || src[name_end] == 62) {
+        return .Some(1)
+    }
+    if starts_at(src, at, v.end, "<!--") { return .Some(2) }
+    if starts_at(src, at, v.end, "<?") { return .Some(3) }
+    if at + 3 <= v.end && src[at + 1] == 33 && is_letter(src[at + 2]) { return .Some(4) }
+    if starts_at(src, at, v.end, "<![CDATA[") { return .Some(5) }
+
+    let tag_start: u64 = if at + 1 < v.end && src[at + 1] == 47 { at + 2 } else { at + 1 }
+    let tag_end: u64 = tag_start
+    while tag_end < v.end && (is_letter(src[tag_end]) || is_digit(src[tag_end])) { tag_end += 1 }
+    let bounded: bool = tag_end == v.end || src[tag_end] == 32 || src[tag_end] == 62 ||
+        (src[tag_end] >= 9 && src[tag_end] <= 13) || starts_at(src, tag_end, v.end, "/>")
+    if bounded && is_block_tag(src, tag_start, tag_end) { return .Some(6) }
+
+    if !allow_any_tag { return .None }
+    let tag: Span = match html_tag(src, at, v.end) { .Some(value) => value, .None => return .None }
+    if src[at + 1] != 47 {
+        if !is_letter(src[at + 1]) { return .None }
+        // Lowercase verbatim names never open a type 7 block.
+        for name in ["pre", "script", "style", "textarea"] {
+            if name_end - at - 1 == name.len() && starts_at(src, at + 1, name_end, name) { return .None }
+        }
+    }
+    for i in tag.end..v.end {
+        if src[i] != 32 && src[i] != 9 && src[i] != 12 { return .None }
+    }
+    .Some(7)
+}
+
+fn line_contains(src: [u8], v: View, wanted: str) -> bool {
+    for at in v.start..v.end {
+        if starts_at_ignoring_case(src, at, v.end, wanted) { return true }
+    }
+    false
+}
+
+fn html_block_ends(src: [u8], v: View, block_type: u64) -> bool {
+    if block_type == 1 {
+        return line_contains(src, v, "</pre>") || line_contains(src, v, "</script>") ||
+            line_contains(src, v, "</style>") || line_contains(src, v, "</textarea>")
+    }
+    if block_type == 2 { return line_contains(src, v, "-->") }
+    if block_type == 3 { return line_contains(src, v, "?>") }
+    if block_type == 4 { return line_contains(src, v, ">") }
+    block_type == 5 && line_contains(src, v, "]]>")
+}
+
+/// Whether an unmarked line extends the open paragraph instead of closing it.
+fn continues_paragraph(src: [u8], v: View) -> bool {
+    if quote_content(src, v).is_some() || atx_heading(src, v).is_some() || fence_open(src, v).is_some() ||
+        is_thematic_break(src, v) {
+        return false
+    }
+    match list_marker(src, v) {
+        .Some(marker) => return !marker.can_interrupt,
+        .None => {},
+    }
+    html_block_type(src, v, false).is_none()
+}
+
+fn BlockParser.parent(p: BlockParser) -> u64 {
+    if p.containers.is_empty() { 0 } else { p.containers[p.containers.len() - 1].node }
+}
+
+fn BlockParser.top_is_list(p: BlockParser) -> bool {
+    !p.containers.is_empty() && p.containers[p.containers.len() - 1].kind == .List
+}
+
+fn BlockParser.push_container(mut p: BlockParser, move container: Container) {
+    let below: u64 = if p.containers.is_empty() { 0 } else { p.containers[p.containers.len() - 1].quotes_below }
+    container.quotes_below = if container.kind == .Quote { below + 1 } else { below }
+    p.containers.push(container)
+}
+
+fn container(kind: ContainerKind, node: u64) -> Container {
+    Container {
+        kind: kind, node: node, ordered: false, marker: 0,
+        content_indent: 0, blank_start: false, inert: false, quotes_below: 0,
+    }
+}
+
+fn same_list(list: Container, marker: ListMarker) -> bool {
+    list.ordered == marker.ordered && list.marker == marker.marker
+}
+
+fn BlockParser.finish_leaf(mut p: BlockParser) {
+    let content: std.bytes.Bytes = std.mem.take(mut p.leaf_content)
+    match p.leaf {
+        .Fenced { .. } => {
+            p.doc.nodes[p.leaf_node].kind = .Code {
+                info: std.mem.take(mut p.leaf_info),
+                content: std.bytes.Bytes.into_vec(move content),
+            }
+        }
+        .Indented => {
+            content.truncate(trim_trailing_blank_lines(content.view_of()))
+            content.push_byte(10)
+            p.doc.nodes[p.leaf_node].kind = .Code { info: [], content: std.bytes.Bytes.into_vec(move content) }
+        }
+        .Html(_) => {
+            p.doc.nodes[p.leaf_node].kind = .Html(std.bytes.Bytes.into_vec(move content))
+        }
+        _ => {},
+    }
+    p.leaf = .None
+}
+
+fn BlockParser.open_leaf(mut p: BlockParser, leaf: OpenLeaf, move kind: NodeKind, v: View) {
+    p.leaf_node = p.doc.add(p.parent(), move kind, v.span())
+    p.leaf_depth = p.containers.len()
+    p.leaf = leaf
+}
+
+/// Feeds a line to the open leaf. Returns true when the leaf consumed it.
+fn BlockParser.continue_leaf(mut p: BlockParser, src: [u8], v: View, matched: u64) -> bool {
+    let inside: bool = matched == p.leaf_depth
+    match p.leaf {
+        .None => return false,
+        .Fenced { marker, len, indent } => {
+            if inside {
+                if is_fence_close(src, v, marker, len) {
+                    p.finish_leaf()
+                } else {
+                    push_code_line(src, mut p.leaf_content, v, indent)
+                }
+                return true
+            }
+        }
+        .Indented => {
+            let blank: bool = is_blank(src, v.span())
+            if inside && (blank || indent_width(src, v) >= 4) {
+                p.blank_seen = blank
+                push_code_line(src, mut p.leaf_content, v, 4)
+                return true
+            }
+        }
+        .Html(block_type) => {
+            if inside && (block_type <= 5 || !is_blank(src, v.span())) {
+                p.leaf_content.push_bytes(src[v.start..v.next])
+                if html_block_ends(src, v, block_type) { p.finish_leaf() }
+                return true
+            }
+        }
+        .Table => {
+            if inside && !is_blank(src, v.span()) && continues_paragraph(src, v) {
+                p.add_table_row(src, p.leaf_node, v.span(), false)
+                return true
+            }
+        }
+    }
+    p.finish_leaf()
+    false
+}
+
+fn BlockParser.queue_text(mut p: BlockParser, node: u64, move lines: Vec<TextLine>, in_cell: bool) {
+    p.pending.push(PendingText { node: node, lines: move lines, in_cell: in_cell })
+}
+
+fn BlockParser.close_paragraph(mut p: BlockParser, src: [u8], parent: u64, move kind: NodeKind) {
+    if p.paragraph.is_empty() { return }
+    let lines: Vec<TextLine> = std.mem.take(mut p.paragraph)
+    let first: u64 = 0
+    while first < lines.len() {
+        let rest: [TextLine] = lines.view_of()[first..lines.len()]
+        let used: u64 = p.take_footnote_definition(src, rest)
+        if used == 0 { used = p.take_link_definition(src, rest) }
+        if used == 0 { break }
+        first += used
+    }
+    if first == lines.len() { return }
+    let text: Vec<TextLine> = lines.view_of()[first..lines.len()].to_vec()
+    let span: Span = Span { start: text[0].start, end: text[text.len() - 1].end }
+    let node: u64 = p.doc.add(parent, move kind, span)
+    p.queue_text(node, move text, false)
+}
+
+/// Closes the paragraph and any definition list before a new block opens.
+fn BlockParser.close_text(mut p: BlockParser, src: [u8]) {
+    let parent: u64 = p.parent()
+    p.close_paragraph(src, parent, .Paragraph)
+    p.def_list = .None
+    p.def_body = .None
+}
+
+fn BlockParser.take_footnote_definition(mut p: BlockParser, src: [u8], lines: [TextLine]) -> u64 {
+    let first: TextLine = lines[0]
+    let at: u64 = first.start
+    while at < first.end && src[at] == 32 { at += 1 }
+    if at - first.start > 3 || at + 1 >= first.end || src[at] != 91 || src[at + 1] != 94 { return 0 }
+    let close: u64 = at + 2
+    while close < first.end && src[close] != 93 { close += 1 }
+    if close + 1 >= first.end || close == at + 2 || src[close + 1] != 58 { return 0 }
+    let content: u64 = close + 2
+    while content < first.end && (src[content] == 32 || src[content] == 9) { content += 1 }
+
+    let used: u64 = 1
+    while used < lines.len() {
+        let line: TextLine = lines[used]
+        let cursor: u64 = line.start
+        while cursor < line.end && src[cursor] == 32 { cursor += 1 }
+        let indent: u64 = cursor - line.start
+        if indent < 1 || indent > 3 || (cursor < line.end && src[cursor] == 9) { break }
+        used += 1
+    }
+    let text: Vec<TextLine> = lines[0..used].to_vec()
+    text[0].start = content
+    let span: Span = Span { start: first.start, end: lines[used - 1].end }
+    let footnote: u64 = p.doc.detached(.Footnote, span)
+    let paragraph: u64 = p.doc.add(footnote, .Paragraph, span)
+    p.queue_text(paragraph, move text, false)
+    p.doc.footnotes.push(FootnoteDef { label: src[at + 2..close].to_vec(), node: footnote })
+    used
+}
+
+struct DefinitionScan {
+    label: Span
+    dest: Span
+    title: Option<Span>
+    used: u64
+}
+
+fn scan_link_definition(src: [u8], lines: [TextLine]) -> Option<DefinitionScan> {
+    let end: u64 = lines[lines.len() - 1].end
+    let at: u64 = lines[0].start
+    while at < lines[0].end && src[at] == 32 { at += 1 }
+    if at - lines[0].start > 3 { return .None }
+    let label: Span = match link_label(src, lines, at, end) { .Some(value) => value, .None => return .None }
+    let colon: u64 = label.end + 1
+    if colon >= end || src[colon] != 58 { return .None }
+    let start: u64 = match skip_link_space(src, lines, colon + 1, end) { .Some(value) => value, .None => return .None }
+
+    let dest: Span = Span { start: start, end: start }
+    let cursor: u64 = start
+    let dest_line: u64 = line_index(lines, start)
+    let dest_end: u64 = lines[dest_line].end
+    if start < end && src[start] == 60 {
+        let close: u64 = match angle_destination(src, start + 1, dest_end) { .Some(value) => value, .None => return .None }
+        dest = Span { start: start + 1, end: close }
+        cursor = close + 1
+        if cursor < dest_end && src[cursor] != 32 && src[cursor] != 9 { return .None }
+    } else {
+        let close: u64 = match bare_destination(src, start, dest_end) { .Some(value) => value, .None => return .None }
+        dest.end = close
+        cursor = close
+    }
+    while cursor < dest_end && (src[cursor] == 32 || src[cursor] == 9) { cursor += 1 }
+
+    let same_line: bool = cursor < dest_end
+    if !same_line {
+        if dest_line + 1 >= lines.len() {
+            return .Some(DefinitionScan { label: label, dest: dest, title: .None, used: dest_line + 1 })
+        }
+        cursor = lines[dest_line + 1].start
+        let title_line_end: u64 = lines[dest_line + 1].end
+        while cursor < title_line_end && (src[cursor] == 32 || src[cursor] == 9) { cursor += 1 }
+    }
+    match link_title(src, lines, cursor, end) {
+        .Some(title) => {
+            let title_line: u64 = line_index(lines, title.end)
+            if is_blank(src, Span { start: title.end + 1, end: lines[title_line].end }) {
+                return .Some(DefinitionScan { label: label, dest: dest, title: .Some(title), used: title_line + 1 })
+            }
+        }
+        .None => {},
+    }
+    // A malformed title on its own line is ordinary text after the definition.
+    if same_line { return .None }
+    .Some(DefinitionScan { label: label, dest: dest, title: .None, used: dest_line + 1 })
+}
+
+fn BlockParser.take_link_definition(mut p: BlockParser, src: [u8], lines: [TextLine]) -> u64 {
+    let scan: DefinitionScan = match scan_link_definition(src, lines) { .Some(value) => value, .None => return 0 }
+    let key: Vec<u8> = match normalized_label(src, lines, scan.label, src.len()) {
+        .Some(value) => value,
+        .None => return scan.used,
+    }
+    if !p.defs.contains(key) {
+        p.longest_label = std.num.max(p.longest_label, key.len())
+        p.defs.insert(move key, LinkDef {
+            href: resolve_escapes(src[scan.dest.start..scan.dest.end]),
+            title: resolved_title(src, lines, scan.title),
+        })
+    }
+    scan.used
+}
+
+fn split_cells(src: [u8], line: Span) -> Vec<Span> {
+    let row: Span = trimmed(src, line)
+    if row.start < row.end && src[row.start] == 124 { row.start += 1 }
+    if row.end > row.start && src[row.end - 1] == 124 && !is_escaped(src, row.end - 1) { row.end -= 1 }
+    let cells: Vec<Span> = []
+    let start: u64 = row.start
+    for at in row.start..row.end + 1 {
+        if at == row.end || (src[at] == 124 && !is_escaped(src, at)) {
+            cells.push(trimmed(src, Span { start: start, end: at }))
+            start = at + 1
+        }
+    }
+    cells
+}
+
+fn has_cell_bar(src: [u8], line: Span) -> bool {
+    for at in line.start..line.end {
+        if src[at] == 124 && !is_escaped(src, at) { return true }
+    }
+    false
+}
+
+fn delimiter_align(src: [u8], cell: Span) -> Option<Align> {
+    if cell.start == cell.end { return .None }
+    let left: bool = src[cell.start] == 58
+    let at: u64 = if left { cell.start + 1 } else { cell.start }
+    let first: u64 = at
+    while at < cell.end && src[at] == 45 { at += 1 }
+    let hyphens: u64 = at - first
+    let right: bool = at < cell.end && src[at] == 58
+    if right { at += 1 }
+    if hyphens == 0 || at != cell.end || (hyphens < 3 && !left && !right) { return .None }
+    .Some(if left && right { .Center } else if left { .Left } else if right { .Right } else { .None })
+}
+
+fn BlockParser.add_table_row(mut p: BlockParser, src: [u8], table: u64, line: Span, header: bool) {
+    let aligns: Vec<Align> = match p.doc.nodes[table].kind { .Table(columns) => columns.clone(), _ => return }
+    let cells: Vec<Span> = split_cells(src, line)
+    let row: u64 = p.doc.add(table, .Row, line)
+    for i in 0..aligns.len() {
+        let content: Span = if i < cells.len() { cells[i] } else { Span { start: line.start, end: line.start } }
+        let cell: u64 = p.doc.add(row, .Cell { header: header, align: aligns[i] }, content)
+        if content.start < content.end {
+            p.queue_text(cell, [TextLine { start: content.start, end: content.end, next: content.end }], true)
+        }
+    }
+}
+
+fn BlockParser.open_table(mut p: BlockParser, src: [u8], v: View) -> bool {
+    if p.paragraph.len() != 1 { return false }
+    let header: Span = Span { start: p.paragraph[0].start, end: p.paragraph[0].end }
+    if !has_cell_bar(src, header) || !has_cell_bar(src, v.span()) { return false }
+    let aligns: Vec<Align> = []
+    for cell in split_cells(src, v.span()) {
+        match delimiter_align(src, cell) {
+            .Some(align) => aligns.push(align),
+            .None => return false,
+        }
+    }
+    if split_cells(src, header).len() != aligns.len() { return false }
+    p.paragraph.clear()
+    p.open_leaf(.Table, .Table(move aligns), v)
+    p.add_table_row(src, p.leaf_node, header, true)
+    true
+}
+
+/// Index of the first paragraph line that would become a setext heading, once
+/// leading link definitions are set aside.
+fn BlockParser.setext_start(p: BlockParser, src: [u8]) -> Option<u64> {
+    let lines: [TextLine] = p.paragraph
+    let first: u64 = 0
+    while first < lines.len() {
+        match scan_link_definition(src, lines[first..lines.len()]) {
+            .Some(scan) => { first += scan.used }
+            .None => break,
+        }
+    }
+    if first == lines.len() { return .None }
+    let at: u64 = lines[first].start
+    while at < lines[first].end && src[at] == 32 { at += 1 }
+    if at - lines[first].start > 3 || (at < lines[first].end && src[at] == 9) { return .None }
+    .Some(first)
+}
+
+fn BlockParser.take_setext_heading(mut p: BlockParser, src: [u8], level: u64) -> bool {
+    let first: u64 = match p.setext_start(src) { .Some(value) => value, .None => return false }
+    let lines: Vec<TextLine> = std.mem.take(mut p.paragraph)
+    let at: u64 = 0
+    while at < first {
+        at += p.take_link_definition(src, lines.view_of()[at..lines.len()])
+    }
+    let text: Vec<TextLine> = lines.view_of()[first..lines.len()].to_vec()
+    let last: u64 = text.len() - 1
+    let heading: HeadingText = heading_text(src, Span { start: text[last].start, end: text[last].end })
+    text[last].end = heading.content.end
+    let span: Span = Span { start: text[0].start, end: text[last].end }
+    let parent: u64 = p.parent()
+    let HeadingText { id, class_name, .. } = move heading
+    let node: u64 = p.doc.add(parent, .Heading { level: level, id: move id, class_name: move class_name }, span)
+    p.queue_text(node, move text, false)
+    true
+}
+
+/// Handles `: definition` lines. Returns true when the line was consumed.
+fn BlockParser.continue_definition(mut p: BlockParser, src: [u8], v: View) -> bool {
+    if p.paragraph.is_empty() && p.def_list.is_none() { return false }
+    match definition_content(src, v) {
+        .Some(rest) => {
+            let list: u64 = 0
+            if p.def_body is .Some(body) {
+                p.close_paragraph(src, body, .Paragraph)
+                list = p.def_list ?? 0
+            } else if p.paragraph.is_empty() {
+                p.def_list = .None
+                return false
+            } else {
+                list = match p.def_list {
+                    .Some(open) => open,
+                    .None => p.doc.add(p.parent(), .DefList, v.span()),
+                }
+                p.def_list = .Some(list)
+                p.close_paragraph(src, list, .DefTerm)
+            }
+            p.def_body = .Some(p.doc.add(list, .DefBody, v.span()))
+            p.push_line(rest)
+            return true
+        }
+        .None => {},
+    }
+    if p.def_body is .Some(body) {
+        let indent: u64 = indent_width(src, v)
+        if indent >= 1 && indent < 4 && !p.paragraph.is_empty() {
+            p.push_line(v)
+            return true
+        }
+        p.close_paragraph(src, body, .Paragraph)
+        p.def_body = .None
+    }
+    false
+}
+
+fn BlockParser.push_line(mut p: BlockParser, v: View) {
+    p.paragraph.push(TextLine { start: v.start, end: v.end, next: v.next })
+}
+
+/// A blank line makes a list loose only when content follows it at that list's
+/// own level, so the decision waits for the next nonblank line.
+fn BlockParser.resolve_blank(mut p: BlockParser, src: [u8], v: View, matched: u64) {
+    let had_blank: bool = p.blank_seen
+    p.blank_seen = false
+    let depth: u64 = p.containers.len()
+    if !had_blank || depth == 0 { return }
+    let marker: Option<ListMarker> = list_marker_unless_break(src, v)
+    let quotes: u64 = p.containers[depth - 1].quotes_below
+    for i in 0..std.num.min(matched, depth) {
+        let list: Container = p.containers[i]
+        if list.kind != .List || i + 1 >= depth || p.containers[i + 1].kind != .Item ||
+            p.containers[i + 1].quotes_below != quotes {
+            continue
+        }
+        let loose: bool = if i + 1 == matched {
+            match marker { .Some(m) => same_list(list, m), .None => false }
+        } else if matched == i + 2 {
+            true
+        } else {
+            matched != depth && !(p.containers[matched - 1].kind == .List && marker.is_some())
+        }
+        if loose { p.doc.nodes[list.node].loose = true }
+    }
+}
+
+fn BlockParser.match_containers(mut p: BlockParser, src: [u8], mut v: View) -> u64 {
+    let blank_from: u64 = trimmed_end(src, v.span())
+    let matched: u64 = 0
+    while matched < p.containers.len() {
+        let c: Container = p.containers[matched]
+        match c.kind {
+            .Quote => match quote_content(src, v) {
+                .Some(rest) => { v = rest }
+                .None => break,
+            },
+            .List => { if matched + 1 >= p.containers.len() { break } }
+            .Item => {
+                if c.inert { break }
+                let skipped: Skipped = skip_columns(src, v, c.content_indent)
+                if v.start >= blank_from {
+                    if c.blank_start { p.containers[matched].inert = true }
+                } else {
+                    if skipped.missing > 0 { break }
+                    p.containers[matched].blank_start = false
+                }
+                v = skipped.rest
+            }
+        }
+        matched += 1
+    }
+    matched
+}
+
+fn trimmed_end(src: [u8], span: Span) -> u64 {
+    let end: u64 = span.end
+    while end > span.start && (src[end - 1] == 32 || src[end - 1] == 9) { end -= 1 }
+    end
+}
+
+/// Closes the paragraph where a blank line or end of input found it.
+fn BlockParser.close_at_blank(mut p: BlockParser, src: [u8]) {
+    let parent: u64 = p.def_body ?? p.parent()
+    p.close_paragraph(src, parent, .Paragraph)
+    p.def_list = .None
+    p.def_body = .None
+}
+
+/// Opens every quote and list item that starts on this line.
+fn BlockParser.open_containers(mut p: BlockParser, src: [u8], mut v: View) {
+    loop {
+        match quote_content(src, v) {
+            .Some(rest) => {
+                p.close_text(src)
+                let node: u64 = p.doc.add(p.parent(), .Quote, rest.span())
+                p.push_container(container(.Quote, node))
+                v = rest
+                continue
+            }
+            .None => {},
+        }
+        if is_thematic_break(src, v) { break }
+        if setext_level(src, v).is_some() && p.setext_start(src).is_some() { break }
+        let marker: ListMarker = match list_marker(src, v) { .Some(value) => value, .None => break }
+        if !p.paragraph.is_empty() && !marker.can_interrupt { break }
+        p.close_text(src)
+        if p.top_is_list() && !same_list(p.containers[p.containers.len() - 1], marker) {
+            p.containers.truncate(p.containers.len() - 1)
+        }
+        if !p.top_is_list() {
+            let node: u64 = p.doc.add(p.parent(), .List { ordered: marker.ordered, start: marker.start }, marker.rest.span())
+            let list: Container = container(.List, node)
+            list.ordered = marker.ordered
+            list.marker = marker.marker
+            p.push_container(list)
+        }
+        let item: Container = container(.Item, p.doc.add(p.parent(), .Item, marker.rest.span()))
+        item.content_indent = marker.content_indent
+        item.blank_start = marker.blank_start
+        p.push_container(item)
+        v = marker.rest
+    }
+}
+
+fn BlockParser.open_leaf_block(mut p: BlockParser, src: [u8], v: View) {
+    match fence_open(src, v) {
+        .Some(fence) => {
+            p.close_text(src)
+            p.leaf_info = resolve_escapes(src[fence.info.start..fence.info.end])
+            p.open_leaf(.Fenced { marker: fence.marker, len: fence.len, indent: fence.indent },
+                .Code { info: [], content: [] }, v)
+            return
+        }
+        .None => {},
+    }
+    match setext_level(src, v) {
+        .Some(level) => {
+            if p.take_setext_heading(src, level) {
+                p.def_list = .None
+                p.def_body = .None
+                return
+            }
+        }
+        .None => {},
+    }
+    if is_thematic_break(src, v) {
+        p.close_text(src)
+        if p.top_is_list() { p.containers.truncate(p.containers.len() - 1) }
+        let _rule: u64 = p.doc.add(p.parent(), .Rule, v.span())
+        return
+    }
+    match atx_heading(src, v) {
+        .Some(found) => {
+            p.close_text(src)
+            let heading: HeadingText = heading_text(src, found.1)
+            let content: Span = heading.content
+            let HeadingText { id, class_name, .. } = move heading
+            let node: u64 = p.doc.add(p.parent(),
+                .Heading { level: found.0, id: move id, class_name: move class_name }, v.span())
+            if content.start < content.end {
+                p.queue_text(node, [TextLine { start: content.start, end: content.end, next: content.end }], false)
+            }
+            return
+        }
+        .None => {},
+    }
+    match html_block_type(src, v, p.paragraph.is_empty()) {
+        .Some(block_type) => {
+            p.close_text(src)
+            p.open_leaf(.Html(block_type), .Html([]), v)
+            p.leaf_content.push_bytes(src[v.start..v.next])
+            if html_block_ends(src, v, block_type) { p.finish_leaf() }
+            return
+        }
+        .None => {},
+    }
+    if p.paragraph.is_empty() && indent_width(src, v) >= 4 {
+        p.def_list = .None
+        p.def_body = .None
+        p.open_leaf(.Indented, .Code { info: [], content: [] }, v)
+        push_code_line(src, mut p.leaf_content, v, 4)
+        return
+    }
+    if p.open_table(src, v) {
+        p.def_list = .None
+        p.def_body = .None
+        return
+    }
+    p.push_line(v)
+}
+
+fn BlockParser.take_line(mut p: BlockParser, src: [u8], line: View) {
+    let v: View = line
+    let matched: u64 = p.match_containers(src, mut v)
+    if p.continue_leaf(src, v, matched) { return }
+
+    if is_blank(src, v.span()) {
+        p.close_at_blank(src)
+        p.blank_seen = true
+        p.containers.truncate(matched)
+        if p.top_is_list() { p.containers.truncate(p.containers.len() - 1) }
+        return
+    }
+    if matched == p.containers.len() && p.continue_definition(src, v) { return }
+
+    if matched < p.containers.len() {
+        let sibling: bool = matched > 0 && p.containers[matched - 1].kind == .List &&
+            list_marker_unless_break(src, v).is_some()
+        p.resolve_blank(src, v, matched)
+        if !p.paragraph.is_empty() && !sibling && continues_paragraph(src, v) {
+            p.push_line(v)
+            return
+        }
+        p.close_text(src)
+        p.containers.truncate(matched)
+        if p.top_is_list() {
+            let list: Container = p.containers[p.containers.len() - 1]
+            let same: bool = match list_marker_unless_break(src, v) { .Some(m) => same_list(list, m), .None => false }
+            if !same { p.containers.truncate(p.containers.len() - 1) }
+        }
+    } else {
+        p.resolve_blank(src, v, matched)
+    }
+
+    p.open_containers(src, mut v)
+    if is_blank(src, v.span()) {
+        p.close_at_blank(src)
+        return
+    }
+    p.open_leaf_block(src, v)
+}
+
+pub fn parse(src: [u8]) -> Document {
+    let p: BlockParser = BlockParser {
+        doc: Document { nodes: [], footnotes: [] },
+        containers: [], paragraph: [],
+        leaf: .None, leaf_node: 0, leaf_depth: 0, leaf_info: [], leaf_content: std.bytes.Bytes.new(),
+        def_list: .None, def_body: .None, blank_seen: false,
+        defs: Map.new<Vec<u8>, LinkDef>(), longest_label: 0, pending: [],
+    }
+    let _root: u64 = p.doc.detached(.Document, Span { start: 0, end: src.len() })
+    let at: u64 = 0
+    while at < src.len() {
+        let end: u64 = at
+        while end < src.len() && src[end] != 10 && src[end] != 13 { end += 1 }
+        let next: u64 = if end < src.len() { end + line_ending_len(src, end) } else { end }
+        p.take_line(src, View { start: at, end: end, next: next, col: 0 })
+        at = next
+    }
+    p.finish_leaf()
+    p.close_at_blank(src)
+
+    let BlockParser { doc, defs, longest_label, pending, .. } = move p
+    for text in move pending {
+        parse_inlines(src, mut doc, text, defs, longest_label)
+    }
+    doc
+}

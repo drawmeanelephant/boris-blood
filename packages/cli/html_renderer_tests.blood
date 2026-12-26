@@ -1,67 +1,112 @@
 namespace boris
 
-fn rendered_or_empty(body: str) -> str {
-    match render_boris_body(body) {
-        .Some(html) => html,
-        .None => "",
+fn rendered(body: str) -> str {
+    match render_boris_body(body, "page.md", 0) {
+        .Ok(html) => html,
+        .Err(_) => "component error",
     }
 }
 
-test "EventStream renderer matches the oracle home body bytes" {
+
+test "rendered body matches the oracle home body bytes" {
     let body = "\n# Home\n\nWelcome to the HTML fixture.\n"
-    let rendered = rendered_or_empty(body)
-    assert rendered == "<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n"
+    let html = rendered(body)
+    assert html == "<h1 id=\"home\">Home</h1>\n<p>Welcome to the HTML fixture.</p>\n"
 }
 
-test "EventStream renderer matches nested strong emphasis bytes" {
+test "rendered body matches nested strong emphasis bytes" {
     let body = "\n# Note\n\nA **nested** guide page (satellite of Home).\n"
-    let rendered = rendered_or_empty(body)
-    assert rendered == "<h1 id=\"note\">Note</h1>\n<p>A <strong>nested</strong> guide page (satellite of Home).</p>\n"
+    let html = rendered(body)
+    assert html == "<h1 id=\"note\">Note</h1>\n<p>A <strong>nested</strong> guide page (satellite of Home).</p>\n"
 }
 
 test "heading slugs follow oracle punctuation Unicode and duplicate rules" {
     let body = "# Hello, World!\n\n## Café résumé\n\n### Code `span` here\n\n## Dup\n\n## Dup\n"
-    let rendered = rendered_or_empty(body)
-    assert rendered == "<h1 id=\"hello-world\">Hello, World!</h1>\n<h2 id=\"caf-rsum\">Café résumé</h2>\n<h3 id=\"code-span-here\">Code <code>span</code> here</h3>\n<h2 id=\"dup\">Dup</h2>\n<h2 id=\"dup\">Dup</h2>\n"
+    let html = rendered(body)
+    assert html == "<h1 id=\"hello-world\">Hello, World!</h1>\n<h2 id=\"caf-rsum\">Café résumé</h2>\n<h3 id=\"code-span-here\">Code <code>span</code> here</h3>\n<h2 id=\"dup\">Dup</h2>\n<h2 id=\"dup\">Dup</h2>\n"
 }
 
 test "rendered heading index preserves ids duplicates levels and source order" {
-    let html = rendered_or_empty("# Hello, World!\n\n## Café résumé\n\n### Nested Deep\n\n## Dup\n\n## Dup\n")
+    let html = rendered("# Hello, World!\n\n## Café résumé\n\n### Nested Deep\n\n## Dup\n\n## Dup\n")
     let expected: Vec<str> = ["hello-world", "caf-rsum", "nested-deep", "dup", "dup"]
     assert rendered_heading_ids(html) == expected
 }
 
 test "inline links render oracle href and label bytes" {
     let body = "[Target](guides/target.html) [Café](guides/café.html#part%2F%C3%A9) [x](<x(y.html#one>) [A \"q\" &](a&b.html)\n"
-    assert rendered_or_empty(body) == "<p><a href=\"guides/target.html\">Target</a> <a href=\"guides/caf%C3%A9.html#part%2F%C3%A9\">Café</a> <a href=\"x(y.html#one\">x</a> <a href=\"a&amp;b.html\">A &quot;q&quot; &amp;</a></p>\n"
+    assert rendered(body) == "<p><a href=\"guides/target.html\">Target</a> <a href=\"guides/caf%C3%A9.html#part%2F%C3%A9\">Café</a> <a href=\"x(y.html#one\">x</a> <a href=\"a&amp;b.html\">A &quot;q&quot; &amp;</a></p>\n"
 }
 
-test "unsupported block structures fail closed instead of publishing stock HTML" {
-    // Slice 1-2: lists and tables are now supported as literal tasks + viewport tables
-    assert render_boris_body("- alpha\n") == .Some("<ul>\n<li>alpha</li>\n</ul>\n")
-    assert render_boris_body("- [x] done\n- [ ] open\n") == .Some("<ul>\n<li>[x] done</li>\n<li>[ ] open</li>\n</ul>\n")
-    assert render_boris_body("| A | B |\n|---|---|\n| 1 | 2 |\n") == .Some("<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n</div>\n")
+test "lists keep task markers literal and tables scroll in a viewport" {
+    assert rendered("- alpha\n") == "<ul>\n<li>alpha</li>\n</ul>\n"
+    assert rendered("- [x] done\n- [ ] open\n") == "<ul>\n<li>[x] done</li>\n<li>[ ] open</li>\n</ul>\n"
+    assert rendered("| A | B |\n|---|---|\n| 1 | 2 |\n") == "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\"><table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table></div>\n"
 }
 
 test "tables with alignment and inline markup render oracle bytes" {
     let aligned = "| A | B | C | D |\n|:--|---:|:--:|:--|\n| *x* | **y** | [label](/dest) | `c` |\n"
-    assert render_boris_body(aligned) != .None
-    assert render_boris_body("| A |\n|---|\n| a \\\\| b |\n") != .None
+    assert rendered(aligned) == "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\"><table>\n<thead>\n<tr>\n<th align=\"left\">A</th>\n<th align=\"right\">B</th>\n<th align=\"center\">C</th>\n<th align=\"left\">D</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"left\"><em>x</em></td>\n<td align=\"right\"><strong>y</strong></td>\n<td align=\"center\"><a href=\"/dest\">label</a></td>\n<td align=\"left\"><code>c</code></td>\n</tr>\n</tbody>\n</table></div>\n"
+    assert rendered("| A |\n|---|\n| a \\\\| b |\n") == "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\"><table>\n<thead>\n<tr>\n<th>A</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>a \\</td>\n</tr>\n</tbody>\n</table></div>\n"
 }
 
 test "fenced code and raw blocks preserve newlines and classes" {
-    assert render_boris_body("```zig\nconst x = 1;\n```\n") == .Some("<pre><code class=\"language-zig\">const x = 1;\n</code></pre>\n")
-    assert render_boris_body("<div class=\"raw\">raw block</div>\n") == .Some("<div class=\"raw\">raw block</div>\n")
-    assert render_boris_body("> quote block\n") == .Some("<blockquote>\n<p>quote block</p>\n</blockquote>\n")
+    assert rendered("```zig\nconst x = 1;\n```\n") == "<pre><code class=\"language-zig\">const x = 1;\n</code></pre>\n"
+    assert rendered("<div class=\"raw\">raw block</div>\n") == "<div class=\"raw\">raw block</div>\n"
+    assert rendered("> quote block\n") == "<blockquote>\n<p>quote block</p>\n</blockquote>\n"
 }
 
 test "heading ids use explicit attributes and decoded inline plain text" {
     let body = "# -A-\n\n## Exit codes {#exit-codes .important}\n\n## **Bold** and *italic*\n\n## Sub &amp; More\n\n## [Label](/dest)\n"
-    assert rendered_or_empty(body) == "<h1 id=\"-a\">-A-</h1>\n<h2 id=\"exit-codes\" class=\"important\">Exit codes</h2>\n<h2 id=\"bold-and-italic\"><strong>Bold</strong> and <em>italic</em></h2>\n<h2 id=\"sub-more\">Sub &amp; More</h2>\n<h2 id=\"label\"><a href=\"/dest\">Label</a></h2>\n"
+    assert rendered(body) == "<h1 id=\"-a\">-A-</h1>\n<h2 id=\"exit-codes\" class=\"important\">Exit codes</h2>\n<h2 id=\"bold-and-italic\"><strong>Bold</strong> and <em>italic</em></h2>\n<h2 id=\"sub-more\">Sub &amp; More</h2>\n<h2 id=\"label\"><a href=\"/dest\">Label</a></h2>\n"
 }
 
-test "heading harvest ignores unsupported blocks and fenced raw HTML" {
+test "heading harvest ignores fenced raw HTML" {
     let body = "- list\n\n## Exit codes {#exit-codes}\n\n```md\n<h2 id=\"not-real\">\n```\n\n<h2 id=\"raw-id\">Raw</h2>\n"
     let expected: Vec<str> = ["exit-codes", "raw-id"]
-    assert harvest_boris_heading_ids(body) == expected
+    assert rendered_heading_ids(rendered(body)) == expected
+}
+
+test "footnotes definitions and components render oracle bytes" {
+    let body = "One[^n].\n\n<Details summary=\"More & less\" open=\"true\">\nTwo\n</Details>\n\n[^n]: Note **x**\n\nTerm\n: Definition\n\n[ref][r] ~~gone~~\n\n[r]: https://e.com/ \"T\"\n"
+    assert rendered(body) == "<p>One<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup>.</p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>Note <strong>x</strong> <a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n<details class=\"details\" open>\n<summary>More &amp; less</summary>\n<div class=\"details__body\">\n<p>Two</p>\n</div>\n</details>\n<dl>\n<dt>Term</dt>\n<dd>Definition</dd>\n</dl>\n<p><a href=\"https://e.com/\" title=\"T\">ref</a> <del>gone</del></p>\n"
+}
+
+test "component errors are located in the source file" {
+    match render_boris_body("text\n\n<Aside>\n</Details>\n</Aside>\n<Nope>\n", "page.md", 3) {
+        .Ok(_) => assert false,
+        .Err(diagnostics) => {
+            assert diagnostics.len() == 2
+            assert diagnostics[0].code == "ECOMPONENT" && diagnostics[0].line == 6
+            assert diagnostics[0].message == "Details: cross-nested component close tag is not supported"
+            assert diagnostics[1].line == 9 && diagnostics[1].col == 1
+        }
+    }
+}
+
+fn first_page_body(source: str) -> (boris.core.Compiled, boris.core.ExpansionResult) {
+    let inputs: Vec<boris.core.SourceInput> = [
+        boris.core.SourceInput { path: "content/a.md", text: .Some(source.clone()) },
+        boris.core.SourceInput { path: "content/guides/b.md", text: .Some("---\nid: moved\n---\n# B\n") },
+    ]
+    let compiled = boris.core.compile(inputs)
+    let expanded = boris.core.expand_page(compiled.pages[0].clone(), compiled.sources)
+    (compiled, expanded)
+}
+
+test "links to Markdown sources point at the published route" {
+    let (compiled, expanded) = first_page_body(
+        "[b](guides/b.md#x) [c](./guides/b.md?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n")
+    let linked = rewrite_doc_links(expanded, compiled.pages[0].clone(), page_ids_by_source(compiled.pages))
+    assert linked.text == "[b](moved.html#x) [c](moved.html?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n"
+}
+
+test "images must come from the page's own asset tree" {
+    let (compiled, _) = first_page_body("# A\n")
+    let page = compiled.pages[0].clone()
+    let assets: PageAssets = PageAssets { files: [], owners: [] }
+    assert rewrite_images("![web](https://e.com/a.png) `![x](y.png)`\n", page.clone(), assets.clone()) is .Ok(_)
+    match rewrite_images("text\n\n ![x](y.png)\n", page, assets) {
+        .Ok(_) => assert false,
+        .Err(diagnostic) => assert diagnostic.code == "EASSET" && diagnostic.line == 3,
+    }
 }

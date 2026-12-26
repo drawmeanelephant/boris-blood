@@ -1,166 +1,5 @@
 namespace boris
 
-fn finish_html(out: std.bytes.Bytes) -> str {
-    std.text.from_utf8_lossy(out.view_of())
-}
-
-fn push_bytes(mut out: std.bytes.Bytes, bytes: [u8]) {
-    out.push_str(std.text.from_utf8_lossy(bytes))
-}
-
-fn push_escaped(mut out: std.bytes.Bytes, bytes: [u8]) {
-    for byte in bytes {
-        if byte == 0 {
-            out.push_str("�")
-        } else if byte == 38 {
-            out.push_str("&amp;")
-        } else if byte == 60 {
-            out.push_str("&lt;")
-        } else if byte == 62 {
-            out.push_str("&gt;")
-        } else if byte == 34 {
-            out.push_str("&quot;")
-        } else {
-            out.push_byte(byte)
-        }
-    }
-}
-
-fn href_safe(byte: u8) -> bool {
-    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) ||
-        byte == 45 || byte == 46 || byte == 95 || byte == 126 || byte == 33 || byte == 42 ||
-        byte == 39 || byte == 40 || byte == 41 || byte == 44 || byte == 59 || byte == 58 ||
-        byte == 38 || byte == 61 || byte == 43 || byte == 36 || byte == 35 || byte == 64 ||
-        byte == 47 || byte == 37 || byte == 63
-}
-
-fn push_href(mut out: std.bytes.Bytes, bytes: [u8]) {
-    let hex: [u8] = "0123456789ABCDEF"
-    for byte in bytes {
-        if !href_safe(byte) {
-            out.push_byte(37)
-            out.push_byte(hex[(byte >> 4) & 15])
-            out.push_byte(hex[byte & 15])
-        } else if byte == 38 {
-            out.push_str("&amp;")
-        } else {
-            out.push_byte(byte)
-        }
-    }
-}
-
-fn slugify(text: [u8]) -> str {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let pending_space: bool = false
-    for byte in text {
-        let lower: u8 = byte | 32
-        let alpha: bool = lower >= 97 && lower <= 122
-        let digit: bool = byte >= 48 && byte <= 57
-        if alpha || digit || byte == 95 || byte == 45 {
-            if pending_space && out.len() > 0 { out.push_byte(45) }
-            pending_space = false
-            out.push_byte(if alpha { lower } else { byte })
-        } else if byte == 32 || byte == 9 || byte == 10 || byte == 13 {
-            pending_space = true
-        }
-    }
-    while out.len() > 0 && out.view_of()[out.len() - 1] == 45 {
-        out.truncate(out.len() - 1)
-    }
-    finish_html(out)
-}
-
-struct HeadingSource {
-    text: str
-    id: Option<str>
-    class_name: Option<str>
-}
-
-fn heading_without_attributes(raw: str) -> HeadingSource {
-    HeadingSource { text: raw.clone(), id: .None, class_name: .None }
-}
-
-fn heading_escaped(bytes: [u8], at: u64) -> bool {
-    let slashes: u64 = 0
-    loop (cursor: u64 = at) {
-        if cursor == 0 || bytes[cursor - 1] != 92 { return slashes % 2 == 1 }
-        slashes += 1
-        continue(cursor - 1)
-    }
-    false
-}
-
-fn heading_source(raw: str) -> HeadingSource {
-    let bytes: [u8] = raw
-    if bytes.len < 3 || bytes[bytes.len - 1] != 125 { return heading_without_attributes(raw) }
-    let open: Option<u64> = .None
-    let cursor: u64 = bytes.len - 1
-    while cursor > 0 {
-        cursor -= 1
-        if bytes[cursor] == 125 { break }
-        if bytes[cursor] == 123 && !heading_escaped(bytes, cursor) {
-            open = .Some(cursor)
-            break
-        }
-    }
-    let start: u64 = match open {
-        .Some(value) => value,
-        .None => return heading_without_attributes(raw),
-    }
-    if start > 0 && bytes[start - 1] != 32 && bytes[start - 1] != 9 {
-        return heading_without_attributes(raw)
-    }
-
-    let id: Option<str> = .None
-    let class_name: Option<str> = .None
-    let index: u64 = start + 1
-    while index < bytes.len - 1 {
-        if bytes[index] == 32 || bytes[index] == 9 {
-            index += 1
-            continue
-        }
-        if bytes[index] != 35 && bytes[index] != 46 { return heading_without_attributes(raw) }
-        let is_id: bool = bytes[index] == 35
-        let end: u64 = index + 1
-        while end < bytes.len - 1 && bytes[end] != 32 && bytes[end] != 9 { end += 1 }
-        if end == index + 1 { return heading_without_attributes(raw) }
-        if is_id {
-            if id.is_none() { id = .Some(raw[index + 1..end].clone()) }
-        } else {
-            if class_name.is_none() { class_name = .Some(raw[index + 1..end].clone()) }
-        }
-        index = end
-    }
-    if id.is_none() && class_name.is_none() { return heading_without_attributes(raw) }
-    let text_end: u64 = start
-    while text_end > 0 && (bytes[text_end - 1] == 32 || bytes[text_end - 1] == 9) {
-        text_end -= 1
-    }
-    HeadingSource {
-        text: raw[0..text_end].clone(),
-        id: id,
-        class_name: class_name,
-    }
-}
-
-fn push_heading_text(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Bytes) {
-    inlines.parse(source) { inline =>
-        match inline {
-            .Text { text } => push_bytes(mut out, text),
-            .Code { text } => push_bytes(mut out, text),
-            .Autolink { text, .. } => push_bytes(mut out, text),
-            .Break { .. } => out.push_byte(32),
-            _ => {},
-        }
-    }
-}
-
-fn auto_heading_slug(text: str, mut inlines: md.Inlines) -> str {
-    let plain: std.bytes.Bytes = std.bytes.Bytes.new()
-    push_heading_text(mut inlines, text, mut plain)
-    slugify(plain.view_of())
-}
-
 fn html_space(byte: u8) -> bool {
     byte == 32 || byte == 9 || byte == 10 || byte == 13
 }
@@ -213,304 +52,63 @@ pub fn rendered_heading_ids(html: str) -> Vec<str> {
     ids
 }
 
-fn tag_name(tag: md.Tag) -> str {
-    match tag {
-        .Em => "em",
-        .Strong => "strong",
-        .Del => "del",
-    }
-}
-
-fn render_table_cell(source: [u8], mut inlines: md.Inlines, mut out: std.bytes.Bytes, mut supported: bool) {
-    inlines.parse_cell(source) { inline =>
-        match inline {
-            .Text { text } => push_escaped(mut out, text),
-            .Code { text } => {
-                out.push_str("<code>")
-                push_escaped(mut out, text)
-                out.push_str("</code>")
-            },
-            .Html { text } => push_bytes(mut out, text),
-            .Open { tag } => out.push_str("<${tag_name(tag)}>"),
-            .Close { tag } => out.push_str("</${tag_name(tag)}>"),
-            .Link { dest, title, safe } => {
-                if !safe { supported = false } else {
-                    out.push_str("<a href=\"")
-                    push_href(mut out, dest)
-                    out.push_byte(34)
-                    match title {
-                        .Some(value) => { out.push_str(" title=\""); push_escaped(mut out, value); out.push_byte(34) },
-                        .None => {},
-                    }
-                    out.push_byte(62)
-                }
-            },
-            .EndLink => out.push_str("</a>"),
-            .Break { kind } => {
-                if kind is .Hard { out.push_str("<br>") }
-                out.push_byte(10)
-            },
-            _ => { supported = false },
+fn push_attribute_text(mut out: std.bytes.Bytes, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        match b {
+            38 => out.push_str("&amp;"),
+            34 => out.push_str("&quot;"),
+            60 => out.push_str("&lt;"),
+            62 => out.push_str("&gt;"),
+            _ => out.push_byte(b),
         }
     }
 }
 
-fn render_inlines(mut inlines: md.Inlines, source: [u8], mut out: std.bytes.Bytes, mut supported: bool) {
-    inlines.parse(source) { inline =>
-        match inline {
-            .Text { text } => push_escaped(mut out, text),
-            .Code { text } => {
-                out.push_str("<code>")
-                push_escaped(mut out, text)
-                out.push_str("</code>")
-            }
-            .Html { text } => push_bytes(mut out, text),
-            .Open { tag } => out.push_str("<${tag_name(tag)}>"),
-            .Close { tag } => out.push_str("</${tag_name(tag)}>"),
-            .Link { dest, title, safe } => {
-                if !safe {
-                    supported = false
-                } else {
-                    out.push_str("<a href=\"")
-                    push_href(mut out, dest)
-                    out.push_byte(34)
-                    match title {
-                        .Some(value) => {
-                            out.push_str(" title=\"")
-                            push_escaped(mut out, value)
-                            out.push_byte(34)
-                        }
-                        .None => {},
-                    }
-                    out.push_byte(62)
-                }
-            }
-            .EndLink => out.push_str("</a>"),
-            .Break { kind } => {
-                if kind is .Hard { out.push_str("<br>") }
-                out.push_byte(10)
-            }
-            _ => { supported = false }
+fn aside_label(kind: str) -> str {
+    let bytes: [u8] = kind
+    let label: std.bytes.Bytes = std.bytes.Bytes.new()
+    label.push_byte(bytes[0] - 32)
+    label.push_bytes(bytes[1..bytes.len()])
+    label.into_str_lossy()
+}
+
+fn push_id(mut out: std.bytes.Bytes, id: str) {
+    if !id.is_empty() { out.push_str(" id=\"${id}\"") }
+}
+
+fn push_segment(mut out: std.bytes.Bytes, segment: boris.core.SegmentText) {
+    match segment.kind {
+        .Markdown => {
+            if !segment.text.trim().is_empty() { out.push_str(boris.markdown.render(segment.text)) }
+        }
+        .Aside { kind, id } => {
+            let label: str = aside_label(kind)
+            out.push_str("<aside class=\"admonition admonition--${kind}\"")
+            push_id(mut out, id)
+            out.push_str(" aria-label=\"${label}\">\n<p class=\"admonition__title\">${label}</p>\n<div class=\"admonition__body\">\n")
+            out.push_str(boris.markdown.render(segment.text))
+            out.push_str("</div>\n</aside>\n")
+        }
+        .Details { summary, id, open } => {
+            out.push_str("<details class=\"details\"")
+            push_id(mut out, id)
+            if open { out.push_str(" open") }
+            out.push_str(">\n<summary>")
+            push_attribute_text(mut out, summary)
+            out.push_str("</summary>\n<div class=\"details__body\">\n")
+            out.push_str(boris.markdown.render(segment.text))
+            out.push_str("</div>\n</details>\n")
         }
     }
 }
 
-fn render_heading(level: u64, text: [u8], mut inlines: md.Inlines, mut out: std.bytes.Bytes, mut supported: bool) {
-    let source: HeadingSource = heading_source(std.text.from_utf8_lossy(text))
-    let digit: u8 = (48 + level).to_u8()
-    out.push_byte(60)
-    out.push_byte(104)
-    out.push_byte(digit)
-    match source.id.clone() {
-        .Some(id) => {
-            out.push_str(" id=\"")
-            push_escaped(mut out, id)
-            out.push_byte(34)
-        }
-        .None => {
-            let slug: str = auto_heading_slug(source.text, mut inlines)
-            if !slug.is_empty() {
-                out.push_str(" id=\"")
-                push_escaped(mut out, slug)
-                out.push_byte(34)
-            }
-        }
-    }
-    match source.class_name.clone() {
-        .Some(class_name) => {
-            out.push_str(" class=\"")
-            push_escaped(mut out, class_name)
-            out.push_byte(34)
-        }
-        .None => {},
-    }
-    out.push_byte(62)
-    render_inlines(mut inlines, source.text, mut out, mut supported)
-    out.push_str("</h")
-    out.push_byte(digit)
-    out.push_str(">\n")
-}
-
-pub fn render_boris_body(body: str) -> Option<str> {
+/// Renders an expanded, link-rewritten page body, or returns the component
+/// errors found in it.
+pub fn render_boris_body(body: str, path: str, line_base: u64) -> Result<str, Vec<boris.core.Diagnostic>> {
+    let scan: boris.core.ComponentScan = boris.core.scan_components(body, path, line_base)
+    if !scan.diagnostics.is_empty() { return .Err(scan.diagnostics) }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let supported: bool = true
-    let list_stack: Vec<md.ListKind> = []
-    md.parse_events(body, .Document) { batch, mut inlines =>
-        for event in batch.events {
-            match event {
-                .Heading { level, text } => {
-                    render_heading(level, text.slice(batch.text), mut inlines, mut out, mut supported)
-                }
-                .Para { text, parent } => {
-                    match parent {
-                        .Some(_) => {
-                            render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
-                        }
-                        .None => {
-                            out.push_str("<p>")
-                            render_inlines(mut inlines, text.slice(batch.text), mut out, mut supported)
-                            out.push_str("</p>\n")
-                        }
-                    }
-                }
-                .Quote { .. } => {
-                    out.push_str("<blockquote>\n")
-                }
-                .EndQuote { .. } => {
-                    out.push_str("</blockquote>\n")
-                }
-                .Item { kind, task, .. } => {
-                    if list_stack.is_empty() || list_stack[list_stack.len() - 1] != kind {
-                        let is_ordered: bool = match kind { .Bullet => false, .Ordered { .. } => true }
-                        if is_ordered {
-                            out.push_str("<ol>\n")
-                        } else {
-                            out.push_str("<ul>\n")
-                        }
-                        list_stack.push(kind)
-                    }
-                    out.push_str("<li>")
-                    match task {
-                        .Checked => out.push_str("[x] "),
-                        .Unchecked => out.push_str("[ ] "),
-                        .None => {},
-                    }
-                }
-                .EndItem => {
-                    out.push_str("</li>\n")
-                }
-                .EndList { .. } => {
-                    // EndList closes the last item implicitly (no separate EndItem for final)
-                    out.push_str("</li>\n")
-                    if !list_stack.is_empty() {
-                        let kind: md.ListKind = list_stack.pop() catch { std.NotFound { .. } => md.ListKind.Bullet }
-                        let is_ordered: bool = match kind { .Bullet => false, .Ordered { .. } => true }
-                        if is_ordered { out.push_str("</ol>\n") } else { out.push_str("</ul>\n") }
-                    }
-                }
-                .Code { info, text } => {
-                    let info_s: str = std.text.from_utf8_lossy(info.slice(batch.text)).trim()
-                    let lang_end: u64 = 0
-                    let tbs: [u8] = info_s
-                    while lang_end < tbs.len() && !(tbs[lang_end] == 32 || tbs[lang_end] == 9) { lang_end += 1 }
-                    let lang: str = info_s[0..lang_end]
-                    out.push_str("<pre><code")
-                    if !lang.is_empty() {
-                        out.push_str(" class=\"language-")
-                        push_escaped(mut out, lang)
-                        out.push_byte(34)
-                    }
-                    out.push_byte(62)
-                    push_escaped(mut out, text.slice(batch.text))
-                    let body_bs: [u8] = text.slice(batch.text)
-                    if body_bs.len() > 0 && body_bs[body_bs.len() - 1] != 10 {
-                        out.push_byte(10)
-                    }
-                    out.push_str("</code></pre>\n")
-                }
-                .Raw { text } => {
-                    push_bytes(mut out, text.slice(batch.text))
-                    let raw_bs: [u8] = text.slice(batch.text)
-                    if raw_bs.len() > 0 && raw_bs[raw_bs.len() - 1] != 10 {
-                        out.push_byte(10)
-                    }
-                }
-                .Rule => {
-                    out.push_str("<hr>\n")
-                }
-                .Table { text, layout } => {
-                    let table_text: [u8] = text.slice(batch.text)
-                    let cols: [md.TableColumn] = batch.columns[layout.start..layout.end]
-                    let ncols: u64 = cols.len
-                    out.push_str("<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">\n")
-                    out.push_str("<table>\n<thead>\n<tr>\n")
-                    for col in cols {
-                        out.push_str("<th")
-                        match col.align {
-                            .Left => out.push_str(" align=\"left\""),
-                            .Right => out.push_str(" align=\"right\""),
-                            .Center => out.push_str(" align=\"center\""),
-                            .None => {},
-                        }
-                        out.push_byte(62)
-                        render_table_cell(col.cell.slice(table_text), mut inlines, mut out, mut supported)
-                        out.push_str("</th>\n")
-                    }
-                    out.push_str("</tr>\n</thead>\n")
-                    if layout.body < table_text.len() {
-                        out.push_str("<tbody>\n")
-                        let body_text: [u8] = table_text[layout.body..table_text.len()]
-                        let at: u64 = 0
-                        while at < body_text.len() {
-                            let nl: u64 = std.bytes.find_byte(body_text, at, body_text.len(), 10)
-                            let line_end: u64 = if nl > at && body_text[nl - 1] == 13 { nl - 1 } else { nl }
-                            let line: [u8] = body_text[at..line_end]
-                            let row_cells: Vec<md.Span> = []
-                            md.split_table_row(line, mut row_cells)
-                            out.push_str("<tr>\n")
-                            let ck: u64 = 0
-                            while ck < ncols {
-                                out.push_str("<td")
-                                match cols[ck].align {
-                                    .Left => out.push_str(" align=\"left\""),
-                                    .Right => out.push_str(" align=\"right\""),
-                                    .Center => out.push_str(" align=\"center\""),
-                                    .None => {},
-                                }
-                                out.push_byte(62)
-                                if ck < row_cells.len() {
-                                    let sp: md.Span = row_cells[ck]
-                                    render_table_cell(sp.slice(line), mut inlines, mut out, mut supported)
-                                }
-                                out.push_str("</td>\n")
-                                ck += 1
-                            }
-                            out.push_str("</tr>\n")
-                            at = if nl < body_text.len() { nl + 1 } else { body_text.len() }
-                        }
-                        out.push_str("</tbody>\n")
-                    }
-                    out.push_str("</table>\n</div>\n")
-                }
-            }
-        }
-    }
-    if !supported { return .None }
-    .Some(finish_html(out))
-}
-
-fn collect_inline_heading_ids(mut inlines: md.Inlines, source: [u8], mut ids: Vec<str>) {
-    inlines.parse(source) { inline =>
-        if inline is .Html { text } {
-            let html: str = std.text.from_utf8_lossy(text)
-            let raw_ids: Vec<str> = rendered_heading_ids(html)
-            for id in raw_ids.view_of() { ids.push(id.clone()) }
-        }
-    }
-}
-
-pub fn harvest_boris_heading_ids(body: str) -> Vec<str> {
-    let ids: Vec<str> = []
-    md.parse_events(body, .Document) { batch, mut inlines =>
-        for event in batch.events {
-            match event {
-                .Heading { text, .. } => {
-                    let source: HeadingSource = heading_source(std.text.from_utf8_lossy(text.slice(batch.text)))
-                    let id: str = match source.id.clone() {
-                        .Some(value) => value,
-                        .None => auto_heading_slug(source.text, mut inlines),
-                    }
-                    if !id.is_empty() { ids.push(id) }
-                }
-                .Raw { text } => {
-                    let html: str = std.text.from_utf8_lossy(text.slice(batch.text))
-                    let raw_ids: Vec<str> = rendered_heading_ids(html)
-                    for id in raw_ids.view_of() { ids.push(id.clone()) }
-                }
-                .Para { text, .. } => collect_inline_heading_ids(mut inlines, text.slice(batch.text), mut ids),
-                _ => {},
-            }
-        }
-    }
-    ids
+    for segment in boris.core.segment_texts(body, scan.segments).view_of() { push_segment(mut out, segment) }
+    .Ok(present_tables(out.into_str_lossy()))
 }
