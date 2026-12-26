@@ -8,6 +8,7 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris check [--input=DIR] [--quiet] [--format=human|json] [--fail-on-FINDING]
        boris graph [--input=DIR] [--format=mermaid|dot] [--out=FILE] [--quiet]
        boris impact <ID> [--input=DIR] [--format=human|json] [--quiet]
+       boris plan --profile=FILE [--input=DIR] [--html-dir=DIR] [--quiet]
        boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
@@ -29,12 +30,15 @@ struct CliConfig {
     impact_target: str
     impact_format: str
     check_format: str
+    plan_profile: str
+    plan_input_override: Option<str>
+    plan_html_dir_override: Option<str>
     policy: boris.core.CheckPolicy
 }
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
-    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "--version" { return true }
+    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
@@ -61,7 +65,7 @@ fn oracle_usage_error(message: str) -> u8 needs { std.sys.Stdio } {
 fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact") {
+    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan") {
         command = args[0].clone()
         start = 1
     }
@@ -92,6 +96,10 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let check_format: str = "human"
     let check_format_set: bool = false
     let check_input_set: bool = false
+    let plan_profile: str = ""
+    let plan_profile_set: bool = false
+    let plan_input_override: Option<str> = .None
+    let plan_html_dir_override: Option<str> = .None
 
     loop (i: u64 = start) {
         if i >= args.len() { break }
@@ -273,6 +281,65 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             oracle_usage_error("unexpected argument: check (try --help)")
             return .None
         }
+        if command == "plan" {
+            let plan_conflict: str = if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--html" { "--html" } else if word == "--no-rag" { "--no-rag" } else if word == "--context" || word.starts_with("--context-dir=") || word == "--context-dir" { "--context" } else if word == "--rag" || word.starts_with("--rag-dir=") || word.starts_with("--rag-dir") { "--rag" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "".clone() }
+            if !plan_conflict.is_empty() {
+                oracle_usage_error("plan conflicts with ${plan_conflict} (try --help)")
+                return .None
+            }
+            if word == "--theme" || word.starts_with("--theme=") {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            if word == "--quiet" {
+                if quiet { oracle_usage_error("duplicate option: plan"); return .None }
+                quiet = true
+                continue(i + 1)
+            }
+            if word == "--incremental" {
+                incremental = true
+                continue(i + 1)
+            }
+            let plan_is_profile: bool = word == "--profile" || word.starts_with("--profile=")
+            let plan_is_input: bool = word == "--input" || word.starts_with("--input=")
+            let plan_is_html_dir: bool = word == "--html-dir" || word.starts_with("--html-dir=")
+            let plan_is_jobs: bool = word == "--jobs" || word.starts_with("--jobs=")
+            if plan_is_profile || plan_is_input || plan_is_html_dir || plan_is_jobs {
+                let plan_seen: bool = if plan_is_profile { plan_profile_set } else if plan_is_input { plan_input_override.is_some() } else if plan_is_html_dir { plan_html_dir_override.is_some() } else { jobs != 1 }
+                if plan_seen { oracle_usage_error("duplicate option: plan"); return .None }
+                let plan_value: str = if word == "--profile" || word == "--input" || word == "--html-dir" || word == "--jobs" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for plan"); return .None }
+                    args[i + 1].clone()
+                } else if plan_is_profile { word[10..word.len()].clone() } else if plan_is_input { word[8..word.len()].clone() } else if plan_is_html_dir { word[11..word.len()].clone() } else { word[7..word.len()].clone() }
+                let plan_step: u64 = if word == "--profile" || word == "--input" || word == "--html-dir" || word == "--jobs" { 2 } else { 1 }
+                if plan_value.is_empty() { oracle_usage_error("empty value for plan"); return .None }
+                if plan_is_profile {
+                    plan_profile = plan_value
+                    plan_profile_set = true
+                } else if plan_is_input {
+                    input = plan_value.clone()
+                    plan_input_override = .Some(plan_value)
+                } else if plan_is_html_dir {
+                    html_dir = plan_value.clone()
+                    plan_html_dir_override = .Some(plan_value)
+                } else {
+                    match parse_job_count(plan_value.clone()) {
+                        .Some(v) => {
+                            if v < 1 || v > 64 { oracle_usage_error("invalid value for plan"); return .None }
+                            jobs = v
+                        }
+                        .None => { oracle_usage_error("invalid value for plan"); return .None },
+                    }
+                }
+                continue(i + plan_step)
+            }
+            if word.starts_with("-") {
+                oracle_usage_error("unknown option: plan (try --help)")
+                return .None
+            }
+            oracle_usage_error("unexpected argument: plan (try --help)")
+            return .None
+        }
         if word == "--input" {
             if i + 1 >= args.len() { usage_error("--input requires a directory"); return .None }
             input = args[i + 1].clone()
@@ -432,10 +499,14 @@ if start == 0 && !out_set && !no_rag { command = "build" }
                 return .None
             }
         } else {
-            if !html_dir.is_empty() || !html_layout.is_empty() { usage_error("--html-* options are only valid with build or validate"); return .None }
+            if command != "plan" && (!html_dir.is_empty() || !html_layout.is_empty()) { usage_error("--html-* options are only valid with build or validate"); return .None }
         }
     }
 
+    if command == "plan" && !plan_profile_set {
+        oracle_usage_error("missing value for plan")
+        return .None
+    }
     if command == "impact" && !impact_target_set {
         oracle_usage_error("missing value for impact")
         return .None
@@ -461,6 +532,9 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         impact_target: impact_target,
         impact_format: impact_format,
         check_format: check_format,
+        plan_profile: plan_profile,
+        plan_input_override: plan_input_override,
+        plan_html_dir_override: plan_html_dir_override,
         policy: policy,
     })
 }
@@ -1216,7 +1290,33 @@ fn graph_write_kind_name(kind: std.sys.IoKind) -> str {
     }
 }
 
+fn run_plan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let read_code: Result<Vec<u8>, u8> = try {
+        .Ok(std.sys.Fs.read(config.plan_profile)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("error: unable to read publication profile: ${graph_write_kind_name(kind)}")
+            .Err(3)
+        }
+    }
+    let bytes: Vec<u8> = match read_code {
+        .Ok(v) => v,
+        .Err(code) => return code,
+    }
+    match boris.core.parse_publication_plan(bytes, config.plan_input_override.clone(), config.plan_html_dir_override.clone()) {
+        .Ok(text) => {
+            std.sys.Stdio.write_out(text)?
+            0
+        }
+        .Err(message) => {
+            std.sys.Stdio.eprintln("error: invalid publication profile: ${message}")
+            2
+        }
+    }
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if config.command == "plan" { return run_plan(config)? }
     if !content_root_readable(config.input) {
         if config.command == "ir" {
             progress(!config.quiet, "boris: load  scanning ${config.input}\n")?

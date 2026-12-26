@@ -400,6 +400,47 @@ test "check json exits follow fail-on policy" {
     }
 }
 
+test "plan command parsing and oracle-style arg errors" {
+    provide { std.sys.Host } {
+    assert compiler_requested(["plan", "--profile", "boris.json"])
+    let plain: CliConfig = match parse_compiler_args(["plan", "--profile", "boris.json"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert plain.command == "plan" && plain.plan_profile == "boris.json" && plain.plan_input_override is .None
+    let overridden: CliConfig = match parse_compiler_args(["plan", "--profile", "boris.json", "--input", "docs", "--html-dir", "out"]) {
+        .Some(config) => config,
+        .None => { assert false; return },
+    }
+    assert overridden.plan_input_override == .Some("docs") && overridden.plan_html_dir_override == .Some("out")
+    assert parse_compiler_args(["plan"]) is .None
+    assert parse_compiler_args(["plan", "--profile"]) is .None
+    assert parse_compiler_args(["plan", "--profile="]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--profile", "b.json"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--bogus"]) is .None
+    assert parse_compiler_args(["plan", "a.json"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--out", "x.json"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--format", "json"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--fail-on-draft"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--html-layout", "x.html"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--jobs", "bogus"]) is .None
+    assert parse_compiler_args(["plan", "--profile", "a.json", "--quiet", "--quiet"]) is .None
+    }
+}
+
+test "plan renders profile, fails on missing file and invalid profile" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-plan")?
+        defer tmp.close()?
+        let profile: str = std.path.join(tmp.path(), "profile.json")
+        std.sys.write_text(profile, "{\"format\":\"boris-publication-profile\",\"schema_version\":1,\"targets\":[{\"name\":\"public\",\"output\":\"dist\"}]}")?
+        assert run_compiler(["plan", "--profile", profile.clone(), "--quiet"]) == 0
+        assert run_compiler(["plan", "--profile", std.path.join(tmp.path(), "nope.json"), "--quiet"]) == 3
+        std.sys.write_text(profile, "{}")?
+        assert run_compiler(["plan", "--profile", profile.clone(), "--quiet"]) == 2
+    }
+}
+
 test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-impact")?
