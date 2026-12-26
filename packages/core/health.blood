@@ -182,9 +182,8 @@ fn h_num(mut b: std.bytes.Bytes, number: u64) {
     b.push_u64(number)
 }
 
-pub fn render_check_report(health: Health) -> str {
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    h_lit(mut b, "Documentation Intelligence (check)\npages: ")
+fn render_health_header(mut b: std.bytes.Bytes, health: Health, mode: str) {
+    h_lit(mut b, "Documentation Intelligence (${mode})\npages: ")
     h_num(mut b, health.pages)
     h_lit(mut b, " (roots ")
     h_num(mut b, health.roots)
@@ -221,6 +220,9 @@ pub fn render_check_report(health: Health) -> str {
     h_lit(mut b, "\nhotspots: ")
     h_num(mut b, health.hotspots)
     h_lit(mut b, "\n")
+}
+
+fn render_findings_section(mut b: std.bytes.Bytes, health: Health) {
     if !health.findings.is_empty() {
         h_lit(mut b, "findings:\n")
         for finding in health.findings.view_of() {
@@ -229,6 +231,235 @@ pub fn render_check_report(health: Health) -> str {
             h_lit(mut b, "\n")
         }
     }
+}
+
+pub fn render_check_report(health: Health) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    render_health_header(mut b, health, "check")
+    render_findings_section(mut b, health)
+    b.into_str_lossy()
+}
+
+pub fn render_impact_report(health: Health, target: str, impact: Vec<Endpoint>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    render_health_header(mut b, health, "impact")
+    h_lit(mut b, "impact (${target}):\n")
+    for endpoint in impact.view_of() {
+        h_lit(mut b, "  ${endpoint.type_name}: ${endpoint.value}\n")
+    }
+    render_findings_section(mut b, health)
+    b.into_str_lossy()
+}
+
+fn impact_ep_copy(endpoint: Endpoint) -> Endpoint {
+    Endpoint { type_name: endpoint.type_name.clone(), value: endpoint.value.clone() }
+}
+
+fn resolve_impact_target(pages: Vec<Page>, edges: Vec<Edge>, target: str) -> Option<Endpoint> {
+    for page in pages.view_of() {
+        if page.id == target { return .Some(page_endpoint(page.id)) }
+    }
+    for edge in edges.view_of() {
+        if edge.from.type_name == "source" && edge.from.value == target {
+            return .Some(Endpoint { type_name: "source", value: target.clone() })
+        }
+        if edge.to.type_name == "source" && edge.to.value == target {
+            return .Some(Endpoint { type_name: "source", value: target.clone() })
+        }
+    }
+    .None
+}
+
+pub fn impact_endpoints(pages: Vec<Page>, edges: Vec<Edge>, target: str) -> Option<Vec<Endpoint>> {
+    let target_ep: Endpoint = match resolve_impact_target(pages, edges, target) {
+        .Some(ep) => ep,
+        .None => return .None,
+    }
+    let visited: Vec<Endpoint> = [impact_ep_copy(target_ep)]
+    let queue: Vec<Endpoint> = [impact_ep_copy(target_ep)]
+    loop (i: u64 = 0) {
+        if i >= queue.len() { break }
+        let current: Endpoint = impact_ep_copy(queue[i])
+        for edge in edges.view_of() {
+            if endpoint_eq(edge.to, current) {
+                let seen: bool = {
+                    let found: bool = false
+                    for existing in visited.view_of() {
+                        if endpoint_eq(existing, edge.from) { found = true }
+                    }
+                    found
+                }
+                if !seen {
+                    visited.push(impact_ep_copy(edge.from))
+                    queue.push(impact_ep_copy(edge.from))
+                }
+            }
+        }
+        continue(i + 1)
+    }
+    let result: Vec<Endpoint> = []
+    for endpoint in visited.view_of() {
+        if !endpoint_eq(endpoint, target_ep) { result.push(impact_ep_copy(endpoint)) }
+    }
+    result.sort_by(|a: Endpoint, b: Endpoint| -> Ordering { endpoint_cmp(a, b) })
+    .Some(result)
+}
+
+fn collect_source_value(mut values: Vec<str>, endpoint: Endpoint) {
+    if endpoint.type_name == "source" && !values.contains(endpoint.value) {
+        values.push(endpoint.value.clone())
+    }
+}
+
+fn j_opt_str(mut b: std.bytes.Bytes, value: Option<str>) {
+    match value {
+        .Some(text) => w_q(mut b, text),
+        .None => h_lit(mut b, "null"),
+    }
+}
+
+fn j_endpoint(mut b: std.bytes.Bytes, endpoint: Endpoint) {
+    h_lit(mut b, "{\"type\":")
+    w_q(mut b, endpoint.type_name)
+    h_lit(mut b, ",\"value\":")
+    w_q(mut b, endpoint.value)
+    h_lit(mut b, "}")
+}
+
+fn j_kind_counts(mut b: std.bytes.Bytes, counts: KindCounts) {
+    h_lit(mut b, "{\"parent\": ")
+    h_num(mut b, counts.parent)
+    h_lit(mut b, ", \"include\": ")
+    h_num(mut b, counts.include)
+    h_lit(mut b, ", \"reference\": ")
+    h_num(mut b, counts.reference)
+    h_lit(mut b, "}")
+}
+
+fn j_direction_counts(mut b: std.bytes.Bytes, counts: DirectionCounts) {
+    h_lit(mut b, "{\n        \"pages\": ")
+    j_kind_counts(mut b, counts.pages)
+    h_lit(mut b, ",\n        \"sources\": ")
+    j_kind_counts(mut b, counts.sources)
+    h_lit(mut b, "\n      }")
+}
+
+pub fn render_impact_json(input: str, pages: Vec<Page>, edges: Vec<Edge>, health: Health, impact: Vec<Endpoint>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    h_lit(mut b, "{\n  \"format\": \"boris-documentation-intelligence\",\n  \"schemaVersion\": \"0.2.0\",\n  \"compiler\": ")
+    w_q(mut b, COMPILER_ID)
+    h_lit(mut b, ",\n  \"input\": ")
+    w_q(mut b, input)
+    h_lit(mut b, ",\n  \"summary\": {\n    \"pages\": ")
+    h_num(mut b, health.pages)
+    h_lit(mut b, ",\n    \"roots\": ")
+    h_num(mut b, health.roots)
+    h_lit(mut b, ",\n    \"satellites\": ")
+    h_num(mut b, health.satellites)
+    h_lit(mut b, ",\n    \"sourceEndpoints\": ")
+    h_num(mut b, health.source_endpoints)
+    h_lit(mut b, ",\n    \"edgeCounts\": {\n      \"incoming\": ")
+    j_direction_counts(mut b, health.edge_counts.incoming)
+    h_lit(mut b, ",\n      \"outgoing\": ")
+    j_direction_counts(mut b, health.edge_counts.outgoing)
+    h_lit(mut b, "\n    },\n    \"unreferencedPages\": ")
+    h_num(mut b, health.unreferenced_pages)
+    h_lit(mut b, ",\n    \"hotspots\": ")
+    h_num(mut b, health.hotspots)
+    h_lit(mut b, "\n  },\n  \"nodes\": [")
+    for i in 0..pages.len() {
+        let page: Page = pages[i]
+        if i > 0 { h_lit(mut b, ",") }
+        h_lit(mut b, "{\"type\":\"page\",\"id\":")
+        w_q(mut b, page.id)
+        h_lit(mut b, ",\"sourcePath\":")
+        w_q(mut b, page.source_path)
+        h_lit(mut b, ",\"parent\":")
+        j_opt_str(mut b, page.parent)
+        h_lit(mut b, "}")
+    }
+    h_lit(mut b, "],\n  \"edges\": [")
+    for i in 0..edges.len() {
+        if i > 0 { h_lit(mut b, ",") }
+        let edge: Edge = edges[i]
+        h_lit(mut b, "{\"from\":")
+        j_endpoint(mut b, edge.from)
+        h_lit(mut b, ",\"to\":")
+        j_endpoint(mut b, edge.to)
+        h_lit(mut b, ",\"kind\":")
+        w_q(mut b, edge.kind)
+        h_lit(mut b, "}")
+    }
+    h_lit(mut b, "],\n  \"sourceLocations\": [")
+    for i in 0..pages.len() {
+        let page: Page = pages[i]
+        if i > 0 { h_lit(mut b, ",") }
+        h_lit(mut b, "{\"type\":\"page\",\"value\":")
+        w_q(mut b, page.id)
+        h_lit(mut b, ",\"sourcePath\":")
+        w_q(mut b, page.source_path)
+        h_lit(mut b, ",\"line\":1,\"column\":1}")
+    }
+    h_lit(mut b, "],\n  \"pages\": [")
+    for i in 0..pages.len() {
+        let page: Page = pages[i]
+        if i > 0 { h_lit(mut b, ",") }
+        h_lit(mut b, "{\"id\":")
+        w_q(mut b, page.id)
+        h_lit(mut b, ",\"parent\":")
+        j_opt_str(mut b, page.parent)
+        h_lit(mut b, "}")
+    }
+    let source_values: Vec<str> = []
+    for edge in edges.view_of() {
+        collect_source_value(mut source_values, edge.from)
+        collect_source_value(mut source_values, edge.to)
+    }
+    source_values.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+    h_lit(mut b, "],\n  \"sources\": [")
+    for i in 0..source_values.len() {
+        if i > 0 { h_lit(mut b, ",") }
+        w_q(mut b, source_values[i])
+    }
+    h_lit(mut b, "],\n  \"findings\": [")
+    for i in 0..health.findings.len() {
+        let finding: Finding = health.findings[i]
+        if i > 0 { h_lit(mut b, ",") }
+        h_lit(mut b, "{\"code\":")
+        w_q(mut b, finding.code)
+        h_lit(mut b, ",\"type\":")
+        w_q(mut b, finding.endpoint.type_name)
+        h_lit(mut b, ",\"value\":")
+        w_q(mut b, finding.endpoint.value)
+        h_lit(mut b, ",\"count\":")
+        h_num(mut b, finding.count)
+        h_lit(mut b, ",\"sourcePath\":")
+        if finding.endpoint.type_name == "page" {
+            let path_found: bool = false
+            for page in pages.view_of() {
+                if page.id == finding.endpoint.value {
+                    w_q(mut b, page.source_path)
+                    path_found = true
+                }
+            }
+            if !path_found { h_lit(mut b, "null") }
+        } else if finding.endpoint.type_name == "source" {
+            w_q(mut b, finding.endpoint.value)
+        } else {
+            h_lit(mut b, "null")
+        }
+        h_lit(mut b, ",\"line\":")
+        if finding.endpoint.type_name == "page" || finding.endpoint.type_name == "source" { h_lit(mut b, "1") } else { h_lit(mut b, "null") }
+        h_lit(mut b, ",\"column\":")
+        if finding.endpoint.type_name == "page" || finding.endpoint.type_name == "source" { h_lit(mut b, "1") } else { h_lit(mut b, "null") }
+        h_lit(mut b, "}")
+    }
+    h_lit(mut b, "],\n  \"impact\": [")
+    for i in 0..impact.len() {
+        if i > 0 { h_lit(mut b, ",") }
+        j_endpoint(mut b, impact[i])
+    }
+    h_lit(mut b, "],\n  \"diagnostics\": []\n}\n")
     b.into_str_lossy()
 }
 

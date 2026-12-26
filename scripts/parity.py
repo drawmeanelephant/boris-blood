@@ -66,6 +66,8 @@ COMMANDS = {
     "build": [],
     "graph": ["graph"],
     "graph-dot": ["graph", "--format", "dot"],
+    "impact": ["impact", "{impact_id}"],
+    "impact-json": ["impact", "{impact_id}", "--format", "json"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -74,7 +76,8 @@ HTML_COMMANDS = ["html", "html-nonquiet"]
 AUXILIARY_COMMANDS = ["validate-explicit", "validate-collision"]
 SPIKE_COMMANDS = ["spike-validate"]
 GRAPH_COMMANDS = ["graph", "graph-dot"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS]
+IMPACT_COMMANDS = ["impact", "impact-json"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -259,6 +262,31 @@ def graph_cases(corpus):
     return cases
 
 
+def impact_cases(corpus):
+    by_name = {c["name"]: c for c in corpus_cases(corpus)}
+    picks = [("fixtures-valid", "home"), ("graph-native", "guides/target"),
+             ("graph-native", "includes/shared.md"), ("semantic", "guides/cache-v1"),
+             ("repo-content", "reference"), ("invalid-duplicate-id", "shared")]
+    cases = []
+    for name, impact_id in picks:
+        case = dict(by_name[name])
+        case["name"] = "impact-" + name + ("-source" if impact_id.startswith("includes/") else "")
+        case["impact_id"] = impact_id
+        case["commands"] = IMPACT_COMMANDS
+        cases.append(case)
+    cases.append({"name": "impact-empty", "content": None, "impact_id": "x",
+                  "commands": IMPACT_COMMANDS,
+                  "files": [("includes/note.md", b"note only, no pages\n")]})
+    cases.append({"name": "impact-refcycle", "content": None, "impact_id": "a",
+                  "commands": IMPACT_COMMANDS,
+                  "files": [("a.md", b"---\ntitle: A\n---\n# A\n\n[[b]]\n"),
+                            ("b.md", b"---\ntitle: B\n---\n# B\n\n[[a]]\n")]})
+    cases.append({"name": "impact-flat", "content": None, "impact_id": "a",
+                  "commands": IMPACT_COMMANDS,
+                  "files": [("a.md", b"# A\n"), ("b.md", b"# B\n")]})
+    return cases
+
+
 def probe_case(blood_root):
     return {"name": "probe", "content": None,
             "probe_md": os.path.join(blood_root, "spike/probe.md")}
@@ -416,7 +444,9 @@ def run_one(binary, case, corpus, cmd_name, work):
     assemble_site(site, case, corpus)
     before = snapshot(site) if case.get("preserve_tree") else None
     try:
-        proc = subprocess.run([binary] + COMMANDS[cmd_name], cwd=site,
+        argv = [a.replace("{impact_id}", case.get("impact_id", ""))
+                for a in COMMANDS[cmd_name]]
+        proc = subprocess.run([binary] + argv, cwd=site,
                               capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
         raise InvalidRun("%s %s: %s timed out" % (case["name"], cmd_name, binary))
@@ -663,7 +693,7 @@ def run(ap, args, blood_root):
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
              validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
-             graph_cases(args.corpus) + [probe_case(blood_root)])
+             graph_cases(args.corpus) + impact_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

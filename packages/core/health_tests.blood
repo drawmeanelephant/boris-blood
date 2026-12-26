@@ -77,3 +77,109 @@ test "check findings are informational unless their policy is enabled" {
     assert !check_policy_failed(health, CheckPolicy { fail_on_flat_graph: true })
     assert !check_policy_failed(health, CheckPolicy { fail_on_stale: true })
 }
+
+test "impact resolves pages and sources transitively" {
+    let c: Compiled = compile(graph_native_inputs())
+    let target: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert target.len() == 3
+    assert endpoint_eq(target[0], page_endpoint("guides/child"))
+    assert endpoint_eq(target[1], page_endpoint("index"))
+    assert endpoint_eq(target[2], Endpoint { type_name: "source", value: "includes/shared.md" })
+    let index_impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "index") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert index_impact.len() == 1 && endpoint_eq(index_impact[0], page_endpoint("guides/child"))
+    let child_impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/child") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert child_impact.is_empty()
+    let source_impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "includes/shared.md") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert source_impact.len() == 2
+    assert impact_endpoints(c.pages, c.edges, "nope") is .None
+}
+
+test "impact ignores semantic relations" {
+    let c: Compiled = compile(semantic_inputs())
+    let impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/cache-v1") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert impact.is_empty()
+}
+
+const EXPECTED_IMPACT_HUMAN: str = """
+Documentation Intelligence (impact)
+pages: 3 (roots 2, satellites 1)
+source endpoints: 2
+edge counts (incoming/outgoing): pages parent 1/1, include 0/1, reference 2/1; sources parent 0/0, include 2/1, reference 0/1
+unreferenced pages: 2
+hotspots: 0
+impact (guides/target):
+  page: guides/child
+  page: index
+  source: includes/shared.md
+findings:
+  unreferenced_page: guides/child
+  unreferenced_page: index
+"""
+
+test "impact human report matches oracle bytes" {
+    let c: Compiled = compile(graph_native_inputs())
+    let impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert render_impact_report(analyze_health(c.pages, c.edges), "guides/target", impact) == "${EXPECTED_IMPACT_HUMAN}\n"
+}
+
+const EXPECTED_IMPACT_JSON: str = """
+{
+  "format": "boris-documentation-intelligence",
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "input": "content",
+  "summary": {
+    "pages": 3,
+    "roots": 2,
+    "satellites": 1,
+    "sourceEndpoints": 2,
+    "edgeCounts": {
+      "incoming": {
+        "pages": {"parent": 1, "include": 0, "reference": 2},
+        "sources": {"parent": 0, "include": 2, "reference": 0}
+      },
+      "outgoing": {
+        "pages": {"parent": 1, "include": 1, "reference": 1},
+        "sources": {"parent": 0, "include": 1, "reference": 1}
+      }
+    },
+    "unreferencedPages": 2,
+    "hotspots": 0
+  },
+  "nodes": [{"type":"page","id":"guides/child","sourcePath":"guides/child.md","parent":"index"},{"type":"page","id":"guides/target","sourcePath":"guides/target.md","parent":null},{"type":"page","id":"index","sourcePath":"index.md","parent":null}],
+  "edges": [{"from":{"type":"page","value":"guides/child"},"to":{"type":"page","value":"index"},"kind":"parent"},{"from":{"type":"page","value":"index"},"to":{"type":"page","value":"guides/target"},"kind":"reference"},{"from":{"type":"page","value":"index"},"to":{"type":"source","value":"includes/shared.md"},"kind":"include"},{"from":{"type":"source","value":"includes/shared.md"},"to":{"type":"page","value":"guides/target"},"kind":"reference"},{"from":{"type":"source","value":"includes/shared.md"},"to":{"type":"source","value":"includes/nested.md"},"kind":"include"}],
+  "sourceLocations": [{"type":"page","value":"guides/child","sourcePath":"guides/child.md","line":1,"column":1},{"type":"page","value":"guides/target","sourcePath":"guides/target.md","line":1,"column":1},{"type":"page","value":"index","sourcePath":"index.md","line":1,"column":1}],
+  "pages": [{"id":"guides/child","parent":"index"},{"id":"guides/target","parent":null},{"id":"index","parent":null}],
+  "sources": ["includes/nested.md","includes/shared.md"],
+  "findings": [{"code":"unreferenced_page","type":"page","value":"guides/child","count":0,"sourcePath":"guides/child.md","line":1,"column":1},{"code":"unreferenced_page","type":"page","value":"index","count":0,"sourcePath":"index.md","line":1,"column":1}],
+  "impact": [{"type":"page","value":"guides/child"},{"type":"page","value":"index"},{"type":"source","value":"includes/shared.md"}],
+  "diagnostics": []
+}
+"""
+
+test "impact json report matches oracle bytes" {
+    let c: Compiled = compile(graph_native_inputs())
+    let impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    assert render_impact_json("content", c.pages, c.edges, analyze_health(c.pages, c.edges), impact) == "${EXPECTED_IMPACT_JSON}\n"
+}
