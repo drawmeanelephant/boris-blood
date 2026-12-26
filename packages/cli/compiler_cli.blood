@@ -6,7 +6,7 @@ const USAGE: str = """
 usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris validate [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris check [--input=DIR] [--quiet] [--fail-on-FINDING]
-       boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet]
+       boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
        boris [--flavor=plain|commonmark|gfm] [FILE...]
@@ -19,6 +19,7 @@ struct CliConfig {
     html_dir: str
     html_layout: str
     static_dir: str
+    jobs: u64
     incremental: bool
     quiet: bool
     policy: boris.core.CheckPolicy
@@ -29,9 +30,9 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--input" || word == "--out" ||
-            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" ||
+            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
             word.starts_with("--input=") || word.starts_with("--out=") ||
-            word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--fail-on-") {
+            word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
             return true
         }
     }
@@ -63,6 +64,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let html_layout_set: bool = false
     let static_dir: str = ""
     let __static_dir_set: bool = false
+    let jobs: u64 = 1
     let incremental: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
 
@@ -124,6 +126,24 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if word == "--quiet" {
             quiet = true
+            continue(i + 1)
+        }
+        if word == "--jobs" {
+            if i + 1 >= args.len() { usage_error("--jobs requires a count"); return .None }
+            match parse_job_count(args[i + 1]) {
+                .Some(v) => jobs = v,
+                .None => { usage_error("--jobs requires a numeric count"); return .None },
+            }
+            if jobs == 0 { usage_error("--jobs requires a count >= 1"); return .None }
+            continue(i + 2)
+        }
+        if word.starts_with("--jobs=") {
+            let raw: str = word[7..word.len()].clone()
+            match parse_job_count(raw) {
+                .Some(v) => jobs = v,
+                .None => { usage_error("--jobs requires a numeric count"); return .None },
+            }
+            if jobs == 0 { usage_error("--jobs requires a count >= 1"); return .None }
             continue(i + 1)
         }
         if word == "--incremental" {
@@ -222,12 +242,25 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         html_dir: html_dir,
         html_layout: html_layout,
         static_dir: static_dir,
+        jobs: jobs,
         incremental: incremental,
         quiet: quiet,
         policy: policy,
     })
 }
 
+
+
+fn parse_job_count(s: str) -> Option<u64> {
+    let bytes: [u8] = s
+    if bytes.len == 0 { return .None }
+    let out: u64 = 0
+    for b in bytes {
+        if b < 48 || b > 57 { return .None }
+        out = out * 10 + (b - 48).to_u64()
+    }
+    .Some(out)
+}
 
 fn find_last_slash(path: str) -> Option<u64> {
     let bytes: [u8] = path
@@ -578,6 +611,7 @@ fn render_preflight_html(preflight: HtmlPreflight) -> Result<Vec<HtmlPage>, Html
             html: render_plan(preflight.layout, build_slot_values(preflight.pages, index, body, preflight.footer, preflight.layout)),
         })
     }
+    // M4: deterministic output regardless of --jobs: pages sorted by source_path before staging
     rendered_pages.sort_by(|a: HtmlPage, b: HtmlPage| -> Ordering { boris.core.cmp_str(strip_owned_ext(a.source_path), strip_owned_ext(b.source_path)) })
     .Ok(rendered_pages)
 }

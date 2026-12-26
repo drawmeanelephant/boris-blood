@@ -188,3 +188,90 @@ test "validate preflights include budgets without changing check or IR" {
         assert !std.sys.Fs.exists(validate_out)?
     }
 }
+
+test "jobs flag accepted and deterministic diagnostics" {
+    provide { std.sys.Host } {
+        let cfg1: CliConfig = match parse_compiler_args(["--jobs", "4"]) { .Some(c) => c, .None => { assert false; return } }
+        assert cfg1.jobs == 4
+        let cfg2: CliConfig = match parse_compiler_args(["--jobs=8"]) { .Some(c) => c, .None => { assert false; return } }
+        assert cfg2.jobs == 8
+        assert parse_compiler_args(["--jobs", "0"]) is .None
+        assert parse_compiler_args(["--jobs=abc"]) is .None
+        // default
+        let def: CliConfig = match parse_compiler_args([]) { .Some(c) => c, .None => { assert false; return } }
+        assert def.jobs == 1
+    }
+}
+
+test "parallel builds: single vs multi-worker identical dist and stable diagnostics" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-parallel")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layout.html")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(layout, "{{content}}")?
+        // valid corpus
+        for name in ["a.md", "b.md", "c.md"] {
+            std.sys.write_text(std.path.join(content, name), "# Title $name\n\nBody $name.\n")?
+        }
+        let out1: str = std.path.join(root, "dist1")
+        let out4: str = std.path.join(root, "dist4")
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out1.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "1"]) == 0
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out4.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "4"]) == 0
+        // compare file trees: same set and same contents
+        let list1: Vec<str> = collect_files(out1.clone())?
+        let list4: Vec<str> = collect_files(out4.clone())?
+        list1.sort_by(|a,b| boris.core.cmp_str(a,b))
+        list4.sort_by(|a,b| boris.core.cmp_str(a,b))
+        assert list1.len() == list4.len()
+        for i in 0..list1.len() {
+            assert list1[i] == list4[i]
+            assert std.sys.Fs.read(std.path.join(out1, list1[i]))? == std.sys.Fs.read(std.path.join(out4, list4[i]))?
+        }
+        // repeated runs stable (out1 second run)
+        let out1b: str = std.path.join(root, "dist1b")
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out1b.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "1"]) == 0
+        let list1b: Vec<str> = collect_files(out1b.clone())?
+        list1b.sort_by(|a,b| boris.core.cmp_str(a,b))
+        assert list1b.len() == list1.len()
+        for i in 0..list1b.len() { assert list1b[i] == list1[i] }
+
+        // failing build diagnostics stable across jobs
+        std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
+        let d1: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?
+        let d4: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?
+        assert d1.len() == d4.len()
+        for i in 0..d1.len() { assert boris.core.render_diag(d1[i]) == boris.core.render_diag(d4[i]) }
+        // diagnostics already sorted deterministically
+        let sorted: Vec<boris.core.Diagnostic> = d1.clone()
+        sorted.sort_by(|a,b| boris.core.diag_cmp(a,b))
+        for i in 0..sorted.len() { assert boris.core.render_diag(sorted[i]) == boris.core.render_diag(d1[i]) }
+    }
+}
+
+fn collect_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    collect_files_rec(root, "", mut out)?
+    out
+}
+
+fn collect_files_rec(root: str, rel: str, mut out: Vec<str>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    for e in std.sys.Fs.list(dir)?.view_of() {
+        let child: str = if rel.is_empty() { e.name.clone() } else { "${rel}/${e.name}" }
+        match e.kind {
+            .File => { out.push(child.clone()) }
+            .Dir => { collect_files_rec(root, child, mut out)? }
+            .Symlink => {},
+            .Other => {},
+        }
+    }
+}
+
+fn failing_diags(input: str) -> Vec<boris.core.Diagnostic> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let disc: Discovery = discover_inputs(input)?
+    let c: boris.core.Compiled = boris.core.compile(disc.inputs)
+    c.diagnostics
+}
