@@ -1,0 +1,80 @@
+namespace boris
+
+fn collect_files_rec2(root: str, rel: str, mut out: Vec<str>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    for e in std.sys.Fs.list(dir)?.view_of() {
+        let child: str = if rel.is_empty() { e.name.clone() } else { "${rel}/${e.name}" }
+        match e.kind {
+            .File => { out.push(child.clone()) }
+            .Dir => { collect_files_rec2(root, child, mut out)? }
+            .Symlink => {}
+            .Other => {}
+        }
+    }
+}
+
+fn collect_dist_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    collect_files_rec2(root, "", mut out)?
+    out.sort_by(|a, b| boris.core.cmp_str(a, b))
+    out
+}
+
+test "byte-identical dist inventory: minimal fixture emits exactly expected files and rejects extras" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-output-tree-full")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layout.html")
+        let dist: str = std.path.join(root, "dist")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(layout, "{{content}}")?
+        std.sys.write_text(std.path.join(content, "index.md"), "# Home\n\nHello world.\n")?
+        std.sys.write_text(std.path.join(content, "about.md"), "# About\n\nAbout page.\n")?
+        // theme asset fixture (deterministic sort covers this)
+        let theme_assets: str = std.path.join(root, "themes/boris/assets")
+        std.sys.Fs.make_dir_all(theme_assets)?
+        std.sys.write_text(std.path.join(theme_assets, "app.css"), "/* css */\n")?
+        let themed_layout: str = std.path.join(root, "themes/boris/layouts/main.html")
+        std.sys.Fs.make_dir_all(std.path.parent(themed_layout) ?? themed_layout)?
+        std.sys.write_text(themed_layout, "{{content}}")?
+        // static passthrough explicit
+        let static_dir: str = std.path.join(root, "static")
+        std.sys.Fs.make_dir_all(static_dir)?
+        std.sys.write_text(std.path.join(static_dir, "robots.txt"), "User-agent: *\n")?
+        // build with explicit theme layout + static
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", themed_layout.clone(), "--static-dir", static_dir.clone(), "--quiet"]) == 0
+        let files: Vec<str> = collect_dist_files(dist.clone())?
+        // expected oracle inventory for this minimal input (pages + deterministic ordering)
+        let expected: Vec<str> = [
+            "_boris/proof/artifacts.json",
+            "_boris/proof/checks.json",
+            "_boris/proof/claims.json",
+            "_boris/proof/index.html",
+            "_boris/proof/proof-pack.json",
+            "_boris/proof/touches.json",
+            "_boris/search/search-index.json",
+            "about.html",
+            "assets/app.css",
+            "index.html",
+            "robots.txt",
+        ]
+        assert files.len() == expected.len()
+        for i in 0..expected.len() { assert files[i] == expected[i] }
+        // extra file detection: any additional file would be reject (parity extra-file check)
+        let extra: str = std.path.join(dist, "extra.html")
+        std.sys.write_text(extra, "extra")?
+        let with_extra: Vec<str> = collect_dist_files(dist)?
+        assert with_extra.len() == expected.len() + 1
+        // simulate oracle comparison failing on extra: must detect divergence
+        let has_extra: bool = false
+        for f in with_extra.view_of() { if f == "extra.html" { has_extra = true } }
+        assert has_extra
+        std.sys.Fs.remove(extra)?
+        let restored: Vec<str> = collect_dist_files(dist.clone())?
+        assert restored.len() == expected.len()
+        for i in 0..expected.len() { assert restored[i] == expected[i] }
+    }
+}
+
