@@ -345,6 +345,15 @@ fn j_direction_counts(mut b: std.bytes.Bytes, counts: DirectionCounts) {
 }
 
 pub fn render_impact_json(input: str, pages: Vec<Page>, edges: Vec<Edge>, health: Health, impact: Vec<Endpoint>) -> str {
+    render_doc_json(input, pages, edges, health, impact, true)
+}
+
+pub fn render_check_json(input: str, pages: Vec<Page>, edges: Vec<Edge>, health: Health) -> str {
+    let empty_impact: Vec<Endpoint> = []
+    render_doc_json(input, pages, edges, health, empty_impact, false)
+}
+
+fn render_doc_json(input: str, pages: Vec<Page>, edges: Vec<Edge>, health: Health, impact: Vec<Endpoint>, include_impact: bool) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     h_lit(mut b, "{\n  \"format\": \"boris-documentation-intelligence\",\n  \"schemaVersion\": \"0.2.0\",\n  \"compiler\": ")
     w_q(mut b, COMPILER_ID)
@@ -454,12 +463,18 @@ pub fn render_impact_json(input: str, pages: Vec<Page>, edges: Vec<Edge>, health
         if finding.endpoint.type_name == "page" || finding.endpoint.type_name == "source" { h_lit(mut b, "1") } else { h_lit(mut b, "null") }
         h_lit(mut b, "}")
     }
-    h_lit(mut b, "],\n  \"impact\": [")
-    for i in 0..impact.len() {
-        if i > 0 { h_lit(mut b, ",") }
-        j_endpoint(mut b, impact[i])
+    h_lit(mut b, "],\n  \"impact\": ")
+    if include_impact {
+        h_lit(mut b, "[")
+        for i in 0..impact.len() {
+            if i > 0 { h_lit(mut b, ",") }
+            j_endpoint(mut b, impact[i])
+        }
+        h_lit(mut b, "]")
+    } else {
+        h_lit(mut b, "null")
     }
-    h_lit(mut b, "],\n  \"diagnostics\": []\n}\n")
+    h_lit(mut b, ",\n  \"diagnostics\": []\n}\n")
     b.into_str_lossy()
 }
 

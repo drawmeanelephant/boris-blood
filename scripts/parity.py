@@ -68,6 +68,8 @@ COMMANDS = {
     "graph-dot": ["graph", "--format", "dot"],
     "impact": ["impact", "{impact_id}"],
     "impact-json": ["impact", "{impact_id}", "--format", "json"],
+    "check-json": ["check", "--format", "json"],
+    "check-json-fail": ["check", "--format", "json", "--fail-on-unreferenced"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -77,7 +79,8 @@ AUXILIARY_COMMANDS = ["validate-explicit", "validate-collision"]
 SPIKE_COMMANDS = ["spike-validate"]
 GRAPH_COMMANDS = ["graph", "graph-dot"]
 IMPACT_COMMANDS = ["impact", "impact-json"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS]
+CHECK_JSON_COMMANDS = ["check-json", "check-json-fail"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS + IMPACT_COMMANDS + CHECK_JSON_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -284,6 +287,16 @@ def impact_cases(corpus):
     cases.append({"name": "impact-flat", "content": None, "impact_id": "a",
                   "commands": IMPACT_COMMANDS,
                   "files": [("a.md", b"# A\n"), ("b.md", b"# B\n")]})
+    return cases
+
+
+def check_json_cases(corpus):
+    by_name = {c["name"]: c for c in corpus_cases(corpus)}
+    cases = []
+    for name in ["fixtures-valid", "graph-native", "semantic", "repo-content", "invalid-duplicate-id"]:
+        case = dict(by_name[name])
+        case["commands"] = CHECK_JSON_COMMANDS
+        cases.append(case)
     return cases
 
 
@@ -693,7 +706,7 @@ def run(ap, args, blood_root):
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
              validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
-             graph_cases(args.corpus) + impact_cases(args.corpus) + [probe_case(blood_root)])
+             graph_cases(args.corpus) + impact_cases(args.corpus) + check_json_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

@@ -175,6 +175,18 @@ const EXPECTED_IMPACT_JSON: str = """
 }
 """
 
+test "check json differs from impact json only by null impact" {
+    let c: Compiled = compile(graph_native_inputs())
+    let impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {
+        .Some(impact) => impact,
+        .None => { assert false; return },
+    }
+    let impact_json: str = render_impact_json("content", c.pages, c.edges, analyze_health(c.pages, c.edges), impact)
+    let check_json: str = render_check_json("content", c.pages, c.edges, analyze_health(c.pages, c.edges))
+    let expected: str = impact_json.replace("\"impact\": [{\"type\":\"page\",\"value\":\"guides/child\"},{\"type\":\"page\",\"value\":\"index\"},{\"type\":\"source\",\"value\":\"includes/shared.md\"}]", "\"impact\": null")
+    assert check_json == expected
+}
+
 test "impact json report matches oracle bytes" {
     let c: Compiled = compile(graph_native_inputs())
     let impact: Vec<Endpoint> = match impact_endpoints(c.pages, c.edges, "guides/target") {
