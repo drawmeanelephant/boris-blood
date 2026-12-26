@@ -14,7 +14,7 @@ Candidate pin, built from a clean export (git archive), not a worktree:
 
 Rebuild: git archive <rev> | tar -x -C <export> && (cd <export> && zig build).
 The export build reported boris/2026.12.3 and produced the digest above.
-A second-platform digest (linux-x86_64) is still TODO before #2 closes.
+Second-platform (linux-x86_64) digests observed in CI run 51959913997 (2026-12-26, green on ubuntu-24.04 and macos-15): first build `ebdb43c6a1c69802d504fed68c61ed5ad730bdbe61a6a98a02ac496ce54ad13f`, second-export rebuild `e7021359d0408c6be9c45a50ad06958ca208432a98f16668302f1dd1b98e9b29`. The same run's macos-15 digests were `ac03f52d07718b9273a435a4522ccb46ee8c5488a14b56ea7fb473c0ac7e736d` and `e4962a49e1922e43f33fd9b19f405b5fdd5ef02bd74fd15222f3c326947a50b8`. Per the reproducibility note below, these are observed values, not a stable provenance check; CI proves reproducibility by behavior instead.
 
 ## Digest reproducibility note (M2 reverification)
 
@@ -84,9 +84,11 @@ Issue #15 increment on darwin-arm64 against the pinned oracle above:
 - Runner self-validation passed 83/83 oracle comparisons and mutation detection,
   including identical unwanted writes during read-only validation.
 
-Local results are from macOS. Linux Blood and Parity CI passed on 2026-12-25;
-the macOS CI jobs were cancelled before starting. Default-theme publication
-and full Markdown rendering remain separate open work.
+Local results are from macOS. Superseded 2026-12-26: full parity
+(`--skip-cases spike-validate`, clean-export oracle at the pin above,
+candidate at e61bc16) passes 1027/1027 on darwin-arm64, covering default
+builds and every Oliver Markdown fixture. PR CI run 51959913997 passed
+all Blood and Parity jobs on ubuntu-24.04 and macos-15.
 
 ## M1 spike validate CI probe (issue #5)
 
@@ -106,4 +108,7 @@ Evidence from 2026-12-25 on darwin-arm64:
 - Runner self-validation passed 65/65 oracle comparisons and mutation
   detection. M2 graph/IR parity passed 403/403 and explicit HTML parity 9/9.
 
-Passing Linux and macOS CI runs are still required before closing #5.
+PR CI run 51959913997 (2026-12-26) passed all Blood and Parity jobs on
+ubuntu-24.04 and macos-15, including the required spike-validate probe
+and the second-export oracle comparison, satisfying the #5 evidence bar
+on both platforms.
