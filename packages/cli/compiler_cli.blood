@@ -6,6 +6,7 @@ const USAGE: str = """
 usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris validate [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris check [--input=DIR] [--quiet] [--fail-on-FINDING]
+       boris graph [--input=DIR] [--format=mermaid|dot] [--out=FILE] [--quiet]
        boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
@@ -23,12 +24,13 @@ struct CliConfig {
     incremental: bool
     quiet: bool
     no_search: bool
+    graph_format: str
     policy: boris.core.CheckPolicy
 }
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
-    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "--version" { return true }
+    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
@@ -46,10 +48,16 @@ fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
     2
 }
 
+fn oracle_usage_error(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: ${message}")
+    std.sys.Stdio.eprintln("usage: boris <command> [options] (run boris --help for the full option list)")
+    2
+}
+
 fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build") {
+    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph") {
         command = args[0].clone()
         start = 1
     }
@@ -69,10 +77,58 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let incremental: bool = false
     let no_search: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
+    let graph_format: str = "mermaid"
+    let graph_format_set: bool = false
+    let graph_input_set: bool = false
 
     loop (i: u64 = start) {
         if i >= args.len() { break }
         let word: str = args[i].clone()
+        if command == "graph" {
+            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            if word == "--quiet" {
+                if quiet { oracle_usage_error("duplicate option: graph"); return .None }
+                quiet = true
+                continue(i + 1)
+            }
+            let graph_is_input: bool = word == "--input" || word.starts_with("--input=")
+            let graph_is_out: bool = word == "--out" || word.starts_with("--out=")
+            let graph_is_format: bool = word == "--format" || word.starts_with("--format=")
+            if graph_is_input || graph_is_out || graph_is_format {
+                let graph_seen: bool = if graph_is_input { graph_input_set } else if graph_is_out { out_set } else { graph_format_set }
+                if graph_seen { oracle_usage_error("duplicate option: graph"); return .None }
+                let graph_value: str = if word == "--input" || word == "--out" || word == "--format" {
+                    if i + 1 >= args.len() { oracle_usage_error("missing value for graph"); return .None }
+                    args[i + 1].clone()
+                } else if graph_is_input { word[8..word.len()].clone() } else if graph_is_out { word[6..word.len()].clone() } else { word[9..word.len()].clone() }
+                let graph_step: u64 = if word == "--input" || word == "--out" || word == "--format" { 2 } else { 1 }
+                if graph_value.is_empty() { oracle_usage_error("empty value for graph"); return .None }
+                if graph_is_input {
+                    input = graph_value
+                    graph_input_set = true
+                } else if graph_is_out {
+                    out_dir = graph_value
+                    out_set = true
+                } else {
+                    if graph_value != "mermaid" && graph_value != "dot" {
+                        oracle_usage_error("invalid value for --format (expected mermaid|dot)")
+                        return .None
+                    }
+                    graph_format = graph_value
+                    graph_format_set = true
+                }
+                continue(i + graph_step)
+            }
+            if word.starts_with("-") {
+                oracle_usage_error("unknown option: graph (try --help)")
+                return .None
+            }
+            oracle_usage_error("unexpected argument: graph (try --help)")
+            return .None
+        }
         if word == "--input" {
             if i + 1 >= args.len() { usage_error("--input requires a directory"); return .None }
             input = args[i + 1].clone()
@@ -213,7 +269,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
             return .None
         }
     } else {
-        if !out_dir.is_empty() { usage_error("--out is only valid for IR compilation"); return .None }
+        if !out_dir.is_empty() && command != "graph" { usage_error("--out is only valid for IR compilation"); return .None }
         if no_rag { usage_error("--no-rag is only valid for IR compilation"); return .None }
         if command == "build" || command == "validate" {
             if html_dir.is_empty() || html_layout.is_empty() {
@@ -252,6 +308,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
         incremental: incremental,
         quiet: quiet,
         no_search: no_search,
+        graph_format: graph_format,
         policy: policy,
     })
 }
@@ -990,10 +1047,34 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     0
 }
 
+fn graph_write_kind_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "FileNotFound",
+        .Denied => "PermissionDenied",
+        .Exists => "PathAlreadyExists",
+        .NotDir => "NotDir",
+        .IsDir => "IsDir",
+        .Invalid => "InvalidArgument",
+        .NotEmpty => "DirectoryNotEmpty",
+        .TimedOut => "TimedOut",
+        .BrokenPipe => "BrokenPipe",
+        .UnexpectedEof => "UnexpectedEndOfFile",
+        .WouldBlock => "WouldBlock",
+        .Other { .. } => "Other",
+    }
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if !content_root_readable(config.input) {
-        std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
-        std.sys.Stdio.eprintln("remediation: create the content directory or pass --input=DIR")
+        if config.command == "ir" {
+            progress(!config.quiet, "boris: load  scanning ${config.input}\n")?
+        }
+        if config.command == "ir" || config.command == "check" || config.command == "graph" {
+            std.sys.Stdio.eprintln("error: EIO: content root \"${config.input}\" not found or not a directory [Create the content directory, pass --input=DIR, or run boris init for a starter site]")
+        } else {
+            std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
+            std.sys.Stdio.eprintln("remediation: create the content directory or pass --input=DIR")
+        }
         return 3
     }
     if config.command == "build" { return run_build(config)? }
@@ -1051,6 +1132,38 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             std.sys.Stdio.eprintln("error: content or layout failure: ParseFailed")
         }
         return 1
+    }
+
+    if config.command == "graph" {
+        let text: str = if config.graph_format == "dot" {
+            boris.core.render_graph_dot(compiled.pages, compiled.edges)
+        } else {
+            boris.core.render_graph_mermaid(compiled.pages, compiled.edges)
+        }
+        if config.out_dir.is_empty() {
+            std.sys.Stdio.write_out(text)?
+            return 0
+        }
+        let out_is_dir: bool = try {
+            std.sys.Fs.list(config.out_dir)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if out_is_dir {
+            std.sys.Stdio.eprintln("error: failed to write graph render ${config.out_dir}: IsDir")
+            return 3
+        }
+        let write_code: u8 = try {
+            std.sys.Fs.write(config.out_dir, std.bytes.of_str(text))?
+            0
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("error: failed to write graph render ${config.out_dir}: ${graph_write_kind_name(kind)}")
+                3
+            }
+        }
+        return write_code
     }
 
     if config.command == "validate" {

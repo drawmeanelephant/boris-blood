@@ -1,0 +1,181 @@
+namespace boris.core
+
+struct RenderEdge {
+    rank: u64
+    from: Endpoint
+    to: Endpoint
+    kind: str
+}
+
+struct GraphRender {
+    sources: Vec<Endpoint>
+    edges: Vec<RenderEdge>
+}
+
+fn render_ep_copy(endpoint: Endpoint) -> Endpoint {
+    Endpoint { type_name: endpoint.type_name.clone(), value: endpoint.value.clone() }
+}
+
+fn render_edge_cmp(a: RenderEdge, b: RenderEdge) -> Ordering {
+    if a.rank < b.rank { return .Less }
+    if a.rank > b.rank { return .Greater }
+    let by_from: Ordering = endpoint_cmp(a.from, b.from)
+    if by_from is .Less || by_from is .Greater { return by_from }
+    let by_to: Ordering = endpoint_cmp(a.to, b.to)
+    if by_to is .Less || by_to is .Greater { return by_to }
+    cmp_str(a.kind, b.kind)
+}
+
+fn collect_source(mut sources: Vec<Endpoint>, endpoint: Endpoint) {
+    if endpoint.type_name != "source" { return }
+    for existing in sources.view_of() {
+        if endpoint_eq(existing, endpoint) { return }
+    }
+    sources.push(render_ep_copy(endpoint))
+}
+
+fn page_index_of(pages: Vec<Page>, id: str) -> Option<u64> {
+    for i in 0..pages.len() {
+        if pages[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn prepare_graph(pages: Vec<Page>, edges: Vec<Edge>) -> GraphRender {
+    let sources: Vec<Endpoint> = []
+    for edge in edges.view_of() {
+        collect_source(mut sources, edge.from)
+        collect_source(mut sources, edge.to)
+    }
+    sources.sort_by(|a: Endpoint, b: Endpoint| -> Ordering { endpoint_cmp(a, b) })
+    let render_edges: Vec<RenderEdge> = []
+    for edge in edges.view_of() {
+        if edge.kind == "parent" || edge.kind == "reference" || edge.kind == "include" {
+            render_edges.push(RenderEdge { rank: 0, from: render_ep_copy(edge.from), to: render_ep_copy(edge.to), kind: edge.kind.clone() })
+        }
+    }
+    for edge in semantic_edges(pages).view_of() {
+        if page_index_of(pages, edge.to.value).is_some() {
+            render_edges.push(RenderEdge { rank: 1, from: render_ep_copy(edge.from), to: render_ep_copy(edge.to), kind: edge.kind.clone() })
+        }
+    }
+    render_edges.sort_by(|a: RenderEdge, b: RenderEdge| -> Ordering { render_edge_cmp(a, b) })
+    GraphRender { sources: sources, edges: render_edges }
+}
+
+fn node_name(pages: Vec<Page>, sources: Vec<Endpoint>, endpoint: Endpoint) -> str {
+    if endpoint.type_name == "page" {
+        match page_index_of(pages, endpoint.value) {
+            .Some(i) => "p${i}",
+            .None => endpoint.value.clone(),
+        }
+    } else {
+        loop (j: u64 = 0) {
+            if j >= sources.len() { break endpoint.value.clone() }
+            if endpoint_eq(sources[j], endpoint) { break "s${j}" }
+            continue(j + 1)
+        }
+    }
+}
+
+fn page_label(page: Page) -> str {
+    match page.title {
+        .Some(title) => title.clone(),
+        .None => page.id.clone(),
+    }
+}
+
+fn escape_mermaid_label(mut b: std.bytes.Bytes, label: str) {
+    let bs: [u8] = label
+    for byte in bs {
+        if byte == 34 { b.push_str("#quot;") }
+        else if byte == 38 { b.push_str("#38;") }
+        else if byte == 60 { b.push_str("#60;") }
+        else if byte == 62 { b.push_str("#62;") }
+        else if byte == 35 { b.push_str("#35;") }
+        else { b.push_byte(byte) }
+    }
+}
+
+fn escape_dot_label(mut b: std.bytes.Bytes, label: str) {
+    let bs: [u8] = label
+    for byte in bs {
+        if byte == 92 { b.push_str("\\\\") }
+        else if byte == 34 { b.push_str("\\\"") }
+        else { b.push_byte(byte) }
+    }
+}
+
+fn finish_graph(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => "{}"
+    }
+}
+
+pub fn render_graph_mermaid(pages: Vec<Page>, edges: Vec<Edge>) -> str {
+    let prepared: GraphRender = prepare_graph(pages, edges)
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("graph TD\n  %% boris graph --format mermaid\n  classDef trunk stroke:#2563eb,stroke-width:2px;\n  classDef satellite stroke:#6b7280;\n  classDef source stroke:#9ca3af,stroke-dasharray:4 3;\n")
+    for i in 0..pages.len() {
+        let page: Page = pages[i]
+        b.push_str("  p${i}[\"")
+        escape_mermaid_label(mut b, page_label(page))
+        b.push_str(if page.parent.is_some() { "\"]:::satellite\n" } else { "\"]:::trunk\n" })
+    }
+    for j in 0..prepared.sources.len() {
+        let source: Endpoint = prepared.sources[j]
+        b.push_str("  s${j}[\"")
+        escape_mermaid_label(mut b, source.value)
+        b.push_str("\"]:::source\n")
+    }
+    for edge in prepared.edges.view_of() {
+        let from_name: str = node_name(pages, prepared.sources, edge.from)
+        let to_name: str = node_name(pages, prepared.sources, edge.to)
+        if edge.kind == "parent" {
+            b.push_str("  ${to_name} --> ${from_name}\n")
+        } else if edge.kind == "reference" {
+            b.push_str("  ${from_name} -.-> ${to_name}\n")
+        } else if edge.kind == "include" {
+            b.push_str("  ${from_name} ==> ${to_name}\n")
+        } else {
+            b.push_str("  ${from_name} -->|${edge.kind}| ${to_name}\n")
+        }
+    }
+    finish_graph(mut b)
+}
+
+pub fn render_graph_dot(pages: Vec<Page>, edges: Vec<Edge>) -> str {
+    let prepared: GraphRender = prepare_graph(pages, edges)
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("digraph boris {\n  rankdir=TD;\n  node [shape=box];\n")
+    for i in 0..pages.len() {
+        let page: Page = pages[i]
+        let class: str = if page.parent.is_some() { "satellite" } else { "trunk" }
+        b.push_str("  p${i} [label=\"")
+        escape_dot_label(mut b, page_label(page))
+        b.push_str("\", class=\"${class}\"];\n")
+    }
+    for j in 0..prepared.sources.len() {
+        let source: Endpoint = prepared.sources[j]
+        b.push_str("  s${j} [label=\"")
+        escape_dot_label(mut b, source.value)
+        b.push_str("\", shape=note, class=\"source\"];\n")
+    }
+    for edge in prepared.edges.view_of() {
+        let from_name: str = node_name(pages, prepared.sources, edge.from)
+        let to_name: str = node_name(pages, prepared.sources, edge.to)
+        if edge.kind == "parent" {
+            b.push_str("  ${to_name} -> ${from_name};\n")
+        } else if edge.kind == "reference" {
+            b.push_str("  ${from_name} -> ${to_name} [style=dotted];\n")
+        } else if edge.kind == "include" {
+            b.push_str("  ${from_name} -> ${to_name} [style=bold];\n")
+        } else {
+            b.push_str("  ${from_name} -> ${to_name} [label=\"")
+            escape_dot_label(mut b, edge.kind)
+            b.push_str("\"];\n")
+        }
+    }
+    b.push_str("}\n")
+    finish_graph(mut b)
+}
