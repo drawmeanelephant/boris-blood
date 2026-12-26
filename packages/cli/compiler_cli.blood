@@ -628,20 +628,8 @@ fn collect_assets_walk(root: str, relative: str, mut out: Vec<str>) -> bool need
 }
 
 
-fn infer_static_dir(input: str) -> str {
-    let bytes: [u8] = input
-    loop (at: u64 = bytes.len()) {
-        if at == 0 { return "static" }
-        if bytes[at - 1] == 47 { return std.path.join(input[0..at - 1].clone(), "static") }
-        continue(at - 1)
-    }
-}
-
-fn effective_static_dir(config: CliConfig) -> str needs { std.sys.Fs } {
+fn effective_static_dir(config: CliConfig) -> str {
     if !config.static_dir.is_empty() { return config.static_dir.clone() }
-    let inferred: str = infer_static_dir(config.input)
-    let exists: bool = try { std.sys.Fs.exists(inferred)? } catch { std.sys.IoError { .. } => false }
-    if exists { return inferred }
     ""
 }
 

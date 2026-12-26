@@ -18,6 +18,10 @@ fn validate_html_args(content: str, out: str, layout: str) -> Vec<str> {
     ["validate", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]
 }
 
+fn static_html_args(content: str, out: str, layout: str, static_dir: str) -> Vec<str> {
+    ["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--static-dir", static_dir.clone(), "--quiet"]
+}
+
 test "real CLI publishes exactly the two oracle HTML golden pages" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-golden")?
@@ -362,7 +366,7 @@ test "static passthrough copies verbatim, nests, skips hidden, and cleans stale 
         std.sys.write_text(std.path.join(site_static, "nested/deep/file.bin"), "BINARY\x00DATA")?
         std.sys.write_text(std.path.join(site_static, ".hidden"), "should-not-appear")?
         std.sys.write_text(std.path.join(site_static, "nested/.secret"), "also-hidden")?
-        assert run_compiler(html_args(content, out, layout)) == 0
+        assert run_compiler(static_html_args(content, out, layout, site_static)) == 0
         assert std.sys.Fs.read_text(std.path.join(out, "robots.txt"))? == "User-agent: *\n"
         assert std.sys.Fs.read_text(std.path.join(out, ".well-known/security.txt"))? == "Contact: mailto:sec@example.com\n"
         assert std.sys.Fs.read_text(std.path.join(out, "nested/deep/file.bin"))? == "BINARY\x00DATA"
@@ -372,7 +376,7 @@ test "static passthrough copies verbatim, nests, skips hidden, and cleans stale 
         // remove one static file and rebuild -> stale cleaned via atomic swap
         std.sys.Fs.remove(std.path.join(site_static, "robots.txt"))?
         std.sys.write_text(std.path.join(out, "stale-static.txt"), "stale")?
-        assert run_compiler(html_args(content, out, layout)) == 0
+        assert run_compiler(static_html_args(content, out, layout, site_static)) == 0
         assert !std.sys.Fs.exists(std.path.join(out, "robots.txt"))?
         assert std.sys.Fs.exists(std.path.join(out, "nested/deep/file.bin"))?
         assert !std.sys.Fs.exists(std.path.join(out, "stale-static.txt"))?
