@@ -1,0 +1,103 @@
+namespace boris.core
+
+const EXPECTED_VALID_MERMAID: str = """
+graph TD
+  %% boris graph --format mermaid
+  classDef trunk stroke:#2563eb,stroke-width:2px;
+  classDef satellite stroke:#6b7280;
+  classDef source stroke:#9ca3af,stroke-dasharray:4 3;
+  p0["empty-no-fm"]:::trunk
+  p1["Hierarchy Great-Grandchild"]:::satellite
+  p2["Hierarchy Leaf"]:::satellite
+  p3["Hierarchy Mid"]:::satellite
+  p4["Hierarchy Trunk"]:::trunk
+  p5["Home Trunk"]:::trunk
+  p6["Nested Deep Page"]:::trunk
+  p7["Child Satellite"]:::satellite
+  p2 --> p1
+  p3 --> p2
+  p4 --> p3
+  p5 --> p7
+"""
+
+const EXPECTED_VALID_DOT: str = """
+digraph boris {
+  rankdir=TD;
+  node [shape=box];
+  p0 [label="empty-no-fm", class="trunk"];
+  p1 [label="Hierarchy Great-Grandchild", class="satellite"];
+  p2 [label="Hierarchy Leaf", class="satellite"];
+  p3 [label="Hierarchy Mid", class="satellite"];
+  p4 [label="Hierarchy Trunk", class="trunk"];
+  p5 [label="Home Trunk", class="trunk"];
+  p6 [label="Nested Deep Page", class="trunk"];
+  p7 [label="Child Satellite", class="satellite"];
+  p2 -> p1;
+  p3 -> p2;
+  p4 -> p3;
+  p5 -> p7;
+}
+"""
+
+const EXPECTED_SEMANTIC_MERMAID: str = """
+graph TD
+  %% boris graph --format mermaid
+  classDef trunk stroke:#2563eb,stroke-width:2px;
+  classDef satellite stroke:#6b7280;
+  classDef source stroke:#9ca3af,stroke-dasharray:4 3;
+  p0["Cache v1"]:::trunk
+  p1["Cache v2"]:::trunk
+  p2["Cache manifest"]:::trunk
+  s0["includes/cache-note.md"]:::source
+  p0 -.-> p2
+  p1 ==> s0
+  p0 -->|verified_by| p1
+  p0 -->|relates_to| p2
+  p1 -->|supersedes| p0
+  p1 -->|depends_on| p2
+  p2 -->|implements| p0
+"""
+
+const EXPECTED_SEMANTIC_DOT: str = """
+digraph boris {
+  rankdir=TD;
+  node [shape=box];
+  p0 [label="Cache v1", class="trunk"];
+  p1 [label="Cache v2", class="trunk"];
+  p2 [label="Cache manifest", class="trunk"];
+  s0 [label="includes/cache-note.md", shape=note, class="source"];
+  p0 -> p2 [style=dotted];
+  p1 -> s0 [style=bold];
+  p0 -> p1 [label="verified_by"];
+  p0 -> p2 [label="relates_to"];
+  p1 -> p0 [label="supersedes"];
+  p1 -> p2 [label="depends_on"];
+  p2 -> p0 [label="implements"];
+}
+"""
+
+test "valid corpus graph mermaid matches oracle bytes" {
+    let c: Compiled = compile(valid_inputs())
+    assert render_graph_mermaid(c.pages, c.edges) == "${EXPECTED_VALID_MERMAID}\n"
+}
+
+test "valid corpus graph dot matches oracle bytes" {
+    let c: Compiled = compile(valid_inputs())
+    assert render_graph_dot(c.pages, c.edges) == "${EXPECTED_VALID_DOT}\n"
+}
+
+test "semantic corpus graph mermaid matches oracle bytes" {
+    let c: Compiled = compile(semantic_inputs())
+    assert render_graph_mermaid(c.pages, c.edges) == "${EXPECTED_SEMANTIC_MERMAID}\n"
+}
+
+test "semantic corpus graph dot matches oracle bytes" {
+    let c: Compiled = compile(semantic_inputs())
+    assert render_graph_dot(c.pages, c.edges) == "${EXPECTED_SEMANTIC_DOT}\n"
+}
+
+test "empty graph renders headers only" {
+    let c: Compiled = compile([])
+    assert render_graph_mermaid(c.pages, c.edges) == EXPECTED_VALID_MERMAID.split("  p0")[0]
+    assert render_graph_dot(c.pages, c.edges) == "digraph boris {\n  rankdir=TD;\n  node [shape=box];\n}\n"
+}

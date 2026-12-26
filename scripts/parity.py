@@ -64,6 +64,8 @@ COMMANDS = {
     "check-fail-draft": ["check", "--fail-on-draft"],
     "check-fail-stale": ["check", "--fail-on-stale"],
     "build": [],
+    "graph": ["graph"],
+    "graph-dot": ["graph", "--format", "dot"],
     "html": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html", "--quiet"],
     "html-nonquiet": ["build", "--html-dir", "dist", "--html-layout", "layouts/main.html"],
     "spike-validate": ["--flavor=gfm", "validate"],
@@ -71,7 +73,8 @@ COMMANDS = {
 HTML_COMMANDS = ["html", "html-nonquiet"]
 AUXILIARY_COMMANDS = ["validate-explicit", "validate-collision"]
 SPIKE_COMMANDS = ["spike-validate"]
-DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS]
+GRAPH_COMMANDS = ["graph", "graph-dot"]
+DEFAULT_COMMANDS = [name for name in COMMANDS if name not in HTML_COMMANDS + AUXILIARY_COMMANDS + SPIKE_COMMANDS + GRAPH_COMMANDS]
 M2_COMMANDS = [name for name in DEFAULT_COMMANDS if name != "build"]
 
 
@@ -233,6 +236,26 @@ def validation_cases(corpus):
     for entry in sorted(os.listdir(invalid)):
         cases.append(make("invalid-" + entry.replace(".md", ""),
                           content=os.path.join(invalid, entry)))
+    return cases
+
+
+def graph_cases(corpus):
+    by_name = {c["name"]: c for c in corpus_cases(corpus)}
+    names = ["fixtures-valid", "contract-valid", "graph-native", "semantic",
+             "wiki-heading-valid", "repo-content", "invalid-duplicate-id", "invalid-cycle"]
+    cases = []
+    for name in names:
+        case = dict(by_name[name])
+        case["commands"] = GRAPH_COMMANDS
+        cases.append(case)
+    cases.append({"name": "graph-empty", "content": None, "commands": GRAPH_COMMANDS,
+                  "files": [("includes/note.md", b"note only, no pages\n")]})
+    cases.append({"name": "graph-sort-escape", "content": None, "commands": GRAPH_COMMANDS,
+                  "files": [
+                      ("zpage.md", b"---\nid: zzz\ntitle: Aaa\n---\n# Z\n\n[[aaa]] and [[aaa]] again\n\n{{include includes/note.md}}\n"),
+                      ("sub/apage.md", b'---\nid: aaa\ntitle: Say "hi" ] \\ end #tag; semi\nparent: zzz\nrelations: [depends_on=zzz]\n---\n# A\n\n{{include zpage.md}}\n'),
+                      ("includes/note.md", b"note body\n"),
+                  ]})
     return cases
 
 
@@ -639,7 +662,8 @@ def run(ap, args, blood_root):
     if not args.candidate:
         ap.error("--candidate required unless --self-test")
     cases = (corpus_cases(args.corpus) + synthetic_cases() + html_cases(args.corpus) +
-             validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) + [probe_case(blood_root)])
+             validation_cases(args.corpus) + edge_cases() + markdown_cases(args.corpus) +
+             graph_cases(args.corpus) + [probe_case(blood_root)])
     if not args.m2:
         cases.append(spike_validate_case(blood_root))
     if args.cases:

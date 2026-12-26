@@ -199,7 +199,7 @@ fn w_edge(mut b: std.bytes.Bytes, edge: Edge) {
     b.push_str("\n    }")
 }
 
-fn semantic_edges(pages: Vec<Page>) -> Vec<Edge> {
+pub fn semantic_edges(pages: Vec<Page>) -> Vec<Edge> {
     let edges: Vec<Edge> = []
     for page in pages.view_of() {
         for relation in page.relations.view_of() {
