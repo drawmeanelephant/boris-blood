@@ -1,0 +1,73 @@
+namespace boris.core
+
+test "memory bundle emits IR with a shared include" {
+    let home = "---\ntitle: Home\nstatus: published\n---\n# Home\n\n{{include includes/tip.md}}\n"
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: home },
+        EmbedSource { path: "includes/tip.md", text: "a tip\n" },
+    ], EmbedConfig {})
+    assert result.ok
+    assert result.diagnostics.is_empty()
+    assert result.artifacts.len() == 4
+    assert result.artifacts[0].path == "manifest.json"
+    assert result.artifacts[0].bytes == result.manifest_json
+    assert result.manifest_json.contains("index.md")
+    assert result.artifacts[1].path == "graph.json"
+    assert result.artifacts[2].path == "build-report.json"
+    assert result.artifacts[2].bytes.contains("\"ok\": true")
+    assert result.artifacts[3].path == "completion.json"
+}
+
+fn check_embed_failure(field: str, code: str) {
+    let text = "---\ntitle: Orphan\n${field}: missing\n---\n# Orphan\n"
+    let result = compile_bundle([EmbedSource { path: "orphan.md", text: text }], EmbedConfig {})
+    assert !result.ok
+    assert result.diagnostics[0].code == code
+    assert result.manifest_json.is_empty()
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
+    assert result.artifacts[0].bytes.contains("\"ok\": false")
+    assert result.artifacts[0].bytes.contains(code)
+}
+
+test "validation publishes only the failure report" {
+    check_embed_failure("parentEntry", "EFRONTMATTER")
+    check_embed_failure("parent_entry", "EFRONTMATTER")
+    check_embed_failure("parent", "EPARENTMISSING")
+}
+
+test "memory provider validates every path before discovery" {
+    for path in ["", "../escape.md", "/x", "C:\\x", "x//y", "x/./y", "x/"] {
+        let result = compile_bundle([EmbedSource { path: path.clone(), text: "" }], EmbedConfig {})
+        assert !result.ok
+        assert result.diagnostics[0].code == "InvalidPath"
+        assert result.artifacts.is_empty()
+    }
+    match memory_source_provider(["./includes/a.md", "includes\\a.md"], ["a", "b"]) {
+        .Err(d) => { assert d.code == "DuplicatePath" },
+        .Ok(_) => { assert false },
+    }
+    match memory_source_provider(["x"], []) {
+        .Err(d) => { assert d.code == "LengthMismatch" },
+        .Ok(_) => { assert false },
+    }
+}
+
+test "memory compilation honors input format" {
+    let files: Vec<EmbedSource> = [EmbedSource { path: "index.textile", text: "---\ntitle: Home\n---\nh1. Home\n" }]
+    let mismatch = compile_bundle(files, EmbedConfig {})
+    assert !mismatch.ok
+    assert mismatch.diagnostics[0].code == "InputFormatMismatch"
+    let result = compile_bundle(files, EmbedConfig { input_format: .Textile })
+    assert result.ok
+    assert result.manifest_json.contains("index.textile")
+}
+
+test "IR only embed rejects rendering options" {
+    for config in [EmbedConfig { html: true }, EmbedConfig { evidence: true }, EmbedConfig { layout_path: "other" }] {
+        let result = compile_bundle([], config)
+        assert !result.ok
+        assert result.diagnostics[0].code == "UnsupportedConfig"
+        assert result.artifacts.is_empty()
+    }
+}
