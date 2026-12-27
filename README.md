@@ -49,6 +49,9 @@ Rendering uses the Boris-owned Markdown parser and serializer
 ([docs/ORACLE.md](docs/ORACLE.md)), full parity against the Zig oracle passes
 1027/1027 comparisons — default and explicit-layout builds, `validate`, IR
 and `check` — excluding only the intentional spike-render mismatch.
+Bloodmark is Boris's structured page format that *is* Blood syntax: `.bmark` files declare typed `const DOCUMENT: Document = Document { ... }` / `const FRAGMENT: Fragment = Fragment { ... }` values (Heading/Paragraph/Include/Pony/etc.).
+It is available as `boris bloodmark inspect PAGE [FRAGMENT...]` or `--input DIR` (five-line canonical output), `boris bloodmark syntax FILE` (syntax tree with spans), and `boris bloodmark build --input DIR --out DIR` (per-page `body.json`/`provenance.json`/`dependencies.json`/`sources.json`/`body.html`).
+Paths fed to Bloodmark must be content-root-relative (`hello.bmark`, `includes/note.bmark`); absolute paths fail the spec's location check.
 Publication commands beyond the offline compiler (profiles, Pages,
 Standard.site, Nostr) remain unimplemented (M5), so this is not yet a
 Zig Boris replacement.
