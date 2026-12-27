@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Run the same authoring session against a Blood binary or the pinned Zig export."""
+
+import http.client
+import json
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def edit(file, text):
+    temp = file.with_suffix(".tmp")
+    temp.write_text(text, encoding="utf-8")
+    temp.replace(file)
+
+
+def event(proc, name, **fields):
+    assert select.select([proc.stderr], [], [], 15)[0], f"timeout waiting for {name}"
+    line = proc.stderr.readline()
+    assert line.endswith(b"\n"), (proc.poll(), name, line)
+    row = json.loads(line)
+    expected = dict(event=name, **fields)
+    if name in ("build-succeeded", "build-failed"):
+        duration = row["duration_ms"]
+        assert type(duration) is int and duration >= 0, row
+        expected["duration_ms"] = duration
+    assert row == expected and list(row) == list(expected), (row, expected)
+    assert line == (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode(), line
+    return row
+
+
+@contextmanager
+def watcher(binary, site, *args):
+    with subprocess.Popen([binary, *args, "--watch-json", "--theme", "theme"],
+                          cwd=site, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as proc:
+        try:
+            event(proc, "hello", watch_events_schema=1, compiler="boris/2026.12.3")
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def stop(proc, sig):
+    proc.send_signal(sig)
+    event(proc, "watch-stopped", reason="signal")
+    assert proc.wait(timeout=5) == 0
+    assert proc.communicate() == (b"", b"")
+
+
+def cycle(proc, mode, pages, changed=None, error=None):
+    fields = dict(phase="initial" if changed is None else "rebuild", mode=mode, targets=["default"])
+    if changed is not None:
+        fields["changed"] = changed
+    event(proc, "build-started", **fields)
+    if error:
+        event(proc, "build-failed", **fields, errors=1, diagnostics=[error], recoverable=True)
+    else:
+        event(proc, "build-succeeded", **fields, pages_written=pages)
+    if changed is None:
+        event(proc, "watcher-started", mode=mode, targets=["default"])
+
+
+def fetch(port, path, status=200, **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", path, headers=headers)
+        response = conn.getresponse()
+        assert response.status == status, (path, response.status)
+        return response.read()
+    finally:
+        conn.close()
+
+
+def sse(response, name, generation):
+    assert response.readline() == f"event: {name}\n".encode()
+    assert response.readline() == f"data: {generation}\n".encode()
+    assert response.readline() == b"\n"
+
+
+def tree(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+INVALID = "---\ntitle: Home\nparent: gone\n---\n# Broken\n"
+ERROR = dict(severity="error", code="EPARENTMISSING", message='parent "gone" does not exist',
+             remediation="Create the parent document or fix the parent id", sourcePath="index.md",
+             line=3, column=1, id="index")
+
+
+def publish(binary, site):
+    src = site / "content/index.md"
+    dist = site / "dist"
+    edit(src, "# Home\n\nVersion one.\n")
+    edit(site / "content/child.md", "# Child\n")
+    with watcher(binary, site, "watch", "--serve", "--port", "0", "--quiet") as proc:
+        cycle(proc, "html", 2)
+        assert select.select([proc.stderr], [], [], 10)[0]
+        started = json.loads(proc.stderr.readline())
+        port = started["port"]
+        url = f"http://127.0.0.1:{port}/"
+        assert started == dict(event="serve-started", url=url, helper=url+"__boris/", port=port)
+        assert b"Version one" in fetch(port, "/")
+        assert b"EventSource" in fetch(port, "/__boris/")
+        fetch(port, "/", 403, Host="untrusted.example")
+        fetch(port, "/../content/index.md", 404)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/__boris/events")
+        with conn.getresponse() as stream:
+            sse(stream, "reload", 1)
+            child = dist / "child.html"
+            original = child.stat()
+            edit(src, "# Home\n\nVersion two.\n")
+            cycle(proc, "html", 1, ["index.md"])
+            sse(stream, "reload", 2)
+            assert original.st_ino == child.stat().st_ino
+            assert b"Version two" in fetch(port, "/")
+            good = tree(dist)
+            edit(src, INVALID)
+            cycle(proc, "html", None, ["index.md"], ERROR)
+            sse(stream, "stale", 3)
+            assert tree(dist) == good
+            page = fetch(port, "/")
+            assert b"Version two" in page and b"__boris-stale" in page
+            status = json.loads(fetch(port, "/__boris/status"))
+            assert status["state"] == "failed" and status["stale_reason"] == "failed_rebuild"
+            assert "EPARENTMISSING" in status["last_error"]
+            edit(src, "# Home\n\nRecovered.\n")
+            cycle(proc, "html", 1, ["index.md"])
+            sse(stream, "reload", 4)
+            page = fetch(port, "/")
+            assert b"Recovered" in page and b"__boris-stale" not in page
+            assert json.loads(fetch(port, "/__boris/status"))["state"] == "ok"
+            assert b"Recovered" in (dist / "index.html").read_bytes()
+            layout = site / "theme/layouts/main.html"
+            edit(layout, "<html>missing marker</html>")
+            cycle(proc, "html", None, ["theme/layouts/main.html"], dict(
+                severity="error", code="ELAYOUTMISSINGMARKER",
+                message="failed to load layout theme/layouts/main.html: LayoutMissingMarker",
+                remediation="Add the required {{content}} (and any other referenced slot) marker to the layout template",
+                sourcePath="theme/layouts/main.html", line=None, column=None, id=None))
+            sse(stream, "stale", 5)
+            assert b"Recovered" in (dist / "index.html").read_bytes()
+            edit(layout, "<html><body>New layout {{content}}</body></html>")
+            cycle(proc, "html", 2, ["theme/layouts/main.html"])
+            sse(stream, "reload", 6)
+            assert b"New layout" in fetch(port, "/")
+            stop(proc, signal.SIGTERM)
+        conn.close()
+
+
+def await_report(path, ok):
+    # Zig emits the event before replacing the report.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if path.exists():
+            report = json.loads(path.read_bytes())
+            if report["ok"] is ok:
+                return report
+        time.sleep(0.02)
+    raise AssertionError(f"missing validation report for ok={ok}")
+
+
+def validate(binary, site):
+    src = site / "content/index.md"
+    edit(src, INVALID)
+    before = tree(site / "dist")
+    report = site / "report.json"
+    with watcher(binary, site, "validate", "--watch", "--report", "report.json") as proc:
+        cycle(proc, "validate", None, error=ERROR)
+        assert await_report(report, False)["diagnostics"] == [ERROR]
+        edit(src, "# Valid again\n")
+        cycle(proc, "validate", None, ["index.md"])
+        assert await_report(report, True)["diagnostics"] == []
+        assert tree(site / "dist") == before
+        stop(proc, signal.SIGINT)
+
+
+def main(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        edit(site / "theme/layouts/main.html", "<html><body>{{content}}</body></html>\n")
+        for args in (["--watch", "--out=ir"], ["watch", "--out", "ir"],
+                     ["--watch-json"], ["validate", "--watch", "--html-dir=dist"]):
+            result = subprocess.run([binary, *args], cwd=site, capture_output=True, timeout=5)
+            assert result.returncode == 2 and not result.stdout
+            assert result.stderr == (b"error: conflicting options (try --help)\n"
+                                     b"usage: boris <command> [options] (run boris --help for the full option list)\n")
+        with watcher(binary, site, "--watch", "--input", "missing") as proc:
+            fields = dict(phase="initial", mode="html", targets=["default"])
+            event(proc, "build-started", **fields)
+            event(proc, "build-failed", **fields, errors=0, diagnostics=[], recoverable=False)
+            assert proc.wait(timeout=5) == 3 and proc.communicate() == (b"", b"")
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            reserved.listen()
+            result = subprocess.run([binary, "watch", "--watch-json", "--theme", "theme",
+                                     "--port", str(reserved.getsockname()[1])],
+                                    cwd=site, capture_output=True, timeout=5)
+            assert result.returncode == 3 and not result.stdout and not result.stderr
+            assert not (site / "dist").exists()
+        publish(binary, site)
+        validate(binary, site)
+    print("watch integration passed")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

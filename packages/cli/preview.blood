@@ -1,0 +1,248 @@
+namespace boris
+
+/// One bounded, nonblocking request per socket. Event streams stay open
+/// across cycles and receive the latest committed generation.
+linear struct PreviewClient {
+    fd: std.os.Fd
+    request: std.bytes.Bytes
+    response: std.bytes.Bytes
+    sent: u64
+    seen: u64
+    deadline: u64
+}
+
+fn close_preview(move client: PreviewClient) needs { std.sys.Net } {
+    let PreviewClient { fd, .. } = move client
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn preview_authority(lines: Vec<str>, port: u16) -> bool {
+    let host = false
+    let origin = false
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { break }
+        let header = std.text.ascii_lower_str(lines[i])
+        let colon = try { header.find(":")? } catch { std.NotFound {} => return false }
+        let key = header[0..colon]
+        let value = header[colon + 1..header.len()].trim()
+        if key == "host" {
+            if host || (value != "127.0.0.1:${port}" && value != "localhost:${port}") { return false }
+            host = true
+        }
+        if key == "origin" {
+            if origin || (value != "http://127.0.0.1:${port}" && value != "http://localhost:${port}") { return false }
+            origin = true
+        }
+    }
+    host
+}
+
+fn preview_mime(path: str) -> str {
+    if path.ends_with(".html") { return "text/html; charset=utf-8" }
+    if path.ends_with(".css") { return "text/css; charset=utf-8" }
+    if path.ends_with(".js") || path.ends_with(".mjs") { return "text/javascript; charset=utf-8" }
+    if path.ends_with(".json") { return "application/json" }
+    if path.ends_with(".svg") { return "image/svg+xml" }
+    if path.ends_with(".png") { return "image/png" }
+    if path.ends_with(".jpg") || path.ends_with(".jpeg") { return "image/jpeg" }
+    if path.ends_with(".gif") { return "image/gif" }
+    if path.ends_with(".webp") { return "image/webp" }
+    if path.ends_with(".ico") { return "image/x-icon" }
+    if path.ends_with(".txt") { return "text/plain; charset=utf-8" }
+    if path.ends_with(".xml") { return "application/xml" }
+    if path.ends_with(".wasm") { return "application/wasm" }
+    if path.ends_with(".woff2") { return "font/woff2" }
+    if path.ends_with(".woff") { return "font/woff" }
+    "application/octet-stream"
+}
+
+fn preview_file(root: str, target: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = target.split("?")[0].split("#")[0]
+    if !path.starts_with("/") || path.contains("//") || path.contains("..") || path.contains("\\") || path.contains("%") { return .None }
+    let bytes: [u8] = path
+    for b in bytes { if b < 32 || b > 126 { return .None } }
+    let file = root.clone()
+    if !(std.sys.Fs.lstat(file)?.kind is .Dir) { return .None }
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        file = std.path.join(file, part)
+        if std.sys.Fs.lstat(file)?.kind is .Symlink { return .None }
+    }
+    if std.sys.Fs.lstat(file)?.kind is .Dir { file = std.path.join(file, "index.html") }
+    let meta = std.sys.Fs.lstat(file)?
+    if !(meta.kind is .File) || meta.len > 64 * 1024 * 1024 { return .None }
+    .Some(file)
+}
+
+fn preview_reply(mut buffer: std.bytes.Bytes, status: str, mime: str, body: [u8], head: bool) {
+    buffer.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nCache-Control: no-store\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n")
+    if !head { buffer.push_bytes(body) }
+}
+
+const PREVIEW_PLAIN: str = "text/plain; charset=utf-8"
+
+fn preview_not_found(mut client: PreviewClient, head: bool) {
+    preview_reply(mut client.response, "404 Not Found", PREVIEW_PLAIN, "not found", head)
+}
+
+fn preview_status(state: WatchState) -> str {
+    let status = if state.failed { "failed" } else { "ok" }
+    let reason = if state.failed { "\"failed_rebuild\"" } else { "null" }
+    let error = if state.failed && !state.summary.is_empty() { boris.core.watch_quote(state.summary) } else { "null" }
+    "{\"state\":\"${status}\",\"stale_reason\":${reason},\"last_error\":${error},\"last_build_ms\":${state.duration_ms}}"
+}
+
+fn preview_event(mut client: PreviewClient, state: WatchState) {
+    let event = if state.failed { "stale" } else { "reload" }
+    client.response.push_str("event: ${event}\ndata: ${state.generation}\n\n")
+    client.seen = state.generation
+}
+
+fn preview_request(mut client: PreviewClient, request: str, root: str, port: u16, state: WatchState) needs { std.sys.Fs } {
+    let lines = request.split("\r\n")
+    let words = lines[0].split(" ")
+    let head = words[0] == "HEAD"
+    if !preview_authority(lines, port) {
+        preview_reply(mut client.response, "403 Forbidden", PREVIEW_PLAIN, "forbidden", head)
+        return
+    }
+    if words.len() != 3 || (!head && words[0] != "GET") {
+        preview_reply(mut client.response, "405 Method Not Allowed", PREVIEW_PLAIN, "method not allowed", head)
+        return
+    }
+    let target = words[1]
+    if target == "/__boris/events" {
+        client.response.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+        if !head { preview_event(mut client, state) }
+        return
+    }
+    if target == "/__boris/status" {
+        preview_reply(mut client.response, "200 OK", "application/json", preview_status(state), head)
+        return
+    }
+    if target == "/__boris/" || target == "/__boris" {
+        preview_reply(mut client.response, "200 OK", "text/html; charset=utf-8", PREVIEW_HELPER, head)
+        return
+    }
+    try {
+        if preview_file(root, target)? is .Some(file) {
+            let mime = preview_mime(file)
+            if state.failed && file.ends_with(".html") {
+                let html = std.sys.Fs.read_text(file)?
+                let summary = state.summary.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                let detail = if summary.is_empty() { "" } else { " <code style=\"font:inherit;color:#ffd7d7;\">${summary}</code>" }
+                let banner = "<div id=\"__boris-stale\" role=\"alert\" style=\"position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#8f1d1d;color:#fff;padding:8px 14px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.5);\">Boris preview is stale: the last rebuild failed.${detail} Fix the error and save; this is the last good build.</div>"
+                let at = try {
+                    let body = std.text.ascii_lower_str(html).find("<body")?
+                    body + html[body..html.len()].find(">")? + 1
+                } catch { std.NotFound {} => 0 }
+                preview_reply(mut client.response, "200 OK", mime, "${html[0..at]}${banner}${html[at..html.len()]}", head)
+            } else {
+                preview_reply(mut client.response, "200 OK", mime, std.sys.Fs.read(file)?, head)
+            }
+            return
+        }
+    } catch {
+        std.sys.IoError { .. } => {
+            preview_not_found(mut client, head)
+            return
+        }
+        std.Malformed { .. } => {
+            preview_not_found(mut client, head)
+            return
+        }
+    }
+    preview_not_found(mut client, head)
+}
+
+fn service_client(mut client: PreviewClient, root: str, port: u16, state: WatchState) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if client.seen == 0 && std.sys.Clock.now() >= client.deadline { return false }
+    if client.response.len() == 0 {
+        if client.seen > 0 {
+            if client.seen == state.generation {
+                // A closed stream must not hold a client slot until the next edit.
+                let _ = std.sys.Net.recv_upto(client.fd, mut client.request, 1)?
+                return false
+            }
+            preview_event(mut client, state)
+        } else {
+            if std.sys.Net.recv_upto(client.fd, mut client.request, 8192 - client.request.len())? == 0 { return false }
+            let raw = try { client.request.to_str()? } catch { std.Malformed { .. } => return false }
+            if !raw.contains("\r\n\r\n") { return client.request.len() < 8192 }
+            preview_request(mut client, raw, root, port, state)
+        }
+    }
+    client.sent += std.sys.Net.send_from(client.fd, client.response, client.sent)?
+    if client.sent < client.response.len() { return true }
+    if client.seen == 0 { return false }
+    client.response = std.bytes.Bytes.new()
+    client.sent = 0
+    true
+}
+
+fn preview_tick(listener: std.os.Fd, mut clients: Vec<PreviewClient>, root: str, port: u16, state: WatchState) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    while clients.len_linear() < 32 {
+        let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch { std.sys.IoError { .. } => break }
+        clients.push_linear(PreviewClient { fd: move fd, request: std.bytes.Bytes.new(), response: std.bytes.Bytes.new(),
+            sent: 0, seen: 0, deadline: std.sys.Clock.now() + 5000000000 })
+    }
+    let i = clients.len_linear()
+    while i > 0 {
+        i -= 1
+        let client = try { clients.swap_remove(i)? } catch { std.NotFound {} => continue }
+        let keep = try { service_client(mut client, root, port, state)? } catch {
+            std.sys.IoError { kind, .. } => kind is .WouldBlock,
+        }
+        if keep { clients.push_linear(move client) } else { close_preview(move client) }
+    }
+}
+
+const PREVIEW_HELPER: str = """
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Boris preview</title>
+<style>
+  body{margin:0;font:13px/1.5 system-ui,sans-serif;background:#111;color:#ddd}
+  #bar{position:fixed;top:0;left:0;right:0;background:#1d2b36;color:#cde;padding:6px 14px;z-index:10;font-size:12px;box-shadow:0 1px 3px #000a}
+  #bar a{color:#7cc;text-decoration:none}
+  #site{width:100vw;height:100vh;border:0;display:block}
+</style>
+</head>
+<body>
+<div id="bar">Boris preview &mdash; auto-reloads after each successful rebuild. <a href="/" target="_blank" rel="noopener">Open site in a new tab</a></div>
+<iframe id="site" src="/" title="site preview"></iframe>
+<script>
+const es = new EventSource('/__boris/events');
+const bar = document.getElementById('bar');
+const barHtml = bar.innerHTML;
+let last = null;
+// `reload` follows a successful rebuild; `stale` follows a failed one —
+// the served tree is the previous good output plus an injected banner,
+// and the bar goes red until the next successful reload (#1114).
+function onChange(e, stale) {
+  const g = Number(e.data);
+  const first = last === null;
+  if (!first && g === last) return;
+  last = g;
+  if (stale) {
+    bar.style.background = '#8f1d1d';
+    bar.style.color = '#fff';
+    bar.textContent = 'Boris preview — last rebuild failed; showing the previous build. Check the watch process output.';
+  } else {
+    bar.style.background = '';
+    bar.style.color = '';
+    bar.innerHTML = barHtml;
+  }
+  if (first) return;  // initial sync, no reload
+  const f = document.getElementById('site');
+  if (f && f.contentWindow) f.contentWindow.location.reload();
+}
+es.addEventListener('reload', (e) => onChange(e, false));
+es.addEventListener('stale', (e) => onChange(e, true));
+</script>
+</body>
+</html>
+
+"""

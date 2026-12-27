@@ -1,6 +1,6 @@
 namespace boris
 
-fn assert_symlink_rejected(kind: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn assert_symlink_rejected(kind: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-symlink")?
     defer tmp.close()?
     let root: str = tmp.path()

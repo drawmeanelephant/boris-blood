@@ -1,0 +1,46 @@
+namespace boris
+
+test "watch aliases imply incremental and validation retains its own action" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["watch"])
+        if parse_compiler_args(["watch", "--watch-json"]) is .Some(c) {
+            assert c.command == "build" && c.watch && c.watch_json && c.incremental
+            assert c.html_dir == "dist"
+        } else { assert false }
+        if parse_compiler_args(["validate", "--watch"]) is .Some(c) {
+            assert c.command == "validate" && c.watch
+        } else { assert false }
+        assert parse_compiler_args(["--watch", "--out=ir"]).is_none()
+        assert parse_compiler_args(["watch", "--out", "ir"]).is_none()
+        assert parse_compiler_args(["validate", "--watch", "--html-dir=dist"]).is_none()
+        assert parse_compiler_args(["validate", "--watch", "--serve"]).is_none()
+        assert parse_compiler_args(["--watch-json"]).is_none()
+    }
+}
+
+test "watch option values follow oracle parsing" {
+    provide { std.sys.Host } {
+        if parse_compiler_args(["watch", "--target", "a=b=c"]) is .Some(c) {
+            assert c.target == "a"
+            assert c.html_dir == "b=c"
+        } else { assert false }
+        assert parse_compiler_args(["watch", "--target", "a/b=dist"]).is_none()
+        assert parse_compiler_args(["watch", "--html-layout"]).is_none()
+        assert parse_compiler_args(["watch", "--html-layout="]).is_none()
+    }
+}
+
+test "commit restores the previous tree if the staged rename fails" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-watch-rollback")?
+        defer tmp.close()?
+        let out = std.path.join(tmp.path(), "site")
+        let backup = std.path.join(tmp.path(), "previous")
+        std.sys.Fs.create_dir(out)?
+        let page = std.path.join(out, "index.html")
+        std.sys.write_text(page, "previous")?
+        assert (try commit_tree(std.path.join(tmp.path(), "missing"), out, backup)).is_err()
+        assert std.sys.Fs.read_text(page)? == "previous"
+        assert !std.sys.Fs.exists(backup)?
+    }
+}

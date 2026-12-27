@@ -385,7 +385,26 @@ pub fn build_report_json(ok: bool, content_root: str, out_dir: str, compiled: Co
     w_lit(mut b, ",\n  \"errorCount\": ")
     w_num(mut b, compiled.diagnostics.len())
     w_lit(mut b, ",\n  \"diagnostics\": [")
-    let records = diagnostic_records(compiled)
+    finish_report(mut b, diagnostic_records(compiled))
+}
+
+pub fn validation_report(input: str, out: str, ok: bool, records: Vec<Diagnostic>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\n  \"schemaVersion\": \"html-build-report-0.2.0\",\n  \"compilerId\": ")
+    w_q(mut b, COMPILER_ID)
+    b.push_str(",\n  \"vcsRevision\": \"\",\n  \"ok\": ")
+    b.push_str(if ok { "true" } else { "false" })
+    b.push_str(",\n  \"contentRoot\": ")
+    w_q(mut b, input)
+    b.push_str(",\n  \"outDir\": ")
+    w_q(mut b, out)
+    b.push_str(",\n  \"errorCount\": ")
+    b.push_u64(watch_errors(records))
+    b.push_str(",\n  \"diagnostics\": [")
+    finish_report(mut b, records)
+}
+
+fn finish_report(mut b: std.bytes.Bytes, records: Vec<Diagnostic>) -> str {
     if records.is_empty() {
         w_lit(mut b, "]\n}\n")
         return finish(mut b)

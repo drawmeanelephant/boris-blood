@@ -1,0 +1,48 @@
+namespace boris
+
+/// No stage writes through a reused inode. Stage other assets before linking
+/// verified pages, then write proof files only in the reserved namespace.
+fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let written: u64 = 0
+    for page in pages.view_of() {
+        let dest = std.path.join(stage, page.route)
+        std.sys.Fs.make_dir_all(route_parent(dest))?
+        let live = std.path.join(config.html_dir, page.route)
+        if config.incremental && reuse_page(live, dest, page.html) {
+            if !config.quiet { std.sys.Stdio.eprintln("  unchanged ${config.html_dir}/${page.route}") }
+            continue
+        }
+        std.sys.write_text(dest, page.html)?
+        written += 1
+        if !config.quiet { std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${page.route}") }
+    }
+    written
+}
+
+fn reuse_page(live: str, dest: str, html: str) -> bool needs { std.sys.Fs } {
+    try {
+        let meta = std.sys.Fs.lstat(live)?
+        if !(meta.kind is .File) || meta.len != html.len() || std.sys.Fs.read_text(live)? != html { return false }
+        std.sys.Fs.link_os(std.path.OsPath.from_str(live), std.path.OsPath.from_str(dest))?
+        true
+    } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
+}
+
+fn commit_tree(stage: str, out: str, backup: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let existing = std.sys.Fs.exists(out)?
+    if existing { std.sys.Fs.rename(out, backup)? }
+    try {
+        std.sys.Fs.rename(stage, out)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if existing { std.sys.Fs.rename(backup, out)? }
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    if existing { let _ = try std.sys.Fs.remove_tree(backup) }
+}
+
+fn clean_transaction(transaction: str, backup: str) needs { std.sys.Fs } {
+    // If rollback itself failed, leave the previous tree for recovery.
+    if !(try { std.sys.Fs.exists(backup)? } catch { std.sys.IoError { .. } => true }) { let _ = try std.sys.Fs.remove_tree(transaction) }
+}

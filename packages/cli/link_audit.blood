@@ -178,14 +178,29 @@ pub fn has_link_errors(findings: Vec<LinkFinding>) -> bool {
     false
 }
 
-pub fn render_link_finding(finding: LinkFinding) -> str {
-    let severity: str = if finding.is_error() { "error" } else { "warning" }
-    let detail: str = if finding.code == "EROUTEESCAPE" {
+fn link_detail(finding: LinkFinding) -> str {
+    if finding.code == "EROUTEESCAPE" {
         "climbs above the output root and can never be served [point it at a published output, or drop the reference]"
     } else if finding.code == "EFRAGMENTMISSING" {
         "resolves to a published page, but its #fragment matches no rendered id there [update the fragment, or point the reference at an anchor the page emits]"
     } else {
         "does not resolve to a published output [fix the path, or publish the file it names]"
     }
+}
+
+fn link_diagnostic(finding: LinkFinding) -> boris.core.Diagnostic {
+    let hint = if finding.code == "EROUTEESCAPE" {
+        "Point the link at a published output, or drop the reference"
+    } else if finding.code == "EFRAGMENTMISSING" {
+        "Update the fragment to a rendered id on the target page, or drop it"
+    } else { "Fix the path, or publish the file it names" }
+    let d = boris.core.make_diag(finding.source, finding.code, finding.line, 0, link_detail(finding), hint)
+    d.is_warning = !finding.is_error()
+    d
+}
+
+pub fn render_link_finding(finding: LinkFinding) -> str {
+    let severity: str = if finding.is_error() { "error" } else { "warning" }
+    let detail = link_detail(finding)
     "${severity}: ${finding.code}: ${finding.source}:${finding.line}: ${finding.attribute}=\"${finding.target}\" ${detail}"
 }
