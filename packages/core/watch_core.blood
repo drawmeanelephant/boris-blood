@@ -55,7 +55,7 @@ pub fn coalesce(events: Vec<Event>) -> Vec<str> {
         while j > 0 && uniq[j] < uniq[j - 1] {
             let tmp: str = uniq[j].clone()
             uniq[j] = uniq[j - 1].clone()
-            uniq[j - 1] = tmp.clone()
+            uniq[j - 1] = tmp
             j -= 1
         }
         i += 1
