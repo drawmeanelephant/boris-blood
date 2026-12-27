@@ -23,6 +23,7 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
 
 struct CliConfig {
     command: str
+    input_format: boris.core.InputFormat = .Markdown
     input: str
     out_dir: str
     html_dir: str
@@ -57,7 +58,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "bloodmark" { return true }
     if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "--version" { return true }
     for word in args.view_of() {
-        if word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
+        if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
             word.starts_with("--input=") || word.starts_with("--out=") ||
             word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
@@ -129,7 +130,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             }
             if !seen_in || !seen_out { oracle_usage_error("missing value for bloodmark"); return .None }
             return .Some(CliConfig {
-                command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: [], bloodmark_input: b_in, bloodmark_out: b_out,
+                command: "bloodmark", input_format: boris.core.InputFormat.Markdown, input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: [], bloodmark_input: b_in, bloodmark_out: b_out,
             })
         }
         // inspect / syntax: support optional --input DIR and explicit argv list (mutually exclusive)
@@ -162,7 +163,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             return .None
         }
         return .Some(CliConfig {
-            command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: bargs, bloodmark_input: b_in, bloodmark_out: "",
+            command: "bloodmark", input_format: boris.core.InputFormat.Markdown, input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: bargs, bloodmark_input: b_in, bloodmark_out: "",
         })
     }
 
@@ -205,9 +206,29 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let proof_max_warnings: Option<i64> = .None
     let proof_block_code: Option<str> = .None
 
+    let input_format: boris.core.InputFormat = .Markdown
+    let blame: str = if start == 0 { "" } else { command.clone() }
+
     loop (i: u64 = start) {
         if i >= args.len() { break }
         let word: str = args[i].clone()
+        if blame.is_empty() && word != "--cooklang" && word != "--textile" && word != "--quiet" &&
+            word != "--no-rag" && word != "--html" && word != "--incremental" && word != "--static-dir" {
+            blame = word.clone()
+        }
+        if word == "--textile" || word == "--cooklang" {
+            let selected: boris.core.InputFormat = if word == "--cooklang" { .Cook } else { .Textile }
+            if input_format == selected {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            if input_format != .Markdown {
+                oracle_usage_error("--textile conflicts with --cooklang (try --help)")
+                return .None
+            }
+            input_format = selected
+            continue(i + 1)
+        }
         if command == "graph" {
             if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
                 oracle_usage_error("conflicting options (try --help)")
@@ -704,6 +725,7 @@ if start == 0 && !out_set && !no_rag { command = "build" }
 
     .Some(CliConfig {
         command: command,
+        input_format: input_format,
         input: input,
         out_dir: out_dir,
         html_dir: html_dir,
@@ -1402,7 +1424,7 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
         return 3
     }
-    let compiled: boris.core.Compiled = boris.core.compile_for_html(discovery.inputs)
+    let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, false)
     if compiled.invalid_path.is_some() {
         let full_path: str = match compiled.invalid_path.clone() {
             .Some(path) => path,
@@ -1756,9 +1778,9 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         return 1
     }
     let compiled: boris.core.Compiled = if config.command == "validate" {
-        boris.core.compile_for_html(discovery.inputs)
+        boris.core.compile_with_format(discovery.inputs, config.input_format, false)
     } else {
-        boris.core.compile(discovery.inputs)
+        boris.core.compile_with_format(discovery.inputs, config.input_format, true)
     }
     if config.command == "validate" && compiled.invalid_path.is_some() {
         let full_path: str = match compiled.invalid_path.clone() {
