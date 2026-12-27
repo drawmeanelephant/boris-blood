@@ -116,6 +116,16 @@ jobs:
         run: |
           blood pkg fetch
           blood build boris.main -o "$RUNNER_TEMP/boris-blood"
+      - name: Verify Blood Worker Wasm exports against pinned Zig
+        shell: bash
+        env:
+          BORIS_ZIG_ROOT: ${{ github.workspace }}/oracle-src
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/reports"
+          report="$RUNNER_TEMP/reports/wasm-worker.txt"
+          node scripts/wasm_probe.mjs --blood "$BORIS_ZIG_ROOT/zig-out/bin/boris-embed-small.wasm" | tee "$report"
+          grep -q '^BLOOD_WORKER_IR_VERIFIED ' "$report"
       - name: Spike validate mismatch (required)
         shell: bash
         run: |
