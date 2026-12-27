@@ -107,14 +107,7 @@ fn watch_poll(config: CliConfig, mut watcher: boris.core.PollingWatcher) -> Vec<
     boris.core.polling_diff(mut watcher, move files, config.input)
 }
 
-struct PublishedTarget {
-    name: str
-    sources: Map<str, str>
-    static_paths: Set<str>
-}
-
 struct WatchState {
-    published: Vec<PublishedTarget> = []
     generation: u64 = 0
     duration_ms: u64 = 0
     failed: bool = false
@@ -147,7 +140,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
             std.sys.Stdio.eprintln("watch: triggering incremental ${what}...")
         } else { std.sys.Stdio.eprintln("watch: performing initial ${action}...") }
     }
-    let stats = BuildStats { previous: state.published.clone() }
+    let stats = BuildStats {}
     let start = std.sys.Clock.now()
     let code: u8 = try {
         if config.watch_json {
@@ -163,7 +156,6 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
     state.duration_ms = (std.sys.Clock.now() - start) / 1000000
     state.generation += 1
     state.failed = code != 0
-    if code == 0 { state.published = stats.published.clone() }
     if code == 1 && stats.failure.is_empty() { stats.failure = "MultiTargetCompilationFailed" }
     state.summary = stats.failure.clone()
     if validating && code > 1 && stats.diagnostics.is_empty() {

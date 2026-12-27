@@ -1149,8 +1149,6 @@ fn layout_error_hint(error: LayoutError) -> str {
 }
 
 struct BuildStats {
-    previous: Vec<PublishedTarget> = []
-    published: Vec<PublishedTarget> = []
     changed_sources: Set<str> = Set.new<str>()
     diagnostics: Vec<boris.core.Diagnostic> = []
     pages_written: u64 = 0
@@ -1825,24 +1823,10 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         .Ok(value) => value,
         .Err(code) => return code,
     }
-    let snapshot = PublishedTarget { name: config.target.clone(), sources: Map.new<str, str>(), static_paths: Set.new<str>() }
-    let prior_static = Set.new<str>()
+    let prior_static = Map.new<str, str>()
+    let fingerprints: Vec<str> = []
     if config.watch && config.command == "build" {
-        for source in discovery.inputs.view_of() {
-            if source.text is .Some(text) {
-                let key = boris.core.relative_source_path(source.path, source.root)
-                snapshot.sources.insert(key, text.clone())
-            }
-        }
-        for previous in stats.previous.view_of() {
-            if previous.name != config.target { continue }
-            prior_static = previous.static_paths.clone()
-            for key in snapshot.sources.keys_view() {
-                if previous.sources.lookup(key) != snapshot.sources.lookup(key) {
-                    stats.changed_sources.insert(key.clone())
-                }
-            }
-        }
+        fingerprints = watch_fingerprints(config, discovery.inputs, mut stats, mut prior_static)
     }
     let pages: Vec<HtmlPage> = match render_preflight_html(config, preflight, mut stats)? {
         .Ok(rendered) => rendered,
@@ -1898,6 +1882,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
+    if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {
         if config.watch {
@@ -1918,10 +1903,6 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     }
     commit_tree(stage, out, backup)?
     scrub_stale_outputs(config, records, prior_static)?
-    if config.watch {
-        for asset in static_assets.view_of() { snapshot.static_paths.insert(asset.rel_path.clone()) }
-        stats.published.push(snapshot)
-    }
     // A failed check does not fail the build, so it must stay visible under --quiet.
     if !outcome.warnings.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(outcome.warnings) }
     stats.verdict = outcome.verdict.clone()
@@ -1951,9 +1932,6 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
     for t in config.targets.view_of() {
         let tc: CliConfig = target_config(config, t)
         let ts = BuildStats {}
-        for previous in stats.previous.view_of() {
-            if previous.name == t.name { ts.previous.push(previous.clone()) }
-        }
         let code: u8 = run_build_target(tc, mut ts)?
         if config.command == "validate" && code == 1 {
             if config.watch {
@@ -1980,7 +1958,6 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
                 }
             }
         } else {
-            for target in ts.published.view_of() { stats.published.push(target.clone()) }
             stats.pages_written += ts.pages_written
             if !ts.verdict.is_empty() { verdicts.push(ts.verdict.clone()) }
         }

@@ -219,6 +219,44 @@ def secondary_output_events(binary):
             stop(proc, signal.SIGTERM)
 
 
+def watch_restart(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-restart-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        (site / "static").mkdir()
+        edit(site / "theme/layouts/main.html", "{{content}}")
+        src = site / "content/index.md"
+        edit(src, "# New")
+        edit(site / "content/child.md", "# Child")
+        edit(site / "static/robots.txt", "owned")
+        dist = site / "dist"
+        args = ("watch", "--static-dir", "static")
+        with watcher(binary, site, *args) as proc:
+            cycle(proc, "html", 2)
+            stop(proc, signal.SIGTERM)
+        edit(dist / "deployment.txt", "unmanaged")
+        good = tree(dist)
+        child = (dist / "child.html").stat()
+        (site / "static/robots.txt").unlink()
+        edit(src, INVALID)
+        with watcher(binary, site, *args) as proc:
+            cycle(proc, "html", None, error=ERROR)
+            stop(proc, signal.SIGTERM)
+        assert tree(dist) == good
+        edit(src, "# New\n")
+        with watcher(binary, site, *args) as proc:
+            cycle(proc, "html", 1)
+            stop(proc, signal.SIGTERM)
+        assert (dist / "child.html").stat().st_ino == child.st_ino
+        assert (dist / "deployment.txt").read_text() == "unmanaged"
+        assert not (dist / "robots.txt").exists()
+        assert b"robots.txt" not in (dist / "_boris/proof/artifacts.json").read_bytes()
+        with watcher(binary, site, *args) as proc:
+            cycle(proc, "html", 0)
+            stop(proc, signal.SIGTERM)
+
+
 def static_rebuild(binary):
     with tempfile.TemporaryDirectory(prefix="boris-watch-static-") as root:
         site = Path(root)
@@ -389,6 +427,7 @@ def main(binary):
         publish(binary, site)
         validate(binary, site)
     secondary_output_events(binary)
+    watch_restart(binary)
     static_rebuild(binary)
     target_safety(binary)
     multi_target_diagnostics(binary)
