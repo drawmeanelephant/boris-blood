@@ -10,7 +10,7 @@ Minimal contracts: `docs/REPLACEMENT.md:55-72` requires Blood match Zig
 via `scripts/parity.py` (isolated tmp sites, absolute binary paths,
 byte-identical `dist/`+IR+diagnostics). No network writes
 (`docs/REPLACEMENT.md:77,97`). `workspace.blood:2-4` pins toolchain
-`0.0.24`, members `core`+`cli`.
+`0.0.25`, members `core`, `cli` and `wasm`.
 
 ---
 
@@ -144,18 +144,24 @@ HTML, evidence and custom layout paths return `UnsupportedConfig`. Format mismat
 publish only a failed build report and leave the manifest string empty.
 Run `blood test` for the direct compiler cases.
 
-Run `node scripts/wasm_probe.mjs [module.wasm]` with the Zig checkout at
-`BORIS_ZIG_ROOT` (default `~/dev/boris`). The probe uses its Worker adapter
-to check required exports and run a bad request, a valid IR build and two
-validation failures. Missing default modules yield `SKIPPED`. Explicit missing
-files, broken modules and failed checks exit nonzero. There is no JS stub
-or `STUB_ONLY` success path. `REAL_ABI_VERIFIED` describes only those smoke
-cases on the named module. A Zig control run says nothing about Blood exports.
+Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
+unchanged Worker adapter at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The
+probe builds a fresh freestanding Blood module, requires zero imports and
+exercises malformed requests, freed inputs, unsupported options, a valid
+IR build, two validation failures and recovery on the same instance.
+Supplying the optional Zig module also compares artifact bytes, paths,
+media types and diagnostics. Only a successful fresh build and run prints
+`BLOOD_WORKER_IR_VERIFIED`. Passing a module path alone tests that module
+independently. A missing default module reports `SKIPPED`.
 
-Blood has no Worker shim yet. The CLI wasm32-wasi link failed on runtime
-symbols including close and getentropy. A dedicated target still needs memory
-ownership, request decoding, status and result handles, artifact access and
-cleanup before the Worker can use Blood.
+To keep the module, run
+`blood build boris.wasm --emit cdylib --target wasm32-unknown-unknown -o boris.wasm`.
+This target depends only on core. Blood owns the input buffers and one
+result slot per instance. The local C bridge stores the opaque state handle
+and returns linear memory offsets. Nonempty references must name entire
+live allocations. The next compile or result free invalidates output views.
+Malformed requests return -2, invalid source references or UTF-8 return -3,
+and rejected bundles return -4 via `boris_last_status`.
 
 ---
 
@@ -187,7 +193,7 @@ New Blood (`.blood` under `packages/*/ `, enumerate for parity proveability):
 - `packages/cli/init.blood` — deterministic archetype materializer + unsafe-overwrite guard; embeds archetype constants + `themes/boris/**` bytes (Zig `init_archetype_themes` pattern). Caps `[.Fs]`.
 - `packages/cli/watch_json.blood` — NDJSON renderers (`hello/build-started/succeeded/failed`) with stable key order via `structured_out.Sink` style. Counterpart Zig `src/watch_json.zig`.
 - `packages/cli/watch.blood` + `preview_server.blood` — coordinator + loopback server (Zig `watch.zig`+ `preview_server.zig`); caps `[.Fs,.Http]` or equivalent. Kept behind a `watch` feature flag so bulk of tests stay `Fs`-only.
-- `packages/cli/wasm_shim.blood` (`wasm32` target only) — `boris_alloc/free/version/compile` exports forwarding to `embed.blood`; uses `std.heap.wasm_allocator` (Zig `embed_wasm.zig:5-20`).
+- `packages/wasm/` — freestanding Worker exports for the IR profile.
 
 Host invoker (not `boris.core`, not on product build graph):
 
@@ -212,7 +218,7 @@ Weighing a 2 h budget:
 
 | Order | Slice | Scope | Checks | Risk |
 |---|---|---|---|---|
-| 1 | **Wasm ABI probe** | Native memory bundle + Worker smoke harness | Blood exports pending | Test compiler and adapter separately |
+| 1 | **Wasm ABI probe** | Native memory bundle + Worker smoke harness | Blood IR smoke and optional Zig comparison | Test compiler and adapter separately |
 | 2 | `init --type docs` minimal | One archetype + overwrite guard | `check test` groundness + user-facing CLI | Legal room |
 | 3 | `watch --watch-json` NDJSON core | `(watch_json + watch) with locking queue + ExpXS looping` | Valid→fail→recover + last-good, existing auth check | Concentrates risk |
 | 4 | Loopback preview | `preview_server` SSE/status + overlay wiring | Reload/stale status match + cache headers | Fine for bundling side-effects |
@@ -223,6 +229,6 @@ Check-count section: 6 exits (vs. 4-cut alternative that collapses 2+3 into a we
 
 **Remaining S4 work**
 
-Build a Blood module with the complete Worker interface and run the adapter
-against it. Compare its outputs with the Zig module on the same bundles
-before claiming compatibility.
+Extend the IR-only profile to HTML, evidence and custom layouts. Verify
+larger bundles, memory limits and allocation failure behavior before
+deployment. The smoke test exercises the Worker ABI adapter in Node.
