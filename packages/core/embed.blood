@@ -1,0 +1,82 @@
+namespace boris.core
+
+pub struct EmbedSource {
+    pub path: str
+    pub text: str
+}
+
+pub struct EmbedConfig {
+    pub input_format: InputFormat = .Markdown
+    pub html: bool = false
+    pub evidence: bool = false
+    pub layout_path: str = "layouts/main.html"
+}
+
+pub struct EmbedArtifact {
+    pub path: str
+    pub media_type: str
+    pub bytes: str
+}
+
+pub struct EmbedResult {
+    pub ok: bool
+    pub diagnostics: Vec<Diagnostic>
+    pub artifacts: Vec<EmbedArtifact>
+    pub manifest_json: str
+    pub compiler_id: str
+    pub schema_version: str
+}
+
+pub const EMBED_STATUS_OK: i64 = 0
+pub const EMBED_STATUS_VALIDATION_FAILED: i64 = 1
+pub const EMBED_STATUS_OOM: i64 = -1
+pub const EMBED_STATUS_BAD_REQUEST: i64 = -2
+pub const EMBED_STATUS_BAD_FILE_REF: i64 = -3
+pub const EMBED_STATUS_INTERNAL: i64 = -4
+pub const EMBED_ABI_VERSION: str = "0"
+
+pub fn embed_sources_of(files: Vec<EmbedSource>) -> Vec<SourceInput> {
+    let inputs: Vec<SourceInput> = []
+    for f in files.view_of() {
+        inputs.push(SourceInput { path: f.path.clone(), text: .Some(f.text.clone()), root: "content" })
+    }
+    inputs
+}
+
+pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResult {
+    let inputs: Vec<SourceInput> = embed_sources_of(files)
+    let format: InputFormat = config.input_format
+    let compiled: Compiled = compile_with_format(inputs, format, true)
+    let manifest: str = manifest_json(compiled.pages, "content")
+    let artifacts: Vec<EmbedArtifact> = []
+    if compiled.diagnostics.is_empty() {
+        artifacts.push(EmbedArtifact { path: "manifest.json", media_type: "application/json", bytes: manifest.clone() })
+        artifacts.push(EmbedArtifact { path: "graph.json", media_type: "application/json", bytes: graph_json(compiled.pages, compiled.edges).clone() })
+        artifacts.push(EmbedArtifact { path: "build-report.json", media_type: "application/json", bytes: build_report_json(true, "content", "dist", compiled).clone() })
+        artifacts.push(EmbedArtifact { path: "completion.json", media_type: "application/json", bytes: completion_json(compiled.pages).clone() })
+    }
+    let ok: bool = compiled.diagnostics.is_empty()
+    EmbedResult {
+        ok: ok,
+        diagnostics: compiled.diagnostics,
+        artifacts: artifacts,
+        manifest_json: manifest,
+        compiler_id: COMPILER_ID,
+        schema_version: SCHEMA_VERSION,
+    }
+}
+
+pub fn memory_source_provider(paths: Vec<str>, texts: Vec<str>) -> Vec<SourceInput> {
+    let out: Vec<SourceInput> = []
+    let n: u64 = if paths.len() < texts.len() { paths.len() } else { texts.len() }
+    let i: u64 = 0
+    while i < n {
+        out.push(SourceInput { path: paths[i].clone(), text: .Some(texts[i].clone()), root: "content" })
+        i += 1
+    }
+    out
+}
+
+pub fn memory_artifact_sink(result: EmbedResult) -> Vec<EmbedArtifact> {
+    result.artifacts.clone()
+}

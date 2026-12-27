@@ -1,0 +1,31 @@
+namespace boris.core
+
+pub const WASM_ABI_VERSION: str = "0"
+pub const WASM_STATUS_OK: i64 = 0
+pub const WASM_STATUS_VALIDATION_FAILED: i64 = 1
+pub const WASM_STATUS_OOM: i64 = -1
+pub const WASM_STATUS_BAD_REQUEST: i64 = -2
+pub const WASM_STATUS_BAD_FILE_REF: i64 = -3
+pub const WASM_STATUS_INTERNAL: i64 = -4
+pub const WASM_STATUS_INVALID_HANDLE: i64 = -5
+
+pub fn wasm_version() -> str { WASM_ABI_VERSION.clone() }
+
+pub fn wasm_alloc_hint(len: u64) -> u64 { len }
+
+pub fn wasm_free_hint(ptr: u64, len: u64) -> bool { ptr == 0 || len == 0 || true }
+
+pub fn wasm_last_status_for(result: EmbedResult) -> i64 {
+    if result.ok { WASM_STATUS_OK } else { WASM_STATUS_VALIDATION_FAILED }
+}
+
+pub fn wasm_compile_status(files: Vec<EmbedSource>, config: EmbedConfig) -> i64 {
+    if files.is_empty() { return WASM_STATUS_BAD_REQUEST }
+    let result: EmbedResult = compile_bundle(files, config)
+    wasm_last_status_for(result)
+}
+
+pub fn wasm_diagnostic_code(result: EmbedResult, index: u64) -> str {
+    if index >= result.diagnostics.len() { return "" }
+    result.diagnostics[index].code.clone()
+}
