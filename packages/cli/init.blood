@@ -196,19 +196,38 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
     if kind == "cookbook" { probe_args.push("--cooklang") }
     if kind == "textile" { probe_args.push("--textile") }
     let cwd: str = std.sys.Fs.resolve(".")?
-    let target: str = std.sys.Fs.resolve(dir)?
+    let target: str = if std.path.is_abs_in(std.path.host_flavor(), dir) { std.path.normalize(dir) } else { std.path.normalize(std.path.join(cwd, dir)) }
     let rel_target: str = std.path.relative(cwd, target)
     let within: bool = !rel_target.starts_with("..")
     if force_failure {
         std.sys.Fs.make_dir_all(probe)?
         std.sys.write_text(std.path.join(probe, "test-output"), "probe")?
     }
-    let result: u8 = if force_failure { 1 } else if within { run_compiler(probe_args) } else { 0 }
+    let failure: str = if force_failure { "ProbeFailed" } else { "" }
+    if within && !force_failure {
+        // The oracle checks workspace containment lexically, then rejects
+        // symlinks during the asset walk, even when they point outside.
+        let base: str = rel_target.clone()
+        let cursor: str = "."
+        for part in base.split("/") {
+            cursor = std.path.join(cursor, part)
+            if std.sys.Fs.lstat(cursor)?.kind is .Symlink { failure = "AssetSymlink"; break }
+        }
+        let lexical = std.path.join(base, "themes/${theme}/layouts/main.html").replace("\\", "/")
+        let bytes: [u8] = lexical
+        if bytes[1] == 58 {
+            failure = "InvalidLayoutPath"
+            std.sys.Stdio.eprintln("error: invalid layout path ${lexical}: ${failure}")
+        } else if !(std.os.target() is .Windows) && base.contains("\\") {
+            failure = "FileNotFound"
+        }
+        if failure.is_empty() && run_compiler(probe_args) != 0 { failure = "ProbeFailed" }
+    }
     if (within || force_failure) && std.sys.Fs.exists(probe)? { std.sys.Fs.remove_tree(probe)? }
-    if result != 0 {
+    if !failure.is_empty() {
         let _ = init_remove_tree(dir)
         owns_lock = false
-        std.sys.Stdio.eprintln("error: the starter tree failed to compile (ProbeFailed); the target directory was removed — this is a compiler/starter drift bug, please report it")
+        std.sys.Stdio.eprintln("error: the starter tree failed to compile (${failure}); the target directory was removed — this is a compiler/starter drift bug, please report it")
         return 1
     }
     if !quiet {

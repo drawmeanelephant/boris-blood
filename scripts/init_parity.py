@@ -2,6 +2,8 @@
 """Compare init behavior in disposable workspaces against a Zig oracle."""
 import argparse
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -23,6 +25,64 @@ def compare(left, right, label):
             raise AssertionError(f'{label}: {field} differs: {getattr(left, field)!r} vs {getattr(right, field)!r}')
 
 
+def compare_profiles(zig, blood, cwd, report, kind):
+    # Reuse the same absolute path so diagnostics are compared byte for byte.
+    site = cwd / 'site'
+    starter = tree(site)
+    commands = [shlex.split(line) for line in report.decode().splitlines()
+                if line.strip().startswith(('boris build --profile ', 'boris validate --profile '))]
+    if [cmd[1] for cmd in commands] != ['build', 'validate']:
+        raise AssertionError(f'{kind}: missing next steps')
+    outputs = []
+    for binary in (zig, blood):
+        runs = []
+        for argv in commands:
+            before = tree(site)
+            result = subprocess.run(argv, executable=str(binary), cwd=cwd, capture_output=True, timeout=60)
+            if result.returncode:
+                raise AssertionError(f'{kind}: {argv} failed: {result.stderr!r}')
+            if argv[1] == 'validate' and tree(site) != before:
+                raise AssertionError(f'{kind}: validation changed the site')
+            runs.append(result)
+        dist = tree(site / 'dist')
+        if 'index.html' not in dist:
+            raise AssertionError(f'{kind}: missing output')
+        outputs.append((runs, dist))
+        shutil.rmtree(site / 'dist')
+        if tree(site) != starter:
+            raise AssertionError(f'{kind}: modified starter')
+    for left, right in zip(outputs[0][0], outputs[1][0]):
+        compare(left, right, f'{kind} {left.args}')
+    left, right = (output[1] for output in outputs)
+    different = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
+    if different:
+        raise AssertionError(f'{kind}: dist differs: {different}')
+    print(f'{kind}: advertised build and validate match ({len(left)} output files)')
+
+
+def compare_probe_failures(zig, blood, root):
+    for case, target, error in [('inside', 'alias/site', 'AssetSymlink'),
+                                ('outside', 'alias/site', 'AssetSymlink'),
+                                ('drive', 'a:b', 'InvalidLayoutPath'),
+                                ('backslash', r'bad\name', 'FileNotFound')]:
+        results = []
+        for n, binary in enumerate((zig, blood)):
+            cwd = root / f'probe-{case}-{n}' / 'cwd'
+            cwd.mkdir(parents=True)
+            parent = (cwd.parent if case == 'outside' else cwd) / 'real'
+            parent.mkdir()
+            (parent / 'marker').write_bytes(b'keep')
+            (cwd / 'alias').symlink_to(parent, target_is_directory=True)
+            result = command(binary, cwd, target, '--quiet')
+            results.append(result)
+            if result.returncode != 1 or f'({error})'.encode() not in result.stderr:
+                raise AssertionError(f'{case}: unexpected probe result {result.stderr!r}')
+            if (cwd / target).exists() or tree(parent) != {'marker': b'keep'} or not (cwd / 'alias').is_symlink():
+                raise AssertionError(f'{case}: incomplete rollback or damaged parent')
+        compare(*results, f'probe {case}')
+    print('symlinked parents and layout probe failures match')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('zig', type=Path)
@@ -34,6 +94,7 @@ def main():
             raise SystemExit(f'not a binary file: {binary}')
     with tempfile.TemporaryDirectory(prefix='boris-init-parity-') as tmp:
         root = Path(tmp)
+        compare_probe_failures(zig, blood, root)
         docs_tree = None
         for kind, count in zip(TYPES, COUNTS):
             for quiet in (False, True):
@@ -51,6 +112,8 @@ def main():
                 different = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
                 if different or any('.boris-init-probe' in k for k in left.keys() | right.keys()):
                     raise AssertionError(f'{kind}: mismatching or leftover probe files: {different}')
+                if not quiet:
+                    compare_profiles(zig, blood, dirs[1], results[1].stderr, kind)
                 if kind == 'docs':
                     docs_tree = left
             print(f'{kind}: quiet and verified runs match ({len(left)} files)')
