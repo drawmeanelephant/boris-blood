@@ -135,6 +135,20 @@ test "memory scan failures preserve supplied path order" {
     assert reverse.diagnostics[0].code == "EINVALIDPATH"
 }
 
+test "memory compilation rejects source over the parser byte bound" {
+    let over = std.text.repeat("a", MAX_SOURCE_BYTES + 1)
+    let result = compile_bundle([EmbedSource { path: "index.md", text: over }], EmbedConfig {})
+    assert !result.ok
+    assert result.diagnostics.len() == 1
+    assert result.diagnostics[0].code == "EFRONTMATTER"
+    assert result.diagnostics[0].message == "source exceeds maximum accepted size"
+    assert result.diagnostics[0].hint == "Reduce the file below the maximum source size"
+    assert result.manifest_json.is_empty()
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
+    assert result.artifacts[0].bytes == OVER_SOURCE_REPORT
+}
+
 test "accepted bundle paths with invalid page IDs publish a failed report" {
     for path in ["bad name.md", "./C:/test.md"] {
         let result = compile_bundle([EmbedSource { path: path.clone(), text: "Hello" }], EmbedConfig {})
@@ -168,6 +182,31 @@ const TEXTILE_REPORT: str = """
 }
 
 """
+const OVER_SOURCE_REPORT: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "ok": false,
+  "contentRoot": "",
+  "outDir": "",
+  "pageCount": 0,
+  "errorCount": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "code": "EFRONTMATTER",
+      "message": "source exceeds maximum accepted size",
+      "remediation": "Reduce the file below the maximum source size",
+      "sourcePath": "index.md",
+      "line": 1,
+      "column": 1,
+      "id": null
+    }
+  ]
+}
+
+"""
+
 const BAD_PAGE_REPORT: str = """
 {
   "schemaVersion": "0.2.0",

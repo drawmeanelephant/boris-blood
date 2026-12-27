@@ -230,7 +230,7 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
             continue
         }
         let derived_id: str = strip_page_ext(source_path)
-        if !validate_entity_id(derived_id) || (provider == .Memory && has_drive_prefix(source_path)) {
+        if !validate_entity_id(derived_id) || has_drive_prefix(source_path) {
             let msg: str = "${source_path}: not a valid page path"
             let diag: Diagnostic = Diagnostic {
                 code: "EINVALIDPATH", path: "",

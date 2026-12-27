@@ -89,6 +89,12 @@ test "invalid utf8 is a parse failure diagnostic" {
     assert c.parse_failed
 }
 
+test "drive-prefixed source path is an invalid page path" {
+    let c = compile([inp("content/C:test.md", "---\ntitle: X\n---\nBody\n")])
+    assert diags_of(c) == "error: EINVALIDPATH: C:test.md: not a valid page path [Rename the file; page paths cannot contain spaces, '..', or absolute segments]"
+    assert c.invalid_path == .Some("content/C:test.md")
+}
+
 test "space in filename is an invalid page path" {
     let c = compile([inp("content/my page.md", "# Hi\n")])
     assert diags_of(c) == "error: EINVALIDPATH: my page.md: not a valid page path [Rename the file; page paths cannot contain spaces, '..', or absolute segments]"

@@ -4,6 +4,7 @@
 /// (scalar value parsed before duplicate-key checks on scalar keys).
 namespace boris.core
 
+pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024
 pub const MAX_TITLE_BYTES: u64 = 512
 pub const MAX_SUMMARY_BYTES: u64 = 1024
 pub const MAX_SERVINGS_BYTES: u64 = 64
@@ -339,6 +340,10 @@ fn unclosed_diag(path: str) -> Diagnostic {
 }
 
 pub fn parse_frontmatter(path: str, src: str) -> Outcome {
+    if src.len() > MAX_SOURCE_BYTES {
+        return .Err(make_diag(path, "EFRONTMATTER", 1, 1,
+            "source exceeds maximum accepted size", "Reduce the file below the maximum source size"))
+    }
     let lines = phys_lines(src)
     let view: [PhysLine] = lines.view_of()
     if src.is_empty() || view.len() == 0 { return .Ok(empty_frontmatter(src)) }
