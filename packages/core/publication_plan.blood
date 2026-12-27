@@ -1052,6 +1052,10 @@ fn render_plan(plan: PublicationPlan) -> str {
 }
 
 pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_override: Option<str>) -> Result<str, str> {
+    parse_publication_plan_with_format(src, input_override, html_dir_override, .None)
+}
+
+pub fn parse_publication_plan_with_format(src: [u8], input_override: Option<str>, html_dir_override: Option<str>, format_override: Option<InputFormat>) -> Result<str, str> {
     let root: std.json.Cursor = std.json.Cursor.new(src)
     let skipped: Result<(), str> = try { root.skip_value()?; .Ok(()) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
     match skipped {
@@ -1087,12 +1091,16 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
         .Err(e) => return .Err(e),
     }
     if !valid_plan_path(input.clone()) { return .Err("InvalidPath") }
-    let input_format: str = match opt_str_field(root, "input_format", "the profile root") {
+    let profile_format: str = match opt_str_field(root, "input_format", "the profile root") {
         .Ok(.Some(v)) => v,
         .Ok(.None) => "markdown",
         .Err(e) => return .Err(e),
     }
-    if input_format != "markdown" && input_format != "textile" && input_format != "cook" { return .Err("InvalidInputFormat") }
+    if parse_input_format(profile_format).is_none() { return .Err("InvalidInputFormat") }
+    let input_format = match format_override {
+        .Some(f) => input_format_name(f),
+        .None => profile_format,
+    }
     let site: Option<PlanSite> = .None
     match cursor_field(root, "site") {
         .Some(sc) => match parse_site(sc) {

@@ -41,6 +41,9 @@ pub struct Page {
     pub body_offset: u64
     pub body: str
     pub body_line_base: u64
+    pub recipe: CookRecipe
+    pub servings_count: u64
+    pub servings_raw: Option<str>
 }
 
 pub fn page_is_satellite(p: Page) -> bool { p.parent.is_some() }
@@ -49,6 +52,7 @@ pub struct Compiled {
     pub pages: Vec<Page>
     pub edges: Vec<Edge>
     pub diagnostics: Vec<Diagnostic>
+    pub warnings: Vec<Diagnostic> = []
     pub sources: Vec<SourceInput>
     pub parse_failed: bool
     pub discovered_count: u64
@@ -220,6 +224,7 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
             derived_id: derived_id, text: inp.text.clone(),
         })
     }
+    // Zig scanner.probeForeignFamily chooses by family, independent of traversal order.
     let priority: Vec<InputFormat> = [.Cook, .Textile, .Markdown]
     for offender in priority.view_of() {
         if !foreign.contains(offender) { continue }
@@ -233,6 +238,7 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
     discovered.sort_by(|a: Discovered, b: Discovered| -> Ordering { cmp_str(a.source_path, b.source_path) })
     let pages: Vec<Page> = []
     let diagnostics: Vec<Diagnostic> = []
+    let warnings: Vec<Diagnostic> = []
     let parse_failed: bool = false
     let parsed_count: u64 = 0
     let claimed_ids: Vec<str> = []
@@ -258,8 +264,38 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
         parsed_count += 1
         let body_offset: u64 = text.len() - fm.body.len()
         let body_line_base: u64 = line_base_before(text, body_offset)
+        // Offsets refer to authored bytes. Only the downstream body changes.
+        let recipe = empty_recipe()
+        let body: str = match format {
+            .Markdown => fm.body.clone(),
+            .Textile => match textile_to_markdown(fm.body) {
+                .Ok(md) => md,
+                .Err(d) => {
+                    diagnostics.push(make_diag(disc.source_path, ETEXTILE, body_line_base + d.line, d.col,
+                        d.message, "Use only the bounded Textile compatibility subset"))
+                    ""
+                },
+            },
+            .Cook => match cooklang_to_markdown(fm.body) {
+                .Ok(adapted) => {
+                    for w in adapted.warnings.view_of() {
+                        let warning = make_diag(disc.source_path, ECOOKLANG, body_line_base + w.line, w.col,
+                            w.message, "Fix or remove the malformed Cooklang syntax")
+                        warning.is_warning = true
+                        warnings.push(warning)
+                    }
+                    recipe = adapted.recipe
+                    adapted.markdown
+                },
+                .Err(d) => {
+                    diagnostics.push(make_diag(disc.source_path, ECOOKLANG, body_line_base + d.line, d.col,
+                        d.message, "Use only the bounded Cooklang subset"))
+                    ""
+                },
+            },
+        }
         if check_components {
-            for found in scan_components(fm.body, disc.source_path, body_line_base).diagnostics.view_of() {
+            for found in scan_components(body, disc.source_path, body_line_base).diagnostics.view_of() {
                 diagnostics.push(found.clone())
             }
         }
@@ -290,7 +326,8 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
             parent_line: fm.parent_line, title: fm.title.clone(),
             status: fm.status, published_at: fm.published_at.clone(), tags: fm.tags.clone(),
             relations: fm.relations.clone(), relations_line: fm.relations_line,
-            body_offset: body_offset, body: fm.body.clone(), body_line_base: body_line_base,
+            body_offset: body_offset, body: body, body_line_base: body_line_base,
+            recipe: recipe, servings_count: fm.servings_count, servings_raw: fm.servings_raw.clone(),
         })
     }
 
@@ -351,8 +388,17 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
         diagnostics = resolved.diagnostics
     }
     Compiled {
-        pages: pages, edges: edges, diagnostics: diagnostics, sources: copy_sources(sorted),
+        pages: pages, edges: edges, diagnostics: diagnostics, warnings: warnings, sources: copy_sources(sorted),
         parse_failed: parse_failed, discovered_count: discovered.len(), parsed_count: parsed_count,
         invalid_path: .None, foreign: .None,
     }
+}
+
+pub fn diagnostic_records(compiled: Compiled) -> Vec<Diagnostic> {
+    let records = compiled.diagnostics.clone()
+    for warning in compiled.warnings.view_of() { records.push(warning.clone()) }
+    if !compiled.warnings.is_empty() {
+        records.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+    }
+    records
 }

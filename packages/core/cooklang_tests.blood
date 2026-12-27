@@ -1,0 +1,106 @@
+namespace boris.core
+
+// Exact body slices from docs/contracts/fixtures/cooklang-compatibility
+// at Boris b19bccc3. Markdown captured from cooklang_seam.toMarkdown.
+
+const CARBONARA_BODY: str = "\n-- A worked example of every construct the adapter accepts.\n\n= Preparation\n\nBring a #large pot{} of salted water to the boil and add @spaghetti{400%g}.\n\nBeat @eggs{3} with @pecorino{60%g} and @black pepper{} in a #bowl.\n\n== Cooking ==\n\nFry @guanciale{150%g}(cut into strips) in a #frying pan{} for ~{5%minutes}.\n\nCook the pasta for ~pasta{9%minutes}, then drain it, [- keep a cup of water -]\nreserving @pasta water{1%cup}.\n\nCombine everything off the heat so the egg thickens without scrambling.\\\nServe immediately with @./sauces/pepper-oil{1%tbsp}.\n\n> Off the heat is the whole trick: carbonara is emulsified, never cooked.\n"
+
+test "Cooklang content/carbonara.cook" {
+    let body = CARBONARA_BODY
+    let expected = "## Ingredients\n\n- spaghetti — 400 g\n- eggs — 3\n- pecorino — 60 g\n- black pepper\n- guanciale — 150 g (cut into strips)\n- pasta water — 1 cup\n- [[sauces/pepper-oil]] — 1 tbsp\n\n## Cookware\n\n- large pot\n- bowl\n- frying pan\n\n## Method\n\n### Preparation\n\n1. Bring a large pot of salted water to the boil and add spaghetti.\n\n2. Beat eggs with pecorino and black pepper in a bowl.\n\n### Cooking\n\n1. Fry guanciale in a frying pan for 5 minutes.\n\n2. Cook the pasta for 9 minutes, then drain it,  reserving pasta water.\n\n3. Combine everything off the heat so the egg thickens without scrambling.\\\nServe immediately with pepper\\-oil.\n\n> Off the heat is the whole trick: carbonara is emulsified, never cooked.\n\n"
+    match cooklang_to_markdown(body) {
+        .Err(_) => { assert false },
+        .Ok(result) => {
+            assert result.markdown == expected
+            assert result.warnings.is_empty()
+            assert result.recipe.ingredients.len() == 7
+            assert result.recipe.ingredients[4].preparation == "cut into strips"
+            assert result.recipe.ingredients[6].recipe_ref == "sauces/pepper-oil"
+            assert result.recipe.ingredients[6].name == "pepper-oil"
+            assert result.recipe.cookware.len() == 3
+            assert result.recipe.timers.len() == 2
+            assert result.recipe.timers[0].name == ""
+            assert result.recipe.timers[1].name == "pasta"
+        },
+    }
+}
+
+const RECIPES_INDEX_BODY: str = "\nPick a recipe from the collection.\n"
+
+test "Cooklang content/index.cook" {
+    let body = RECIPES_INDEX_BODY
+    let expected = "## Method\n\n1. Pick a recipe from the collection.\n\n"
+    match cooklang_to_markdown(body) {
+        .Err(_) => { assert false },
+        .Ok(result) => {
+            assert result.markdown == expected
+            assert result.warnings.is_empty()
+            assert result.recipe.ingredients.is_empty()
+            assert result.recipe.cookware.is_empty()
+            assert result.recipe.timers.is_empty()
+        },
+    }
+}
+
+const PEPPER_OIL_BODY: str = "\nWarm @olive oil{100%ml} with @black peppercorns{2%tbsp} in a #small pan{} for\n~{10%minutes}, then strain.\n"
+
+test "Cooklang content/sauces/pepper-oil.cook" {
+    let body = PEPPER_OIL_BODY
+    let expected = "## Ingredients\n\n- olive oil — 100 ml\n- black peppercorns — 2 tbsp\n\n## Cookware\n\n- small pan\n\n## Method\n\n1. Warm olive oil with black peppercorns in a small pan for 10 minutes, then strain.\n\n"
+    match cooklang_to_markdown(body) {
+        .Err(_) => { assert false },
+        .Ok(result) => {
+            assert result.markdown == expected
+            assert result.warnings.is_empty()
+            assert result.recipe.ingredients.len() == 2
+            assert result.recipe.ingredients[0].quantity.amount == "100"
+            assert result.recipe.ingredients[1].quantity.unit == "tbsp"
+            assert result.recipe.cookware.len() == 1
+            assert result.recipe.timers.len() == 1
+            assert result.recipe.timers[0].quantity.amount == "10"
+        },
+    }
+}
+
+test "Cooklang invalid/content/traversal.cook" {
+    let body = "\nPour over with @../sauces/pepper-oil{1%tbsp}.\n"
+    match cooklang_to_markdown(body) {
+        .Ok(_) => { assert false },
+        .Err(d) => {
+            assert d.line == 2
+            assert d.col == 16
+            assert d.message == "Cooklang recipe reference is not a valid page id: use `./` plus a content-root-relative path without traversal, whitespace, or `|`, `[`, `]`, `#`, `?`, `%`"
+        },
+    }
+}
+
+test "Cooklang keeps the original source offset and emits both graph facets" {
+    let c = compile_with_format([
+        inp("content/carbonara.cook", "---\nid: carbonara\ntitle: Spaghetti Carbonara\nparent: index\ntags: [pasta, quick]\nrelations: [pairs_with=sauces/pepper-oil]\nservings: 2\n---\n${CARBONARA_BODY}"),
+        inp("content/index.cook", "---\nid: index\ntitle: Recipes\n---\n${RECIPES_INDEX_BODY}"),
+        inp("content/sauces/pepper-oil.cook", "---\nid: sauces/pepper-oil\ntitle: Pepper Oil\nparent: index\n---\n${PEPPER_OIL_BODY}"),
+    ], .Cook, true)
+    assert diags_of(c) == ""
+    assert c.warnings.is_empty()
+    assert ids_of(c) == "carbonara,index,sauces/pepper-oil"
+    let page = c.pages[0]
+    assert page.body_offset == 138
+    assert page.servings_count == 2
+    assert page.servings_raw == .Some("2")
+    assert page.body.starts_with("## Ingredients")
+    assert !page.body.contains("servings:")
+    assert page.recipe.ingredients[6].recipe_ref == "sauces/pepper-oil"
+    assert c.edges.len() == 3
+    assert c.edges[1].kind == "reference"
+    assert c.edges[1].to.value == "sauces/pepper-oil"
+    let graph = graph_json(c.pages, c.edges)
+    assert graph.contains("\"schemaVersion\": \"0.4.0\"")
+    assert graph.contains("\"recipe\": null")
+    assert graph.contains("\"kind\": \"pairs_with\"")
+    assert graph.contains("\"recipeRef\": \"sauces/pepper-oil\"")
+    let expanded = expand_page(page, c.sources)
+    let plan = plan_wiki(expanded, c.sources)
+    assert plan.diagnostics.is_empty()
+    assert plan.links.len() == 1
+    assert plan.links[0].target == "sauces/pepper-oil"
+}
