@@ -1,0 +1,72 @@
+namespace boris.core
+
+priv fn write_scale_item(mut b: std.bytes.Bytes, name: str, amount: ScaledAmount, unit: str) {
+    b.push_str("    { \"name\": ")
+    w_q(mut b, name)
+    b.push_str(", \"quantity\": { \"amount\": { \"class\": ")
+    w_q(mut b, quantity_class_name(amount.klass))
+    b.push_str(", \"original\": ")
+    w_q(mut b, amount.original)
+    b.push_str(", \"scaled\": ")
+    w_q(mut b, amount.scaled)
+    b.push_str(" }, \"unit\": ")
+    w_q(mut b, unit)
+    b.push_str(" }")
+}
+
+priv fn close_scale_item(mut b: std.bytes.Bytes, last: bool) {
+    b.push_str(if last { " }\n" } else { " },\n" })
+}
+
+pub fn recipe_scale_json(page: Page, factor: Factor, target: Option<u64>, vcs_revision: str) -> Result<str, ScaleErrorKind> {
+    if factor.num == 0 || factor.den == 0 { return .Err(.InvalidFactor) }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\n  \"format\": \"boris-recipe-scale\",\n  \"schemaVersion\": \"0.2.0\",\n  \"compiler\": ")
+    w_q(mut b, RECIPE_COMPILER_ID)
+    b.push_str(",\n  \"vcsRevision\": ")
+    w_q(mut b, vcs_revision)
+    b.push_str(",\n  \"factor\": { \"num\": ")
+    b.push_u64(factor.num)
+    b.push_str(", \"den\": ")
+    b.push_u64(factor.den)
+    b.push_str(" },\n")
+    if target is .Some(count) {
+        b.push_str("  \"servings\": { \"current\": ")
+        b.push_u64(if page.servings_count == 0 { 1 } else { page.servings_count })
+        b.push_str(", \"target\": ")
+        b.push_u64(count)
+        b.push_str(", \"authored\": ")
+        w_opt(mut b, page.servings_raw)
+        b.push_str(" },\n")
+    }
+    b.push_str("  \"page\": ")
+    w_q(mut b, page.id)
+    b.push_str(",\n  \"ingredients\": [\n")
+    for i in 0..page.recipe.ingredients.len() {
+        let item = page.recipe.ingredients[i]
+        let amount = scale_amount(item.quantity.amount, factor)?
+        write_scale_item(mut b, item.name, amount, item.quantity.unit)
+        b.push_str(", \"preparation\": ")
+        w_q(mut b, item.preparation)
+        b.push_str(", \"recipeRef\": ")
+        if item.recipe_ref.is_empty() { b.push_str("null") }
+        else { w_q(mut b, item.recipe_ref) }
+        close_scale_item(mut b, i + 1 == page.recipe.ingredients.len())
+    }
+    b.push_str("  ],\n  \"cookware\": [\n")
+    for i in 0..page.recipe.cookware.len() {
+        let item = page.recipe.cookware[i]
+        let amount = scale_amount(item.quantity.amount, factor)?
+        write_scale_item(mut b, item.name, amount, item.quantity.unit)
+        close_scale_item(mut b, i + 1 == page.recipe.cookware.len())
+    }
+    b.push_str("  ],\n  \"timers\": [\n")
+    for i in 0..page.recipe.timers.len() {
+        let item = page.recipe.timers[i]
+        write_scale_item(mut b, item.name, scale_timer_amount(item.quantity.amount), item.quantity.unit)
+        b.push_str(", \"scaling\": \"locked\"")
+        close_scale_item(mut b, i + 1 == page.recipe.timers.len())
+    }
+    b.push_str("  ]\n}\n")
+    .Ok(finish(mut b))
+}
