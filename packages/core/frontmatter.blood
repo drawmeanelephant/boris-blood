@@ -38,6 +38,7 @@ pub fn status_name(s: Status) -> str {
 }
 
 pub struct Diagnostic {
+    pub is_warning: bool = false
     pub code: str
     pub path: str
     pub line: u64
@@ -60,8 +61,9 @@ pub fn with_page(move d: Diagnostic, id: str) -> Diagnostic {
 }
 
 pub fn render_diag(d: Diagnostic) -> str {
-    if d.line == 0 { return "error: ${d.code}: ${d.message} [${d.hint}]" }
-    "error: ${d.code}: ${d.path}:${d.line}:${d.col}: ${d.message} [${d.hint}]"
+    let severity = if d.is_warning { "warning" } else { "error" }
+    if d.line == 0 { return "${severity}: ${d.code}: ${d.message} [${d.hint}]" }
+    "${severity}: ${d.code}: ${d.path}:${d.line}:${d.col}: ${d.message} [${d.hint}]"
 }
 
 pub struct Relation {
@@ -322,6 +324,7 @@ fn parse_servings_count(value: str) -> Option<u64> {
         std.Malformed { .. } => return .None,
         std.Overflow { .. } => return .None,
     }
+    if count > 4294967295 { return .None }
     .Some(count)
 }
 

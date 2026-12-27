@@ -1,9 +1,5 @@
 namespace boris.core
 
-// Recipe scaling scaffold (#25 / #554).
-// Oracle: ~/dev/boris/src/recipe_scale.zig
-// Scaling does not rewrite inputs; envelope output only.
-
 pub const RECIPE_SCALE_IDENTITY: str = "boris-recipe-scale-v1"
 
 @derive(Copy, Eq)
@@ -21,6 +17,7 @@ pub fn quantity_class_name(c: QuantityClass) -> str {
     }
 }
 
+@derive(Copy, Eq)
 pub struct Factor {
     pub num: u64
     pub den: u64
@@ -32,51 +29,203 @@ pub struct ScaledAmount {
     pub scaled: str
 }
 
+@derive(Copy, Eq)
 pub enum ScaleErrorKind {
     InvalidFactor
     AmountOverflow
 }
 
-/// Stub classify: mirrors recipe_scale.zig classify() closed forms.
-/// TODO(#25): port exact Oliver classifyQuantity table (scalable:
-/// integer, fraction, spaced mixed, decimal; fixed: range, words,
-/// bad fraction, leading-zero, etc.)
-pub fn classify(amount: str) -> QuantityClass {
-    let t: str = amount.trim()
-    if t.is_empty() { return .Empty }
-    // Minimal heuristic until rational port lands.
-    // TODO: replace with verbatim port of Zig classify + scaleAmount rational.
-    .Fixed
+// Lexical acceptance is separate from representability. Oliver classifies a
+// long decimal as scalable even if its exact value must later be copied.
+priv enum ScaleForm {
+    Empty
+    Fixed
+    Fraction { whole: u64, num: u64, den: u64 }
+    Decimal { whole: u64, digits: str }
 }
 
-pub fn parse_servings_target(text: str) -> Result<u64, str> {
-    if text.is_empty() { return .Err("InvalidFactor") }
-    let bytes: [u8] = text
-    if bytes[0] < 49 || bytes[0] > 57 { return .Err("InvalidFactor") }
-    for b in bytes {
-        if b < 48 || b > 57 { return .Err("InvalidFactor") }
+priv fn scale_space(c: u8) -> bool { c == 32 || c == 9 }
+
+priv fn scale_trim(s: str) -> str {
+    let bs: [u8] = s
+    let start: u64 = 0
+    let end: u64 = bs.len()
+    while start < end && scale_space(bs[start]) { start += 1 }
+    while end > start && scale_space(bs[end - 1]) { end -= 1 }
+    s[start..end].clone()
+}
+
+priv fn scale_digits(s: str) -> Option<u64> {
+    if s.is_empty() || digit_run_end(s, 0) != s.len() { return .None }
+    try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
     }
-    // TODO: parse u64 with overflow check
-    .Ok(1)
 }
 
-pub fn factor_from_servings(current: u64, target: u64) -> Result<Factor, str> {
-    if current == 0 || target == 0 { return .Err("InvalidFactor") }
-    // TODO: gcd reduce matching Zig gcd impl
-    .Ok(Factor { num: target, den: current })
+priv fn scale_integer(s: str) -> Option<u64> {
+    if s.len() > 1 && s.starts_with("0") { return .None }
+    scale_digits(s)
 }
 
-pub fn parse_factor(text: str) -> Result<Factor, str> {
-    // TODO: port Oliver parseFactor rational classification
-    .Err("InvalidFactor")
+// Oliver cooklang.zig:1133–1218. A plain fraction may be improper. A
+// whitespace-separated mixed number must have a proper fraction.
+priv fn scale_form(amount: str) -> ScaleForm {
+    let s = scale_trim(amount)
+    if s.is_empty() { return .Empty }
+    let end = digit_run_end(s, 0)
+    let .Some(first) = scale_integer(s[0..end]) else { return .Fixed }
+    if end == s.len() { return .Fraction { whole: 0, num: first, den: 1 } }
+    let bs: [u8] = s
+    if bs[end] == 46 {
+        if end + 1 == bs.len() || digit_run_end(bs, end + 1) != bs.len() { return .Fixed }
+        return .Decimal { whole: first, digits: s[end + 1..s.len()].clone() }
+    }
+    let i = end
+    while i < bs.len() && scale_space(bs[i]) { i += 1 }
+    let mixed = i > end && i < bs.len() && bs[i] != 47
+    let num = first
+    if mixed {
+        let next = digit_run_end(bs, i)
+        let .Some(part) = scale_integer(s[i..next]) else { return .Fixed }
+        num = part
+        i = next
+        while i < bs.len() && scale_space(bs[i]) { i += 1 }
+    }
+    if i >= bs.len() || bs[i] != 47 { return .Fixed }
+    i += 1
+    while i < bs.len() && scale_space(bs[i]) { i += 1 }
+    let .Some(den) = scale_integer(s[i..s.len()]) else { return .Fixed }
+    if den == 0 || (mixed && num >= den) { return .Fixed }
+    .Fraction { whole: if mixed { first } else { 0 }, num, den }
 }
 
-pub fn scale_amount(amount: str, factor: Factor) -> ScaledAmount {
-    // TODO(#25): exact-rational rewrite via Oliver API; timers never scale.
-    ScaledAmount { klass: classify(amount), original: amount.clone(), scaled: amount.clone() }
+priv fn form_class(form: ScaleForm) -> QuantityClass {
+    match form {
+        .Empty => .Empty,
+        .Fixed => .Fixed,
+        _ => .Scalable,
+    }
+}
+
+pub fn classify(amount: str) -> QuantityClass {
+    form_class(scale_form(amount))
+}
+
+priv fn reduced_factor(num: u64, den: u64) -> Factor {
+    let a = num
+    let b = den
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    Factor { num: num / a, den: den / a }
+}
+
+pub fn parse_servings_target(text: str) -> Result<u64, ScaleErrorKind> {
+    let .Some(value) = scale_integer(text) else { return .Err(.InvalidFactor) }
+    if value == 0 || value > 4294967295 { return .Err(.InvalidFactor) }
+    .Ok(value)
+}
+
+pub fn factor_from_servings(current: u64, target: u64) -> Result<Factor, ScaleErrorKind> {
+    if current == 0 || target == 0 || current > 4294967295 || target > 4294967295 {
+        return .Err(.InvalidFactor)
+    }
+    .Ok(reduced_factor(target, current))
+}
+
+// Blood 0.0.24 stops at u64. Use stdlib exact arithmetic with the oracle's
+// u128 bounds checked before reduction (Oliver cooklang_scale.zig:127–154).
+priv struct ScaleRatio {
+    num: std.bigint.BigInt
+    den: std.bigint.BigInt
+}
+
+priv fn scale_big(n: u64) -> std.bigint.BigInt { std.bigint.BigInt.from_u64(n) }
+
+priv fn scale_reduce(num: std.bigint.BigInt, den: std.bigint.BigInt) -> Option<ScaleRatio> {
+    if den.is_zero() || num.bit_len() > 128 || den.bit_len() > 128 { return .None }
+    let a = num.clone()
+    let b = den.clone()
+    try {
+        while !b.is_zero() {
+            let rem = a.rem(b)?
+            a = move b
+            b = move rem
+        }
+        .Some(ScaleRatio { num: num.div(a)?, den: den.div(a)? })
+    } catch {
+        std.DivByZero { .. } => .None,
+    }
+}
+
+priv fn exact_ratio(form: ScaleForm) -> Option<ScaleRatio> {
+    match form {
+        .Fraction { whole, num, den } => {
+            if whole > (0xffffffffffffffffu64 - num) / den { return .None }
+            let factor = reduced_factor(whole * den + num, den)
+            .Some(ScaleRatio { num: scale_big(factor.num), den: scale_big(factor.den) })
+        },
+        .Decimal { whole, digits } => {
+            if digits.len() > 38 { return .None }
+            let tail = scale_digits(digits)?
+            let power = scale_big(10).pow(digits.len().to_u32())
+            scale_reduce(scale_big(whole).mul(power).add(scale_big(tail)), power)
+        },
+        _ => .None,
+    }
+}
+
+pub fn parse_factor(text: str) -> Result<Factor, ScaleErrorKind> {
+    let .Some(r) = exact_ratio(scale_form(text)) else { return .Err(.InvalidFactor) }
+    if r.num.is_zero() || r.num.bit_len() > 32 || r.den.bit_len() > 32 {
+        return .Err(.InvalidFactor)
+    }
+    .Ok(Factor { num: r.num.to_u64_wrapping(), den: r.den.to_u64_wrapping() })
+}
+
+// The smallest power of ten divisible by a reduced denominator gives
+// exactly the necessary decimal places. Oliver limits this to twelve.
+priv fn scale_decimal(r: ScaleRatio) -> Option<str> {
+    if r.den.bit_len() > 40 { return .None }
+    let den = r.den.to_u64_wrapping()
+    let power: u64 = 1
+    for places in 1..=12 {
+        power *= 10
+        if power % den != 0 { continue }
+        let scaled = r.num.mul(scale_big(power / den))
+        if scaled.bit_len() > 128 { return .None }
+        let text = scaled.to_str()
+        if text.len() > places {
+            let split = text.len() - places
+            return .Some("${text[0..split]}.${text[split..text.len()]}")
+        }
+        let zeros: str = "000000000000"
+        return .Some("0.${zeros[0..places - text.len()]}${text}")
+    }
+    .None
+}
+
+priv fn scale_exact(form: ScaleForm, factor: Factor) -> Option<str> {
+    let r = exact_ratio(form)?
+    let f = reduced_factor(factor.num, factor.den)
+    let product = scale_reduce(r.num.mul(scale_big(f.num)), r.den.mul(scale_big(f.den)))?
+    if product.den.bit_len() == 1 { return .Some(product.num.to_str()) }
+    if form is .Decimal { .. } {
+        if scale_decimal(product) is .Some(text) { return .Some(text) }
+    }
+    .Some("${product.num.to_str()}/${product.den.to_str()}")
+}
+
+pub fn scale_amount(amount: str, factor: Factor) -> Result<ScaledAmount, ScaleErrorKind> {
+    if factor.num == 0 || factor.den == 0 { return .Err(.InvalidFactor) }
+    let form = scale_form(amount)
+    let scaled = scale_exact(form, factor) ?? amount.clone()
+    .Ok(ScaledAmount { klass: form_class(form), original: amount.clone(), scaled })
 }
 
 pub fn scale_timer_amount(amount: str) -> ScaledAmount {
-    let k: QuantityClass = classify(amount)
-    ScaledAmount { klass: k, original: amount.clone(), scaled: amount.clone() }
+    ScaledAmount { klass: classify(amount), original: amount.clone(), scaled: amount.clone() }
 }

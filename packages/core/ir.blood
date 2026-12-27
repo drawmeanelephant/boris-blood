@@ -2,6 +2,8 @@ namespace boris.core
 
 pub const COMPILER_ID: str = "boris/2026.12.3"
 pub const SEMANTIC_COMPILER_ID: str = "boris/2026.12.3+semantic-relations"
+pub const RECIPE_COMPILER_ID: str = "boris/2026.12.3+cooklang"
+pub const RECIPE_SCHEMA_VERSION: str = "0.4.0"
 pub const BASE_SCHEMA_VERSION: str = "0.2.0"
 pub const SEMANTIC_SCHEMA_VERSION: str = "0.3.0"
 
@@ -100,11 +102,24 @@ fn has_semantic_relations(pages: Vec<Page>) -> bool {
     false
 }
 
+fn cook_recipe_empty(recipe: CookRecipe) -> bool {
+    recipe.ingredients.is_empty() && recipe.cookware.is_empty() && recipe.timers.is_empty()
+}
+
+fn has_recipes(pages: Vec<Page>) -> bool {
+    for page in pages.view_of() {
+        if !cook_recipe_empty(page.recipe) { return true }
+    }
+    false
+}
+
 fn schema_version(pages: Vec<Page>) -> str {
+    if has_recipes(pages) { return RECIPE_SCHEMA_VERSION }
     if has_semantic_relations(pages) { SEMANTIC_SCHEMA_VERSION } else { BASE_SCHEMA_VERSION }
 }
 
 fn compiler_id(pages: Vec<Page>) -> str {
+    if has_recipes(pages) { return RECIPE_COMPILER_ID }
     if has_semantic_relations(pages) { SEMANTIC_COMPILER_ID } else { COMPILER_ID }
 }
 
@@ -214,7 +229,50 @@ pub fn semantic_edges(pages: Vec<Page>) -> Vec<Edge> {
     edges
 }
 
+fn w_named_quantity(mut b: std.bytes.Bytes, index: u64, name: str, q: CookQuantity) {
+    if index > 0 { b.push_byte(44) }
+    b.push_str("\n          { \"name\": ")
+    w_q(mut b, name)
+    b.push_str(", \"quantity\": { \"amount\": ")
+    w_q(mut b, q.amount)
+    b.push_str(", \"unit\": ")
+    w_q(mut b, q.unit)
+    b.push_str(" }")
+}
+
+fn w_recipe(mut b: std.bytes.Bytes, recipe: CookRecipe) {
+    if cook_recipe_empty(recipe) {
+        b.push_str("null")
+        return
+    }
+    b.push_str("{\n        \"ingredients\": [")
+    for i in 0..recipe.ingredients.len() {
+        let item = recipe.ingredients[i]
+        w_named_quantity(mut b, i, item.name, item.quantity)
+        b.push_str(", \"preparation\": ")
+        w_q(mut b, item.preparation)
+        b.push_str(", \"recipeRef\": ")
+        if item.recipe_ref.is_empty() { b.push_str("null") }
+        else { w_q(mut b, item.recipe_ref) }
+        b.push_str(" }")
+    }
+    b.push_str("\n        ],\n        \"cookware\": [")
+    for i in 0..recipe.cookware.len() {
+        let item = recipe.cookware[i]
+        w_named_quantity(mut b, i, item.name, item.quantity)
+        b.push_str(" }")
+    }
+    b.push_str("\n        ],\n        \"timers\": [")
+    for i in 0..recipe.timers.len() {
+        let item = recipe.timers[i]
+        w_named_quantity(mut b, i, item.name, item.quantity)
+        b.push_str(" }")
+    }
+    b.push_str("\n        ]\n      }")
+}
+
 pub fn graph_json(pages: Vec<Page>, edges: Vec<Edge>) -> str {
+    let emit_recipes = has_recipes(pages)
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     w_lit(mut b, "{\n  \"schemaVersion\": ")
     w_q(mut b, schema_version(pages))
@@ -242,6 +300,10 @@ pub fn graph_json(pages: Vec<Page>, edges: Vec<Edge>) -> str {
         w_str_array(mut b, p.tags)
         w_lit(mut b, ",\n      \"bodyOffset\": ")
         w_num(mut b, p.body_offset)
+        if emit_recipes {
+            b.push_str(",\n      \"recipe\": ")
+            w_recipe(mut b, p.recipe)
+        }
         w_lit(mut b, "\n    }")
     }
     w_lit(mut b, "\n  ],\n  \"edges\": [")
@@ -323,14 +385,17 @@ pub fn build_report_json(ok: bool, content_root: str, out_dir: str, compiled: Co
     w_lit(mut b, ",\n  \"errorCount\": ")
     w_num(mut b, compiled.diagnostics.len())
     w_lit(mut b, ",\n  \"diagnostics\": [")
-    if compiled.diagnostics.is_empty() {
+    let records = diagnostic_records(compiled)
+    if records.is_empty() {
         w_lit(mut b, "]\n}\n")
         return finish(mut b)
     }
-    for i in 0..compiled.diagnostics.len() {
-        let d: Diagnostic = compiled.diagnostics[i]
+    for i in 0..records.len() {
+        let d: Diagnostic = records[i]
         if i > 0 { w_lit(mut b, ",") }
-        w_lit(mut b, "\n    {\n      \"severity\": \"error\",\n      \"code\": ")
+        w_lit(mut b, "\n    {\n      \"severity\": ")
+        w_q(mut b, if d.is_warning { "warning" } else { "error" })
+        w_lit(mut b, ",\n      \"code\": ")
         w_q(mut b, d.code)
         w_lit(mut b, ",\n      \"message\": ")
         w_q(mut b, d.message)

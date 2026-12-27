@@ -41,6 +41,9 @@ pub struct Page {
     pub body_offset: u64
     pub body: str
     pub body_line_base: u64
+    pub recipe: CookRecipe
+    pub servings_count: u64
+    pub servings_raw: Option<str>
 }
 
 pub fn page_is_satellite(p: Page) -> bool { p.parent.is_some() }
@@ -49,6 +52,7 @@ pub struct Compiled {
     pub pages: Vec<Page>
     pub edges: Vec<Edge>
     pub diagnostics: Vec<Diagnostic>
+    pub warnings: Vec<Diagnostic> = []
     pub sources: Vec<SourceInput>
     pub parse_failed: bool
     pub discovered_count: u64
@@ -96,18 +100,24 @@ fn has_assets_segment(source_path: str) -> bool {
     false
 }
 
-fn strip_page_ext(path: str) -> str {
-    if path.ends_with(".mdx") { return path[0..path.len() - 4].clone() }
-    if path.ends_with(".md") { return path[0..path.len() - 3].clone() }
-    path.clone()
-}
-
-fn kind_of(path: str) -> str {
-    if path.ends_with(".textile") { return "textile" }
-    if path.ends_with(".cook") { return "cook" }
-    if path.ends_with(".mdx") { return "mdx" }
-    if path.ends_with(".md") { return "md" }
-    ""
+fn mode_mismatch(selected: InputFormat, offender: InputFormat) -> Diagnostic {
+    let cook_message = "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode"
+    if offender == .Cook {
+        return make_diag("", ECOOKLANG, 0, 0, cook_message,
+            "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input")
+    }
+    if offender == .Textile {
+        return make_diag("", ETEXTILE, 0, 0,
+            "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode",
+            "Pass --textile for a .textile-only tree")
+    }
+    if selected == .Cook {
+        return make_diag("", ECOOKLANG, 0, 0, cook_message,
+            "Use a .cook-only tree with --cooklang, or drop --cooklang for Markdown input")
+    }
+    make_diag("", ETEXTILE, 0, 0,
+        "content root mixes Markdown and Textile page extensions, or uses the wrong explicit input mode",
+        "Use Markdown-only input by default, or pass --textile for a .textile-only tree")
 }
 
 fn find_page(pages: Vec<Page>, id: str) -> Option<u64> {
@@ -166,32 +176,34 @@ fn cycle_message(members: Vec<str>) -> str {
 /// Components are part of the IR contract, so IR and check runs report their
 /// errors with every other content error.
 pub fn compile(inputs: Vec<SourceInput>) -> Compiled {
-    compile_sources(inputs, true)
+    compile_with_format(inputs, .Markdown, true)
 }
 
 /// HTML runs report component errors when the page that holds them renders,
 /// after includes have been expanded.
 pub fn compile_for_html(inputs: Vec<SourceInput>) -> Compiled {
-    compile_sources(inputs, false)
+    compile_with_format(inputs, .Markdown, false)
 }
 
-fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled {
+pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_components: bool) -> Compiled {
     let sorted: Vec<SourceInput> = copy_sources(inputs)
     sorted.sort_by(|a: SourceInput, b: SourceInput| -> Ordering { cmp_str(a.path, b.path) })
 
     let discovered: Vec<Discovered> = []
-    let foreign: Option<str> = .None
+    let foreign: Vec<InputFormat> = []
     for inp in sorted.view_of() {
         let source_path: str = relative_source_path(inp.path, inp.root)
         let segs = source_path.split("/")
         if segs.len() > 0 && segs[0] == "includes" { continue }
         if has_assets_segment(source_path) { continue }
-        let kind: str = kind_of(source_path)
-        if kind == "textile" || kind == "cook" {
-            if foreign.is_none() { foreign = .Some(kind.clone()) }
+        let kind = match page_format(source_path) {
+            .Some(f) => f,
+            .None => continue,
+        }
+        if kind != format {
+            if !foreign.contains(kind) { foreign.push(kind) }
             continue
         }
-        if kind != "md" && kind != "mdx" { continue }
         let derived_id: str = strip_page_ext(source_path)
         if !validate_entity_id(derived_id) {
             let msg: str = "${source_path}: not a valid page path"
@@ -212,33 +224,21 @@ fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled
             derived_id: derived_id, text: inp.text.clone(),
         })
     }
-    if foreign.is_some() {
-        let is_textile: bool = foreign == .Some("textile")
-        let diag: Diagnostic = if is_textile {
-            Diagnostic {
-                code: "ETEXTILE", path: "", line: 0, col: 0,
-                message: "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode",
-                hint: "Pass --textile for a .textile-only tree",
-                page_id: .None,
-            }
-        } else {
-            Diagnostic {
-                code: "ECOOKLANG", path: "", line: 0, col: 0,
-                message: "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode",
-                hint: "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input",
-                page_id: .None,
-            }
-        }
+    // Zig scanner.probeForeignFamily chooses by family, independent of traversal order.
+    let priority: Vec<InputFormat> = [.Cook, .Textile, .Markdown]
+    for offender in priority.view_of() {
+        if !foreign.contains(offender) { continue }
         return Compiled {
-            pages: [], edges: [], diagnostics: [diag], sources: copy_sources(sorted), parse_failed: false,
-            discovered_count: discovered.len(), parsed_count: 0,
-            invalid_path: .None, foreign: foreign.clone(),
+            pages: [], edges: [], diagnostics: [mode_mismatch(format, offender)], sources: copy_sources(sorted),
+            parse_failed: false, discovered_count: 0, parsed_count: 0,
+            invalid_path: .None, foreign: .Some(input_format_name(offender)),
         }
     }
 
     discovered.sort_by(|a: Discovered, b: Discovered| -> Ordering { cmp_str(a.source_path, b.source_path) })
     let pages: Vec<Page> = []
     let diagnostics: Vec<Diagnostic> = []
+    let warnings: Vec<Diagnostic> = []
     let parse_failed: bool = false
     let parsed_count: u64 = 0
     let claimed_ids: Vec<str> = []
@@ -264,8 +264,38 @@ fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled
         parsed_count += 1
         let body_offset: u64 = text.len() - fm.body.len()
         let body_line_base: u64 = line_base_before(text, body_offset)
+        // Offsets refer to authored bytes. Only the downstream body changes.
+        let recipe = empty_recipe()
+        let body: str = match format {
+            .Markdown => fm.body.clone(),
+            .Textile => match textile_to_markdown(fm.body) {
+                .Ok(md) => md,
+                .Err(d) => {
+                    diagnostics.push(make_diag(disc.source_path, ETEXTILE, body_line_base + d.line, d.col,
+                        d.message, "Use only the bounded Textile compatibility subset"))
+                    ""
+                },
+            },
+            .Cook => match cooklang_to_markdown(fm.body) {
+                .Ok(adapted) => {
+                    for w in adapted.warnings.view_of() {
+                        let warning = make_diag(disc.source_path, ECOOKLANG, body_line_base + w.line, w.col,
+                            w.message, "Fix or remove the malformed Cooklang syntax")
+                        warning.is_warning = true
+                        warnings.push(warning)
+                    }
+                    recipe = adapted.recipe
+                    adapted.markdown
+                },
+                .Err(d) => {
+                    diagnostics.push(make_diag(disc.source_path, ECOOKLANG, body_line_base + d.line, d.col,
+                        d.message, "Use only the bounded Cooklang subset"))
+                    ""
+                },
+            },
+        }
         if check_components {
-            for found in scan_components(fm.body, disc.source_path, body_line_base).diagnostics.view_of() {
+            for found in scan_components(body, disc.source_path, body_line_base).diagnostics.view_of() {
                 diagnostics.push(found.clone())
             }
         }
@@ -296,7 +326,8 @@ fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled
             parent_line: fm.parent_line, title: fm.title.clone(),
             status: fm.status, published_at: fm.published_at.clone(), tags: fm.tags.clone(),
             relations: fm.relations.clone(), relations_line: fm.relations_line,
-            body_offset: body_offset, body: fm.body.clone(), body_line_base: body_line_base,
+            body_offset: body_offset, body: body, body_line_base: body_line_base,
+            recipe: recipe, servings_count: fm.servings_count, servings_raw: fm.servings_raw.clone(),
         })
     }
 
@@ -357,8 +388,17 @@ fn compile_sources(inputs: Vec<SourceInput>, check_components: bool) -> Compiled
         diagnostics = resolved.diagnostics
     }
     Compiled {
-        pages: pages, edges: edges, diagnostics: diagnostics, sources: copy_sources(sorted),
+        pages: pages, edges: edges, diagnostics: diagnostics, warnings: warnings, sources: copy_sources(sorted),
         parse_failed: parse_failed, discovered_count: discovered.len(), parsed_count: parsed_count,
         invalid_path: .None, foreign: .None,
     }
+}
+
+pub fn diagnostic_records(compiled: Compiled) -> Vec<Diagnostic> {
+    let records = compiled.diagnostics.clone()
+    for warning in compiled.warnings.view_of() { records.push(warning.clone()) }
+    if !compiled.warnings.is_empty() {
+        records.sort_by(|a: Diagnostic, b: Diagnostic| -> Ordering { diag_cmp(a, b) })
+    }
+    records
 }
