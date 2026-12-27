@@ -118,21 +118,20 @@ fn check_scan_failure(result: EmbedResult, code: str, report: str) {
 
 test "memory scan failures preserve supplied path order" {
     let valid = "---\ntitle: Home\n---\n# Home\n"
+    assert TEXTILE_REPORT.len() == 545
+    assert BAD_PAGE_REPORT.len() == 488
+    assert BAD_PAGE_REPORT.replace("bad name.md", "C:/test.md").len() == 487
     let forward = compile_bundle([
         EmbedSource { path: "a.textile", text: valid.clone() },
         EmbedSource { path: "./C:/test.md", text: valid.clone() },
     ], EmbedConfig {})
-    assert !forward.ok
-    assert forward.diagnostics.len() == 1
-    assert forward.diagnostics[0].code == "ETEXTILE"
+    check_scan_failure(forward, "ETEXTILE", TEXTILE_REPORT)
 
     let reverse = compile_bundle([
         EmbedSource { path: "./C:/test.md", text: valid.clone() },
         EmbedSource { path: "a.textile", text: valid.clone() },
     ], EmbedConfig {})
-    assert !reverse.ok
-    assert reverse.diagnostics.len() == 1
-    assert reverse.diagnostics[0].code == "EINVALIDPATH"
+    check_scan_failure(reverse, "EINVALIDPATH", BAD_PAGE_REPORT.replace("bad name.md", "C:/test.md"))
 }
 
 test "memory compilation rejects source over the parser byte bound" {
@@ -157,7 +156,8 @@ test "accepted bundle paths with invalid page IDs publish a failed report" {
     }
 }
 
-// Pinned Zig compileBundle reports, including the final newline.
+// Blood strips the newline before closing triple quotes. Keep one blank line
+// so each pinned Zig report ends with exactly one LF.
 const TEXTILE_REPORT: str = """
 {
   "schemaVersion": "0.2.0",
