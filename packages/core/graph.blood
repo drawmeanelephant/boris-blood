@@ -276,6 +276,16 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
                 diagnostics.push(make_diag(disc.source_path, "EINVALIDUTF8", 1, 1,
                     "source is not valid UTF-8", "Re-encode the file as UTF-8"))
                 parse_failed = true
+                if !check_components { break }
+                continue
+            }
+        }
+        let finding = source_unicode(disc.source_path, text)
+        if finding is .Some(d) {
+            if !d.is_warning {
+                diagnostics.push(d.clone())
+                parse_failed = true
+                if !check_components { break }
                 continue
             }
         }
@@ -284,9 +294,11 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
             .Err(d) => {
                 diagnostics.push(d)
                 parse_failed = true
+                if !check_components { break }
                 continue
             }
         }
+        if finding is .Some(warning) { warnings.push(warning.clone()) }
         parsed_count += 1
         let body_offset: u64 = text.len() - fm.body.len()
         let body_line_base: u64 = line_base_before(text, body_offset)
@@ -357,6 +369,15 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
         })
     }
 
+    // HTML promotion stops at the first parse failure. The IR pipeline
+    // keeps collecting diagnostics and reports the successfully parsed pages.
+    if !check_components && parse_failed {
+        return Compiled {
+            pages: pages, edges: [], diagnostics: diagnostics, warnings: warnings, sources: copy_sources(sorted),
+            parse_failed: true, discovered_count: discovered.len(), parsed_count: parsed_count,
+            invalid_path: .None, foreign: .None,
+        }
+    }
     pages.sort_by(|a: Page, b: Page| -> Ordering { cmp_str(a.id, b.id) })
 
     for pi in 0..pages.len() {
