@@ -88,6 +88,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
     let seen_dir = false
     let seen_type = false
     let quiet = false
+    let seen_quiet = false
     let i: u64 = 1
     while i < args.len() {
         let word: str = args[i].clone()
@@ -95,6 +96,8 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
             std.sys.Stdio.write_err_bytes(init_decode(INIT_HELP_HEX))?
             return 0
         } else if word == "--quiet" {
+            if seen_quiet { return oracle_usage_error("duplicate option: init") }
+            seen_quiet = true
             quiet = true
         } else if word == "--type" || word.starts_with("--type=") {
             if seen_type { return oracle_usage_error("duplicate option: init") }

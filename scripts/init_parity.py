@@ -54,7 +54,7 @@ def main():
                 if kind == 'docs':
                     docs_tree = left
             print(f'{kind}: quiet and verified runs match ({len(left)} files)')
-        for index, argv in enumerate((['--help'], ['--bad'], ['--type'], ['--type=nope'], ['one', 'two'], ['--type', 'docs', '--type', 'blog'], ['site with spaces'])):
+        for index, argv in enumerate((['--help'], ['--bad'], ['--type'], ['--type=nope'], ['one', 'two'], ['--type', 'docs', '--type', 'blog'], ['--quiet', '--quiet'], ['site with spaces'])):
             dirs = [root / f'args-{index}-{n}' for n in range(2)]
             for d in dirs:
                 d.mkdir()

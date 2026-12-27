@@ -59,6 +59,15 @@ test "failed probe removes the starter and claim" {
     }
 }
 
+test "init rejects duplicate quiet flags" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-dup-quiet")?
+        defer tmp.close()?
+        assert run_init(["init", tmp.path(), "--quiet", "--quiet"])? == 2
+        assert std.sys.Fs.list(tmp.path())?.len() == 0
+    }
+}
+
 test "init rejects unusable targets with oracle wording" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-target-errors")?
