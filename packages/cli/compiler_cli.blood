@@ -1149,6 +1149,9 @@ fn layout_error_hint(error: LayoutError) -> str {
 }
 
 struct BuildStats {
+    previous: Vec<PublishedTarget> = []
+    published: Vec<PublishedTarget> = []
+    changed_sources: Set<str> = Set.new<str>()
     diagnostics: Vec<boris.core.Diagnostic> = []
     pages_written: u64 = 0
     failure: str = ""
@@ -1432,7 +1435,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats:
         // The oracle reports each page as it is rendered, before a later
         // page can fail the build.
         if config.command == "build" && !config.quiet {
-            let label = if config.incremental && page_output_reusable(std.path.join(config.html_dir, route), html) {
+            let label = if config.incremental && !stats.changed_sources.contains(page.source_path) && page_output_reusable(std.path.join(config.html_dir, route), html) {
                 "unchanged"
             } else { "wrote" }
             std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
@@ -1503,7 +1506,7 @@ fn static_path_unsafe(rel: str) -> bool {
     false
 }
 
-fn stage_static_assets(config: CliConfig, static_root: str, stage: str, pages: Vec<HtmlPage>, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn stage_static_assets(config: CliConfig, static_root: str, stage: str, pages: Vec<HtmlPage>, mut assets: Vec<ThemeAsset>, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if static_root.is_empty() { return 0 }
     let present: bool = try { std.sys.Fs.exists(static_root)? } catch { std.sys.IoError { .. } => return 3 }
     if !present {
@@ -1568,6 +1571,7 @@ fn stage_static_assets(config: CliConfig, static_root: str, stage: str, pages: V
         }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(static_root, rel))?
         std.sys.Fs.write(dest, bytes)?
+        assets.push(ThemeAsset { rel_path: rel.clone(), bytes: bytes })
     }
     0
 }
@@ -1821,6 +1825,25 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         .Ok(value) => value,
         .Err(code) => return code,
     }
+    let snapshot = PublishedTarget { name: config.target.clone(), sources: Map.new<str, str>(), static_paths: Set.new<str>() }
+    let prior_static = Set.new<str>()
+    if config.watch && config.command == "build" {
+        for source in discovery.inputs.view_of() {
+            if source.text is .Some(text) {
+                let key = boris.core.relative_source_path(source.path, source.root)
+                snapshot.sources.insert(key, text.clone())
+            }
+        }
+        for previous in stats.previous.view_of() {
+            if previous.name != config.target { continue }
+            prior_static = previous.static_paths.clone()
+            for key in snapshot.sources.keys_view() {
+                if previous.sources.lookup(key) != snapshot.sources.lookup(key) {
+                    stats.changed_sources.insert(key.clone())
+                }
+            }
+        }
+    }
     let pages: Vec<HtmlPage> = match render_preflight_html(config, preflight, mut stats)? {
         .Ok(rendered) => rendered,
         .Err(code) => return code,
@@ -1845,7 +1868,8 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let asset_code: u8 = copy_theme_assets(config.html_layout, stage, mut theme_assets)?
     if asset_code != 0 { return asset_code }
     let static_root: str = effective_static_dir(config)
-    let static_code: u8 = stage_static_assets(config, static_root, stage, pages, mut stats)?
+    let static_assets: Vec<ThemeAsset> = []
+    let static_code: u8 = stage_static_assets(config, static_root, stage, pages, mut static_assets, mut stats)?
     if static_code != 0 { return static_code }
     let search: SearchIndex = SearchIndex { json: "", documents: [] }
     if !config.no_search {
@@ -1859,11 +1883,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         }
         stage_search_index(search.json, stage)?
     }
-    stats.pages_written = stage_publication_pages(config, pages, stage)?
+    stats.pages_written = stage_publication_pages(config, pages, stage, stats.changed_sources)?
     if !audit_links(config, preflight, pages, mut stats)? {
         return target_failure("LinkAuditFailed")
     }
-    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, preflight.assets.files, search.json)
+    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
     let artifacts: str = artifacts_json(records)
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
@@ -1893,7 +1917,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return 3
     }
     commit_tree(stage, out, backup)?
-    scrub_stale_outputs(config, pages, theme_assets, preflight.assets.files)?
+    scrub_stale_outputs(config, records, prior_static)?
+    if config.watch {
+        for asset in static_assets.view_of() { snapshot.static_paths.insert(asset.rel_path.clone()) }
+        stats.published.push(snapshot)
+    }
     // A failed check does not fail the build, so it must stay visible under --quiet.
     if !outcome.warnings.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(outcome.warnings) }
     stats.verdict = outcome.verdict.clone()
@@ -1923,6 +1951,9 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
     for t in config.targets.view_of() {
         let tc: CliConfig = target_config(config, t)
         let ts = BuildStats {}
+        for previous in stats.previous.view_of() {
+            if previous.name == t.name { ts.previous.push(previous.clone()) }
+        }
         let code: u8 = run_build_target(tc, mut ts)?
         if config.command == "validate" && code == 1 {
             if config.watch {
@@ -1949,6 +1980,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
                 }
             }
         } else {
+            for target in ts.published.view_of() { stats.published.push(target.clone()) }
             stats.pages_written += ts.pages_written
             if !ts.verdict.is_empty() { verdicts.push(ts.verdict.clone()) }
         }

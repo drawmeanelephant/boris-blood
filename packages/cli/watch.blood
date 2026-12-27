@@ -70,7 +70,15 @@ fn watch_configuration(config: CliConfig, targets: Vec<TargetSpec>, mut stats: B
     0
 }
 
-fn scan_watch(root: str, out: str, report: str, mut files: Map<str, boris.core.FileStamp>) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn watch_excluded(path: str, outputs: Vec<str>) -> bool {
+    if outputs.is_empty() { return boris.core.is_excluded(path, "") }
+    for out in outputs.view_of() {
+        if boris.core.is_excluded(path, out) { return true }
+    }
+    false
+}
+
+fn scan_watch(root: str, outputs: Vec<str>, report: str, mut files: Map<str, boris.core.FileStamp>) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(root)? { return }
     let meta = std.sys.Fs.lstat(root)?
     if meta.kind is .File {
@@ -82,21 +90,31 @@ fn scan_watch(root: str, out: str, report: str, mut files: Map<str, boris.core.F
         let name = entry.name
         if entry.kind is .Dir && (name == ".git" || name == "node_modules" || name == ".zig-cache" || name == "zig-cache" || name == "zig-out") { continue }
         let path = std.path.join(root, name)
-        if boris.core.is_excluded(path, out) || (!report.is_empty() && boris.core.watch_path(path) == report) { continue }
-        if entry.kind is .Dir || entry.kind is .File { scan_watch(path, out, report, mut files)? }
+        if watch_excluded(path, outputs) || (!report.is_empty() && boris.core.watch_path(path) == report) { continue }
+        if entry.kind is .Dir || entry.kind is .File { scan_watch(path, outputs, report, mut files)? }
     }
 }
 
 fn watch_poll(config: CliConfig, mut watcher: boris.core.PollingWatcher) -> Vec<boris.core.Event> needs { std.sys.Fs } fails { std.sys.IoError } {
     let files = Map.new<str, boris.core.FileStamp>()
-    let out = if config.command == "validate" { "" } else { config.html_dir.clone() }
+    let outputs: Vec<str> = []
+    if config.command != "validate" {
+        for t in config.targets.view_of() { outputs.push(t.html_dir.clone()) }
+    }
     for root in watcher.roots.view_of() {
-        scan_watch(root, out, boris.core.watch_path(config.report), mut files)?
+        scan_watch(root, outputs, boris.core.watch_path(config.report), mut files)?
     }
     boris.core.polling_diff(mut watcher, move files, config.input)
 }
 
+struct PublishedTarget {
+    name: str
+    sources: Map<str, str>
+    static_paths: Set<str>
+}
+
 struct WatchState {
+    published: Vec<PublishedTarget> = []
     generation: u64 = 0
     duration_ms: u64 = 0
     failed: bool = false
@@ -129,7 +147,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
             std.sys.Stdio.eprintln("watch: triggering incremental ${what}...")
         } else { std.sys.Stdio.eprintln("watch: performing initial ${action}...") }
     }
-    let stats = BuildStats {}
+    let stats = BuildStats { previous: state.published.clone() }
     let start = std.sys.Clock.now()
     let code: u8 = try {
         if config.watch_json {
@@ -145,6 +163,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
     state.duration_ms = (std.sys.Clock.now() - start) / 1000000
     state.generation += 1
     state.failed = code != 0
+    if code == 0 { state.published = stats.published.clone() }
     if code == 1 && stats.failure.is_empty() { stats.failure = "MultiTargetCompilationFailed" }
     state.summary = stats.failure.clone()
     if validating && code > 1 && stats.diagnostics.is_empty() {

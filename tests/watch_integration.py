@@ -197,6 +197,76 @@ def multi_target_diagnostics(binary):
             stop(proc, signal.SIGTERM)
 
 
+def secondary_output_events(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-secondary-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        edit(site / "theme/layouts/main.html", "{{content}}")
+        edit(site / "content/index.md", "# Home")
+        with watcher(binary, site, "watch", "--target", "b=theme/two", "--target", "a=one") as proc:
+            fields = dict(phase="initial", mode="html", targets=["a", "b"])
+            event(proc, "build-started", **fields)
+            event(proc, "build-succeeded", **fields, pages_written=2)
+            event(proc, "watcher-started", mode="html", targets=["a", "b"])
+            edit(site / "content/index.md", "# Updated")
+            fields.update(phase="rebuild", changed=["index.md"])
+            event(proc, "build-started", **fields)
+            event(proc, "build-succeeded", **fields, pages_written=2)
+            for out in ("one", "theme/two"):
+                assert b"Updated" in (site / out / "index.html").read_bytes()
+            assert not select.select([proc.stderr], [], [], 1)[0], "output triggered a rebuild"
+            stop(proc, signal.SIGTERM)
+
+
+def static_rebuild(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-static-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        (site / "static").mkdir()
+        edit(site / "theme/layouts/main.html", "{{content}}")
+        src = site / "content/index.md"
+        edit(src, "# New")
+        edit(site / "static/robots.txt", "keep")
+        dist = site / "dist"
+        with watcher(binary, site, "watch", "--static-dir", "static") as proc:
+            cycle(proc, "html", 1)
+            inventory = dist / "_boris/proof/artifacts.json"
+            records = json.loads(inventory.read_bytes())["artifacts"]
+            assert [(a["path"], a["producer"]) for a in records if a["kind"] == "static-file"] == [
+                ("robots.txt", "static-files")]
+            edit(dist / "deploy.txt", "unmanaged")
+            page = dist / "index.html"
+            original = page.stat()
+            edit(src, "# New\n")
+            cycle(proc, "html", 1, ["index.md"])
+            assert page.stat().st_ino != original.st_ino
+            good = tree(dist)
+            edit(src, "# New\n\n[bad](gone.md)")
+            errors = [dict(severity="error", code="EROUTEMISSING",
+                           message="does not resolve to a published output [fix the path, or publish the file it names]",
+                           remediation="Fix the path, or publish the file it names",
+                           sourcePath="index.html", line=2, column=None, id=None),
+                      dict(severity="error", code="ELAYOUT",
+                           message="target 'default' compilation failed: LinkAuditFailed",
+                           remediation="Fix the layout template and retry the build",
+                           sourcePath="theme/layouts/main.html", line=None, column=None, id=None)]
+            for changed in ("index.md", "static/robots.txt"):
+                if changed.startswith("static/"):
+                    (site / changed).unlink()
+                fields = dict(phase="rebuild", mode="html", targets=["default"], changed=[changed])
+                event(proc, "build-started", **fields)
+                event(proc, "build-failed", **fields, errors=2, diagnostics=errors, recoverable=True)
+                assert tree(dist) == good
+            edit(src, "# New\n")
+            cycle(proc, "html", 0, ["index.md"])
+            assert not (dist / "robots.txt").exists()
+            assert (dist / "deploy.txt").read_text() == "unmanaged"
+            assert b"robots.txt" not in inventory.read_bytes()
+            stop(proc, signal.SIGTERM)
+
+
 def target_safety(binary):
     for other, name, path in (("one/sub", "a", "one"), ("one", "a", "one"),
                               ("one.boris-stage/sub", "a", "one"),
@@ -318,6 +388,8 @@ def main(binary):
             assert not (site / "dist").exists()
         publish(binary, site)
         validate(binary, site)
+    secondary_output_events(binary)
+    static_rebuild(binary)
     target_safety(binary)
     multi_target_diagnostics(binary)
     nested_output_symlink(binary)
