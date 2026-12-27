@@ -173,17 +173,17 @@ fn node_count_of(records: Vec<ArtifactRecord>, findings: Vec<Finding>) -> u64 {
     1 + records.len() + 3 + findings.len() + 3 + 6
 }
 
-pub fn proof_html(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
+pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let overall: str = overall_status(lines)
     let pbs: [u8] = pack_text
     w_lit(mut b, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"proof-pack-sha256\" content=\"")
     b.push_str(sha256_hex(pbs))
-    w_lit(mut b, "\">\n<title>Publication Proof Pack \u{2014} default ")
+    w_lit(mut b, "\">\n<title>Publication Proof Pack \u{2014} ${target_name} ")
     h_esc(mut b, title_suffix(overall))
     w_lit(mut b, "</title>\n<style>\n")
     b.push_str(PROOF_CSS)
-    w_lit(mut b, "\n</style>\n</head>\n<body>\n<header>\n  <h1>Publication Proof Pack</h1>\n  <p class=\"meta\">\n    <code>format: boris-publication-proof-pack</code> \u{b7}\n    <code>schema_version: 1</code> \u{b7}\n    target <code>default</code>\n  </p>\n  <div class=\"banner ")
+    w_lit(mut b, "\n</style>\n</head>\n<body>\n<header>\n  <h1>Publication Proof Pack</h1>\n  <p class=\"meta\">\n    <code>format: boris-publication-proof-pack</code> \u{b7}\n    <code>schema_version: 1</code> \u{b7}\n    target <code>${target_name}</code>\n  </p>\n  <div class=\"banner ")
     b.push_str(banner_class(overall))
     w_lit(mut b, "\" id=\"banner\">Overall presentation status: ")
     h_esc(mut b, overall)
@@ -203,8 +203,8 @@ pub fn proof_html(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text
     write_html_checks(mut b, records, lines)
     write_html_artifacts(mut b, records, lines)
     write_html_relationships(mut b, records, lines, findings)
-    write_html_inputs(mut b, artifacts_text, checks_text, claims_text, touches_text)
-    w_lit(mut b, "</main>\n\n<footer>\n  <p>\n    This page is a deterministic static rendering of <code>_boris/proof/proof-pack.json</code>\n    (target <code>default</code>). It requires no JavaScript, loads no remote resources,\n    and is printable. A rendered page is not a new verification claim.\n  </p>\n</footer>\n</body>\n</html>\n")
+    write_html_inputs(target_name, mut b, artifacts_text, checks_text, claims_text, touches_text)
+    w_lit(mut b, "</main>\n\n<footer>\n  <p>\n    This page is a deterministic static rendering of <code>_boris/proof/proof-pack.json</code>\n    (target <code>${target_name}</code>). It requires no JavaScript, loads no remote resources,\n    and is printable. A rendered page is not a new verification claim.\n  </p>\n</footer>\n</body>\n</html>\n")
     finish(mut b)
 }
 
@@ -623,7 +623,7 @@ fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>
     w_lit(mut b, "  </section>\n\n")
 }
 
-fn write_html_inputs(mut b: std.bytes.Bytes, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str) {
+fn write_html_inputs(target_name: str, mut b: std.bytes.Bytes, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str) {
     w_lit(mut b, "  <section id=\"inputs\">\n    <h2>Inputs</h2>\n    <p>The Proof Pack is derived exclusively from the exact committed bytes of the four evidence reports below; nothing is reread or re-derived from source, payload, or deployment state.</p>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>input</th><th>path</th><th>bytes</th><th>sha256</th><th>format</th><th>schema</th><th>target</th></tr>\n      </thead>\n      <tbody>\n")
     let labels: [str; 4] = ["artifacts", "checks", "claims", "touches"]
     let paths: [str; 4] = ["_boris/proof/artifacts.json", "_boris/proof/checks.json", "_boris/proof/claims.json", "_boris/proof/touches.json"]
@@ -642,7 +642,7 @@ fn write_html_inputs(mut b: std.bytes.Bytes, artifacts_text: str, checks_text: s
         w_lit(mut b, "</td><td>")
         h_code(mut b, formats[i])
         w_lit(mut b, "</td><td>1</td><td>")
-        h_code(mut b, "default")
+        h_code(mut b, target_name)
         w_lit(mut b, "</td></tr>\n")
     }
     w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")

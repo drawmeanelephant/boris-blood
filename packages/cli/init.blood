@@ -1,0 +1,269 @@
+namespace boris
+
+fn init_hex_digit(c: u8) -> u8 {
+    if c <= 57 { c - 48 } else { c - 87 }
+}
+
+fn init_decode(hex: str) -> Vec<u8> {
+    let input: [u8] = hex
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < input.len {
+        out.push(init_hex_digit(input[i]) * 16 + init_hex_digit(input[i + 1]))
+        i += 2
+    }
+    out
+}
+
+fn init_shell_word(mut out: std.bytes.Bytes, word: [u8], executable: bool) {
+    let windows: bool = std.os.target() is .Windows
+    let safe: bool = true
+    for c in word {
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 47 || c == 45 || (windows && (c == 92 || c == 58))) { safe = false }
+    }
+    if safe { out.push_bytes(word); return }
+    if windows && executable { out.push_str("& ") }
+    out.push_byte(39)
+    let i: u64 = 0
+    while i < word.len {
+        if windows && i + 2 < word.len && word[i] == 226 && word[i + 1] == 128 && word[i + 2] >= 152 && word[i + 2] <= 155 {
+            out.push_bytes(word[i..i + 3])
+            out.push_bytes(word[i..i + 3])
+            i += 3
+        } else if word[i] == 39 {
+            if windows { out.push_str("''") } else { out.push_str("'\\''") }
+            i += 1
+        } else {
+            out.push_byte(word[i])
+            i += 1
+        }
+    }
+    out.push_byte(39)
+}
+
+fn init_remove_tree(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+fn init_remove_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+fn init_io_error_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotDir => "NotDir",
+        .Exists => "PathAlreadyExists",
+        .IsDir => "IsDir",
+        .Invalid => "BadPathName",
+        .Denied => "AccessDenied",
+        .NotFound => "FileNotFound",
+        .Other { code } => if code == std.os.ENAMETOOLONG { "NameTooLong" } else { "Unexpected" },
+        _ => "Unexpected",
+    }
+}
+
+fn init_create_target_error(name: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: cannot create target directory: ${name}")
+    false
+}
+
+fn init_create_target(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if dir.is_empty() { return init_create_target_error("BadPathName") }
+    let path: str = std.path.normalize(dir)
+    // Zig's createDirPath opens the final component without following links.
+    // Reject a linked target itself, while still allowing a linked parent.
+    let existing: Option<std.sys.FileKind> = try {
+        .Some(std.sys.Fs.lstat(path)?.kind)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { .None } else { return init_create_target_error(init_io_error_name(kind)) }
+        }
+    }
+    match existing {
+        .Some(kind) => {
+            if kind is .Dir { return true }
+            init_create_target_error("NotDir")
+        }
+        .None => {
+            try {
+                std.sys.Fs.make_dir_all(path)?
+                true
+            } catch {
+                std.sys.IoError { kind, .. } => {
+                    let name: str = if kind is .NotDir || kind is .Exists || kind is .IsDir {
+                        "NotDir"
+                    } else { init_io_error_name(kind) }
+                    init_create_target_error(name)
+                }
+            }
+        }
+    }
+}
+
+pub fn run_init(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    run_init_with_probe(args, false)?
+}
+
+fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let kind: str = "docs"
+    let dir: str = "."
+    let seen_dir = false
+    let seen_type = false
+    let quiet = false
+    let seen_quiet = false
+    let i: u64 = 1
+    while i < args.len() {
+        let word: str = args[i].clone()
+        if word == "--help" || word == "-h" {
+            std.sys.Stdio.write_err_bytes(init_decode(INIT_HELP_HEX))?
+            return 0
+        } else if word == "--version" || word == "-V" {
+            std.sys.Stdio.write_out("${boris.core.COMPILER_ID}\n")?
+            return 0
+        } else if word == "--build-info" {
+            std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${boris.core.COMPILER_ID}\", \"vcsRevision\": \"\"}\n")?
+            return 0
+        } else if word == "--quiet" {
+            if seen_quiet { return oracle_usage_error("duplicate option: init") }
+            seen_quiet = true
+            quiet = true
+        } else if word == "--type" || word.starts_with("--type=") {
+            if seen_type { return oracle_usage_error("duplicate option: init") }
+            seen_type = true
+            if word == "--type" {
+                i += 1
+                if i >= args.len() { return oracle_usage_error("missing value for init") }
+                kind = args[i].clone()
+            } else { kind = word[7..word.len()].clone() }
+            if kind.is_empty() { return oracle_usage_error("empty value for init") }
+        } else if word.starts_with("-") {
+            return oracle_usage_error("unknown option: init (try --help)")
+        } else {
+            if seen_dir { return oracle_usage_error("unexpected argument: init (try --help)") }
+            seen_dir = true
+            dir = word.clone()
+        }
+        i += 1
+    }
+    if kind != "docs" && kind != "garden" && kind != "cookbook" && kind != "blog" && kind != "textile" && kind != "photo-gallery" {
+        std.sys.Stdio.eprintln("error: unknown init type \"${kind}\" (expected one of: docs, garden, cookbook, blog, textile, photo-gallery)")
+        return 2
+    }
+    if !init_create_target(dir) { return 2 }
+    let lock: str = std.path.join(dir, ".boris-init.lock")
+    let fd = try { std.sys.Fs.open(lock, .CreateNew)? } catch {
+        std.sys.IoError { kind, path } => {
+            if kind is .Exists {
+                std.sys.Stdio.eprintln("error: target directory contains .boris-init.lock — another boris init is running there or a previous one was interrupted; remove that file to retry")
+                return 2
+            }
+            std.sys.Stdio.eprintln("error: boris init failed: ${init_io_error_name(kind)}")
+            return 3
+        }
+    }
+    std.sys.Fs.close(move fd)?
+    let owns_lock: bool = true
+    defer if owns_lock { let _ = init_remove_file(lock) }
+    let entries = std.sys.Fs.list(dir)?
+    if entries.len() != 1 {
+        std.sys.Stdio.eprintln("error: target directory is not empty; refusing to overwrite an existing site")
+        return 2
+    }
+    errdefer {
+        let _ = init_remove_tree(dir)
+        owns_lock = false
+    }
+    for asset in init_assets(kind).view_of() {
+        let path: str = std.path.join(dir, asset.path)
+        let parent: str = std.path.parent(path) ?? dir.clone()
+        std.sys.Fs.make_dir_all(parent)?
+        let output = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move output)
+        let bytes = init_decode(asset.hex)
+        std.sys.Fs.write_all(output, bytes)?
+    }
+    let theme: str = if kind == "docs" { "boris" } else if kind == "garden" { "ledger" } else if kind == "cookbook" { "cards" } else if kind == "blog" { "cozy" } else if kind == "textile" { "press" } else { "gallery" }
+    let probe: str = std.path.join(dir, ".boris-init-probe")
+    let content: str = std.path.join(dir, "content")
+    let layout: str = std.path.join(dir, "themes/${theme}/layouts/main.html")
+    let probe_args: Vec<str> = ["build", "--input=${content}", "--html-dir=${probe}", "--html-layout=${layout}", "--quiet"]
+    if kind == "cookbook" { probe_args.push("--cooklang") }
+    if kind == "textile" { probe_args.push("--textile") }
+    let cwd: str = std.sys.Fs.resolve(".")?
+    let target: str = if std.path.is_abs_in(std.path.host_flavor(), dir) { std.path.normalize(dir) } else { std.path.normalize(std.path.join(cwd, dir)) }
+    let rel_target: str = std.path.relative(cwd, target)
+    let within: bool = !rel_target.starts_with("..")
+    if force_failure {
+        std.sys.Fs.make_dir_all(probe)?
+        std.sys.write_text(std.path.join(probe, "test-output"), "probe")?
+    }
+    let failure: str = if force_failure { "ProbeFailed" } else { "" }
+    if within && !force_failure {
+        // The oracle checks workspace containment lexically, then rejects
+        // symlinks during the asset walk, even when they point outside.
+        let base: str = rel_target.clone()
+        let cursor: str = "."
+        for part in base.split("/") {
+            cursor = std.path.join(cursor, part)
+            if std.sys.Fs.lstat(cursor)?.kind is .Symlink { failure = "AssetSymlink"; break }
+        }
+        let lexical = std.path.join(base, "themes/${theme}/layouts/main.html").replace("\\", "/")
+        let bytes: [u8] = lexical
+        if bytes[1] == 58 {
+            failure = "InvalidLayoutPath"
+            std.sys.Stdio.eprintln("error: invalid layout path ${lexical}: ${failure}")
+        } else if !(std.os.target() is .Windows) && base.contains("\\") {
+            failure = "FileNotFound"
+        }
+        if failure.is_empty() && run_compiler(probe_args) != 0 { failure = "ProbeFailed" }
+    }
+    if (within || force_failure) && std.sys.Fs.exists(probe)? { std.sys.Fs.remove_tree(probe)? }
+    if !failure.is_empty() {
+        let _ = init_remove_tree(dir)
+        owns_lock = false
+        std.sys.Stdio.eprintln("error: the starter tree failed to compile (${failure}); the target directory was removed — this is a compiler/starter drift bug, please report it")
+        return 1
+    }
+    if !quiet {
+        let report = init_report(kind)
+        let out = std.bytes.Bytes.new()
+        out.push_str("ok: initialized a Boris site in ${dir}\n  archetype: ${kind}\n")
+        out.push_bytes(init_decode(report.tree))
+        out.push_str("\n\n")
+        if within {
+            let count: u64 = 0
+            for asset in init_assets(kind).view_of() {
+                if asset.path.starts_with("content/") && !asset.path.starts_with("content/includes/") && (asset.path.ends_with(".md") || asset.path.ends_with(".cook") || asset.path.ends_with(".textile")) { count += 1 }
+            }
+            out.push_str("verified: starter compiled ")
+            out.push_u64(count)
+            out.push_str(" page(s)\n\n")
+        } else {
+            out.push_str("note: target directory resolves outside the workspace; skipped the starter compile probe\n\n")
+        }
+        let executable: std.bytes.Bytes = std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()
+        let executable_bytes: [u8] = executable.view_of()
+        let profile: str = if dir == "." { "boris.json" } else { std.path.join(dir, "boris.json") }
+        out.push_str("Build from this directory:\n  ")
+        if executable_bytes.len == 0 { out.push_str("boris") } else { init_shell_word(mut out, executable_bytes, true) }
+        out.push_str(" build --profile ")
+        init_shell_word(mut out, profile, false)
+        out.push_str("\n\nHTML preflight from the same directory:\n  ")
+        if executable_bytes.len == 0 { out.push_str("boris") } else { init_shell_word(mut out, executable_bytes, true) }
+        out.push_str(" validate --profile ")
+        init_shell_word(mut out, profile, false)
+        out.push_str("\n\nMore commands inside the site directory with Boris on PATH:\n")
+        out.push_bytes(init_decode(report.next))
+        out.push_str("\nconventions:\n")
+        out.push_bytes(init_decode(report.conventions))
+        out.push_str("\n")
+        let _ = try std.sys.Stdio.write_err_bytes(out.view_of())
+    }
+    0
+}
