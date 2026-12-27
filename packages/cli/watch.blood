@@ -20,28 +20,46 @@ fn watch_static_error(config: CliConfig, mut stats: BuildStats, name: str, hint:
     watch_usage(mut stats, config.static_dir, name, "target '${config.target}' compilation failed: ${name}", hint)
 }
 
-fn watch_configuration(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn watch_overlap(path: str, other: str) -> bool {
+    paths_collide(path, other) || paths_collide(other, path)
+}
+
+fn watch_collision(config: CliConfig, targets: Vec<TargetSpec>, path: str) -> bool {
+    if watch_overlap(path, config.input) { return true }
+    for t in targets.view_of() {
+        let parent = route_parent(t.html_layout)
+        if watch_overlap(path, t.html_layout) || (!parent.is_empty() && parent != "." && watch_overlap(path, parent)) { return true }
+        if t.name != config.target && watch_overlap(path, t.html_dir) { return true }
+    }
+    false
+}
+
+fn watch_configuration(config: CliConfig, targets: Vec<TargetSpec>, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let out = std.path.normalize(config.html_dir)
     if config.command == "build" {
         let escape = out.starts_with("/") || out == ".." || out.starts_with("../")
-        if escape || paths_collide(config.input, out) || paths_collide(out, config.input) ||
-            paths_collide(config.html_layout, out) || paths_collide(out, config.html_layout) {
+        let stage = "${out}.boris-stage"
+        if escape || watch_collision(config, targets, out) || watch_collision(config, targets, stage) {
             let name = if escape { "WorkspaceEscape" } else { "TargetOutputCollision" }
             let hint = if escape { "inside the workspace root" } else { "so it does not nest with the content root, a layout path, or another target output" }
             let message = "invalid configuration for target '${config.target}': ${name}"
             let code = watch_usage(mut stats, config.html_dir, name, message, "Move target '${config.target}' output \"${config.html_dir}\" ${hint}")
             std.sys.Stdio.eprintln("configured targets (canonical order):")
-            std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${config.html_layout} rules=0")
+            for t in targets.view_of() {
+                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=0")
+            }
             return code
         }
-        let prefix = ""
-        for part in out.split("/") {
-            prefix = std.path.join(prefix, part)
-            if !std.sys.Fs.exists(prefix)? { break }
-            if std.sys.Fs.lstat(prefix)?.kind is .Symlink {
-                return watch_usage(mut stats, config.html_dir, "TargetOutputSymlink",
-                    "invalid configuration for target '${config.target}': TargetOutputSymlink",
-                    "Remove the symlink at \"${config.html_dir}\" or choose a different output directory for target '${config.target}'")
+        for path in [stage, out] {
+            let prefix = ""
+            for part in path.split("/") {
+                prefix = std.path.join(prefix, part)
+                if !std.sys.Fs.exists(prefix)? { break }
+                if std.sys.Fs.lstat(prefix)?.kind is .Symlink {
+                    return watch_usage(mut stats, config.html_dir, "TargetOutputSymlink",
+                        "invalid configuration for target '${config.target}': TargetOutputSymlink",
+                        "Remove the symlink at \"${config.html_dir}\" or choose a different output directory for target '${config.target}'")
+                }
             }
         }
     }

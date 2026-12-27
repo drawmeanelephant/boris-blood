@@ -197,6 +197,50 @@ def multi_target_diagnostics(binary):
             stop(proc, signal.SIGTERM)
 
 
+def target_safety(binary):
+    for other, name, path in (("one/sub", "a", "one"), ("one", "a", "one"),
+                              ("one.boris-stage/sub", "a", "one"),
+                              ("content/out", "b", "content/out"),
+                              ("theme/layouts/out", "b", "theme/layouts/out"),
+                              ("link", "b", "link"), ("bad", "b", "bad")):
+        with tempfile.TemporaryDirectory(prefix="boris-watch-target-") as root:
+            site = Path(root)
+            (site / "content").mkdir()
+            (site / "theme/layouts").mkdir(parents=True)
+            (site / "one").mkdir()
+            edit(site / "theme/layouts/main.html", "{{content}}")
+            edit(site / "content/index.md", "# New\n")
+            edit(site / "one/index.html", "previous")
+            edit(site / "one/stale.html", "keep")
+            (site / "link").symlink_to("one")
+            edit(site / "bad", "keep")
+            before = tree(site)
+            reason = "TargetOutputCollision"
+            hint = (f'Move target \'{name}\' output "{path}" so it does not nest with the '
+                    'content root, a layout path, or another target output')
+            if other == "link":
+                reason = "TargetOutputSymlink"
+                hint = 'Remove the symlink at "link" or choose a different output directory for target \'b\''
+            error = dict(severity="error", code="EUSAGE",
+                         message=f"invalid configuration for target '{name}': {reason}",
+                         remediation=hint, sourcePath=path, line=None, column=None, id=None)
+            if other == "bad":
+                error.update(code="ELAYOUT", message="target 'b' compilation failed: NotDir",
+                             remediation="Fix the layout template and retry the build",
+                             sourcePath="theme/layouts/main.html")
+            with watcher(binary, site, "watch", "--target", "a=one", "--target", f"b={other}") as proc:
+                fields = dict(phase="initial", mode="html", targets=["a", "b"])
+                event(proc, "build-started", **fields)
+                event(proc, "build-failed", **fields, errors=1, diagnostics=[error], recoverable=False)
+                assert proc.wait(timeout=5) == (3 if other == "bad" else 2)
+            if other == "bad":
+                assert b"New" in (site / "one/index.html").read_bytes()
+                assert (site / "bad").read_text() == "keep"
+            else:
+                assert tree(site) == before
+                assert (site / "link").is_symlink()
+
+
 def nested_output_symlink(binary):
     with tempfile.TemporaryDirectory(prefix="boris-watch-output-link-") as root:
         site = Path(root)
@@ -274,6 +318,7 @@ def main(binary):
             assert not (site / "dist").exists()
         publish(binary, site)
         validate(binary, site)
+    target_safety(binary)
     multi_target_diagnostics(binary)
     nested_output_symlink(binary)
     missing_image_diagnostics(binary)

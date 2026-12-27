@@ -209,7 +209,6 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let target: str = "default"
     let target_dir: str = ""
     let targets: Vec<TargetSpec> = []
-    let target_seen: bool = false
     let watch_requested = watch || args.contains("--watch")
     let jobs_set = false
     let watch_json: bool = false
@@ -290,11 +289,11 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                     else { oracle_usage_error("invalid value for --target") }
                     return .None
                 }
-                if target_seen && target == name {
+                for previous in targets.view_of() {
+                    if previous.name != name { continue }
                     oracle_usage_error("duplicate option: ${blame}")
                     return .None
                 }
-                target_seen = true
                 target = name.clone()
                 target_dir = dir
                 targets.push(TargetSpec { name: name.clone(), html_dir: dir.clone(), html_layout: "" })
@@ -1770,10 +1769,6 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
 }
 
 fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if config.watch {
-        let code = watch_configuration(config, mut stats)?
-        if code != 0 { return code }
-    }
     if config.command == "build" {
         let output_file: bool = try { !(std.sys.Fs.lstat(config.html_dir)?.kind is .Dir) } catch { std.sys.IoError { .. } => false }
         if output_file {
@@ -1911,6 +1906,13 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
 }
 
 fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // Reject the entire plan before any target can publish or scrub a live tree.
+    if config.watch {
+        for t in config.targets.view_of() {
+            let code = watch_configuration(target_config(config, t), config.targets, mut stats)?
+            if code != 0 { return code }
+        }
+    }
     if config.targets.len() <= 1 {
         return run_build_target(config, mut stats)?
     }
