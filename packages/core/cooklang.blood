@@ -1,13 +1,5 @@
 namespace boris.core
 
-// Cooklang seam scaffold (#25).
-// Contract: docs/contracts/cooklang-compatibility.md
-// Seam identity: boris-cooklang-seam-v1
-// IR: 0.4.0 per docs/contracts/ir-schema.md (recipe facet)
-// Oracle: ~/dev/boris/src/cooklang_seam.zig (199 lines) + ir emit
-// Fixtures: ~/dev/boris/docs/contracts/fixtures/cooklang-compatibility/
-// (carbonara.cook etc + expected recipe-scale envelopes)
-
 pub const COOKLANG_SEAM_IDENTITY: str = "boris-cooklang-seam-v1"
 pub const ECOOKLANG: str = "ECOOKLANG"
 
@@ -51,22 +43,15 @@ pub struct CookDiagnostic {
     pub message: str
 }
 
-pub enum CookOutcome {
-    Ok(str)
-    Err(CookDiagnostic)
+pub struct CookAdapted {
+    pub markdown: str
+    pub recipe: CookRecipe
+    pub warnings: Vec<CookDiagnostic>
 }
 
-// Stub: returns input as markdown placeholder with empty recipe.
-// Real impl must delegate to Oliver-equivalent parsing or faithful
-// port of cooklang_seam.zig toMarkdown (sections -> h3, ingredients/
-pub fn cooklang_to_markdown(body: str) -> CookOutcome {
-    // TODO(#25): port cooklang_seam.zig toMarkdown:
-    //   - servings aliases, recipeRef requires ./ (and strip ./ + ext),
-    //   - control-char / invalid-id refusals -> ECOOKLANG,
-    //   - per-node recipe: CookRecipe|null emission (IR 0.4.0, every node),
-    //   - quantities as strings, ingredient refs never merged,
-    //   - deterministic markdown shape (Ingredients/Cookware/Method).
-    .Ok(body.clone())
+pub enum CookOutcome {
+    Ok(CookAdapted)
+    Err(CookDiagnostic)
 }
 
 pub fn is_cook_page_file(name: str) -> bool {
@@ -75,4 +60,243 @@ pub fn is_cook_page_file(name: str) -> bool {
 
 pub fn empty_recipe() -> CookRecipe {
     CookRecipe { ingredients: [], cookware: [], timers: [] }
+}
+
+// Boris b19bccc3 src/cooklang_seam.zig. Only generated structure and
+// validated wikilinks bypass the author-text writer.
+fn cook_escape(mut out: std.bytes.Bytes, text: str, line_start: bool) {
+    let bs: [u8] = text
+    let i: u64 = 0
+    if line_start && bs.len() > 0 {
+        if bs[0] == 58 {
+            out.push_str("&#58;")
+            i = 1
+        } else {
+            while i < bs.len() && bs[i] >= 48 && bs[i] <= 57 { i += 1 }
+            if i > 0 && i < bs.len() && (bs[i] == 46 || bs[i] == 41) {
+                out.push_str(text[0..i])
+                out.push_byte(92)
+                out.push_byte(bs[i])
+                i += 1
+            } else { i = 0 }
+        }
+    }
+    while i < bs.len() {
+        let c = bs[i]
+        if c == 38 { out.push_str("&amp;") }
+        else if c == 60 { out.push_str("&lt;") }
+        else if c == 62 { out.push_str("&gt;") }
+        else if c == 34 { out.push_str("&quot;") }
+        else if c == 58 && ((i + 1 < bs.len() && bs[i+1] == 58) ||
+                (out.len() > 0 && out.view_of()[out.len()-1] == 58)) { out.push_str("&#58;") }
+        else {
+            if c == 92 || c == 96 || c == 42 || c == 95 || c == 123 || c == 125 ||
+               c == 91 || c == 93 || c == 35 || c == 43 || c == 45 || c == 33 ||
+               c == 124 || c == 126 || c == 94 || c == 61 || c == 36 { out.push_byte(92) }
+            out.push_byte(c)
+        }
+        i += 1
+    }
+}
+
+fn cook_quantity_text(mut out: std.bytes.Bytes, q: CookQuantity) {
+    cook_escape(mut out, q.amount, false)
+    if !q.amount.is_empty() && !q.unit.is_empty() { out.push_byte(32) }
+    cook_escape(mut out, q.unit, false)
+}
+
+fn cook_list_item(mut out: std.bytes.Bytes, name: str, q: CookQuantity, ref_id: str, prep: str) {
+    out.push_str("- ")
+    if ref_id.is_empty() { cook_escape(mut out, name, false) }
+    else { out.push_str("[[$ref_id]]") }
+    if !q.amount.is_empty() || !q.unit.is_empty() {
+        out.push_str(" — ")
+        cook_quantity_text(mut out, q)
+    }
+    if !prep.is_empty() {
+        out.push_str(" (")
+        cook_escape(mut out, prep, false)
+        out.push_byte(41)
+    }
+    out.push_byte(10)
+}
+
+fn cook_markdown(recipe: CookRecipe, method: std.bytes.Bytes) -> str {
+    let out = std.bytes.Bytes.new()
+    if !recipe.ingredients.is_empty() {
+        out.push_str("## Ingredients\n\n")
+        for item in recipe.ingredients.view_of() {
+            cook_list_item(mut out, item.name, item.quantity, item.recipe_ref, item.preparation)
+        }
+        out.push_byte(10)
+    }
+    if !recipe.cookware.is_empty() {
+        out.push_str("## Cookware\n\n")
+        for item in recipe.cookware.view_of() { cook_list_item(mut out, item.name, item.quantity, "", "") }
+        out.push_byte(10)
+    }
+    if method.len() > 0 {
+        out.push_str("## Method\n\n")
+        out.push_str(std.text.from_utf8_lossy(method.view_of()))
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn cook_control(lines: Vec<CookSpan>, text: str, offset: u64) -> Option<CookDiagnostic> {
+    let bs: [u8] = text
+    for i in 0..bs.len() {
+        let c = bs[i]
+        if c < 32 && c != 9 && c != 10 && c != 13 {
+            return .Some(cook_diagnostic(lines, offset + i, "control characters are unsupported in Cooklang bodies"))
+        }
+    }
+    .None
+}
+
+fn cook_reference_safe(id: str) -> bool {
+    if !validate_entity_id(id) { return false }
+    let bs: [u8] = id
+    for b in bs {
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+            b == 47 || b == 95 || b == 45 || b == 46 { continue }
+        return false
+    }
+    true
+}
+
+fn cook_ingredient(name: str, move quantity: CookQuantity, move preparation: str) -> Result<CookIngredient, str> {
+    if !name.starts_with("./") && !name.starts_with("../") && !name.starts_with("/") {
+        return .Ok(CookIngredient { name: name.clone(), quantity, preparation, recipe_ref: "" })
+    }
+    let end = if name.ends_with(".cook") { name.len() - 5 } else { name.len() }
+    if !name.starts_with("./") || end <= 2 || name[2..end].ends_with("/") {
+        return .Err("Cooklang recipe reference is not a valid page id: use `./` plus a content-root-relative path without traversal, whitespace, or `|`, `[`, `]`, `#`, `?`, `%`")
+    }
+    let id = name[2..end].clone()
+    if !cook_reference_safe(id) {
+        return .Err("Cooklang recipe reference is not a valid page id: remove traversal, whitespace, and `|`, `[`, `]`, `#`, `?`, `%`")
+    }
+    let segments = id.split("/")
+    .Ok(CookIngredient { name: segments[segments.len()-1].clone(), quantity, preparation, recipe_ref: id })
+}
+
+fn cook_render_token(doc: CookDocument, token: CookToken, mut recipe: CookRecipe,
+                     mut method: std.bytes.Bytes) -> Option<CookDiagnostic> {
+    let pos = token.span.start
+    if token.name.end - token.name.start > MAX_TOKEN_NAME_BYTES {
+        return .Some(cook_diagnostic(doc.lines, pos, "Cooklang token name is too long"))
+    }
+    let name = cook_slice(doc.source, token.name)
+    let quantity = CookQuantity { amount: cook_slice(doc.source, token.amount), unit: cook_slice(doc.source, token.unit) }
+    let preparation = cook_slice(doc.source, token.preparation)
+    match cook_control(doc.lines, name, token.name.start) {
+        .Some(d) => return .Some(d),
+        .None => {},
+    }
+    match cook_control(doc.lines, quantity.amount, token.amount.start) {
+        .Some(d) => return .Some(d),
+        .None => {},
+    }
+    match cook_control(doc.lines, quantity.unit, token.unit.start) {
+        .Some(d) => return .Some(d),
+        .None => {},
+    }
+    match cook_control(doc.lines, preparation, token.preparation_start) {
+        .Some(d) => return .Some(d),
+        .None => {},
+    }
+    match token.kind {
+        .Ingredient => {
+            let item = match cook_ingredient(name, quantity, preparation) {
+                .Err(msg) => return .Some(cook_diagnostic(doc.lines, pos, msg)),
+                .Ok(value) => value,
+            }
+            if recipe.ingredients.len() >= MAX_INGREDIENT_COUNT {
+                return .Some(cook_diagnostic(doc.lines, pos, "too many ingredients in one recipe"))
+            }
+            cook_escape(mut method, item.name, false)
+            recipe.ingredients.push(item)
+        },
+        .Cookware => {
+            if recipe.cookware.len() >= MAX_COOKWARE_COUNT {
+                return .Some(cook_diagnostic(doc.lines, pos, "too many cookware items in one recipe"))
+            }
+            cook_escape(mut method, name, false)
+            recipe.cookware.push(CookCookware { name, quantity })
+        },
+        .Timer => {
+            if name.is_empty() && quantity.amount.is_empty() {
+                return .Some(cook_diagnostic(doc.lines, pos, "Cooklang timer needs a name or a `{duration}`"))
+            }
+            if recipe.timers.len() >= MAX_TIMER_COUNT {
+                return .Some(cook_diagnostic(doc.lines, pos, "too many timers in one recipe"))
+            }
+            if quantity.amount.is_empty() && quantity.unit.is_empty() { cook_escape(mut method, name, false) }
+            else { cook_quantity_text(mut method, quantity) }
+            recipe.timers.push(CookTimer { name, quantity })
+        },
+    }
+    .None
+}
+
+pub fn cooklang_to_markdown(body: str) -> CookOutcome {
+    let doc = parse_cook_body(body)
+    let recipe = empty_recipe()
+    let method = std.bytes.Bytes.new()
+    let number: u64 = 0
+    for block in doc.blocks.view_of() {
+        match block {
+            .Section(span, title) => {
+                if title.start == title.end {
+                    return .Err(cook_diagnostic(doc.lines, span.start, "Cooklang section needs a name between its `=` markers"))
+                }
+                if title.end - title.start > MAX_TOKEN_NAME_BYTES {
+                    return .Err(cook_diagnostic(doc.lines, title.start, "Cooklang token name is too long"))
+                }
+                let name = cook_slice(doc.source, title)
+                match cook_control(doc.lines, name, title.start) {
+                    .Some(d) => return .Err(d),
+                    .None => {},
+                }
+                method.push_str("### ")
+                cook_escape(mut method, name, false)
+                number = 0
+            },
+            .Note(span, text) => {
+                match cook_control(doc.lines, text, span.start) {
+                    .Some(d) => return .Err(d),
+                    .None => {},
+                }
+                method.push_str("> ")
+                cook_escape(mut method, text, true)
+            },
+            .Step(_, parts) => {
+                number += 1
+                method.push_str("${number}. ")
+                let first = true
+                for part in parts.view_of() {
+                    match part {
+                        .Text(span, text) => {
+                            match cook_control(doc.lines, text, span.start) {
+                                .Some(d) => return .Err(d),
+                                .None => {},
+                            }
+                            cook_escape(mut method, text, first)
+                        },
+                        .Break(_) => { method.push_str("\\\n") },
+                        .Token(token) => {
+                            match cook_render_token(doc, token, mut recipe, mut method) {
+                                .Some(d) => return .Err(d),
+                                .None => {},
+                            }
+                        },
+                    }
+                    first = false
+                }
+            },
+        }
+        method.push_str("\n\n")
+    }
+    let markdown = cook_markdown(recipe, method)
+    .Ok(CookAdapted { markdown, recipe, warnings: doc.warnings })
 }
