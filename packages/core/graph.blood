@@ -100,13 +100,13 @@ fn has_assets_segment(source_path: str) -> bool {
     false
 }
 
-fn mode_mismatch(selected: InputFormat, offender: InputFormat) -> Diagnostic {
+fn mode_mismatch(selected: InputFormat, offender: InputFormat, provider: ScanProvider) -> Diagnostic {
     let cook_message = "content root mixes Cooklang and non-Cooklang page extensions, or uses the wrong explicit input mode"
-    if offender == .Cook {
+    if provider == .Directory && offender == .Cook {
         return make_diag("", ECOOKLANG, 0, 0, cook_message,
             "Pass --cooklang for a .cook-only tree, or drop --cooklang for Markdown input")
     }
-    if offender == .Textile {
+    if provider == .Directory && offender == .Textile {
         return make_diag("", ETEXTILE, 0, 0,
             "content root mixes Textile and non-Textile page extensions, or uses the wrong explicit input mode",
             "Pass --textile for a .textile-only tree")
@@ -186,12 +186,30 @@ pub fn compile_for_html(inputs: Vec<SourceInput>) -> Compiled {
 }
 
 pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_components: bool) -> Compiled {
+    compile_sources(inputs, format, check_components, .Directory)
+}
+
+fn has_drive_prefix(path: str) -> bool {
+    let bytes: [u8] = path
+    if path.len() < 2 || bytes[1] != 58 { return false }
+    let c = bytes[0]
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+@derive(std.Eq)
+enum ScanProvider {
+    Directory
+    Memory
+}
+
+fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_components: bool, provider: ScanProvider) -> Compiled {
     let sorted: Vec<SourceInput> = copy_sources(inputs)
     sorted.sort_by(|a: SourceInput, b: SourceInput| -> Ordering { cmp_str(a.path, b.path) })
 
     let discovered: Vec<Discovered> = []
     let foreign: Vec<InputFormat> = []
-    for inp in sorted.view_of() {
+    let scan_inputs: Vec<SourceInput> = if provider == .Memory { copy_sources(inputs) } else { copy_sources(sorted) }
+    for inp in scan_inputs.view_of() {
         let source_path: str = relative_source_path(inp.path, inp.root)
         let segs = source_path.split("/")
         if segs.len() > 0 && segs[0] == "includes" { continue }
@@ -201,11 +219,18 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
             .None => continue,
         }
         if kind != format {
+            if provider == .Memory {
+                return Compiled {
+                    pages: [], edges: [], diagnostics: [mode_mismatch(format, kind, provider)], sources: copy_sources(inputs),
+                    parse_failed: false, discovered_count: 0, parsed_count: 0,
+                    invalid_path: .None, foreign: .Some(input_format_name(kind)),
+                }
+            }
             if !foreign.contains(kind) { foreign.push(kind) }
             continue
         }
         let derived_id: str = strip_page_ext(source_path)
-        if !validate_entity_id(derived_id) {
+        if !validate_entity_id(derived_id) || has_drive_prefix(source_path) {
             let msg: str = "${source_path}: not a valid page path"
             let diag: Diagnostic = Diagnostic {
                 code: "EINVALIDPATH", path: "",
@@ -224,12 +249,12 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
             derived_id: derived_id, text: inp.text.clone(),
         })
     }
-    // Zig scanner.probeForeignFamily chooses by family, independent of traversal order.
+    // Only directory scans probe the offending family. Memory diagnostics use the requested mode.
     let priority: Vec<InputFormat> = [.Cook, .Textile, .Markdown]
     for offender in priority.view_of() {
         if !foreign.contains(offender) { continue }
         return Compiled {
-            pages: [], edges: [], diagnostics: [mode_mismatch(format, offender)], sources: copy_sources(sorted),
+            pages: [], edges: [], diagnostics: [mode_mismatch(format, offender, provider)], sources: copy_sources(sorted),
             parse_failed: false, discovered_count: 0, parsed_count: 0,
             invalid_path: .None, foreign: .Some(input_format_name(offender)),
         }

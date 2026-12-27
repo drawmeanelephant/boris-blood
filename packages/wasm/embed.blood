@@ -1,0 +1,171 @@
+namespace boris.wasm
+
+extern service Slot {
+    fn get() -> u64 = "slot_get";
+    fn set(handle: u64) = "slot_set";
+    fn address(bytes: [u8]) -> u32 = "slot_address";
+}
+
+struct State {
+    version: std.bytes.Bytes
+    inputs: Vec<std.bytes.Bytes> = []
+    status: i32 = 0
+    outputs: Vec<std.bytes.Bytes> = []
+}
+
+fn state() -> u64 needs { Slot } {
+    if Slot.get() == 0 {
+        let version = "${boris.core.COMPILER_ID};ir=${boris.core.SCHEMA_VERSION};profile=embed-ir"
+        Slot.set(std.hot.box_new<State>(State { version: std.text.into_bytes(move version) }))
+    }
+    Slot.get()
+}
+
+@export("boris_version")
+pub fn version_ptr() -> u32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    Slot.address(s.version.view_of())
+}
+
+@export("boris_version_len")
+pub fn version_len() -> u32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    s.version.len().to_u32()
+}
+
+@export("boris_alloc")
+pub fn alloc(n: u32) -> u32 needs { Slot } {
+    if n == 0 { return 0 }
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    s.inputs.push(std.bytes.Bytes.zeroed(n.to_u64()))
+    Slot.address(s.inputs[s.inputs.len() - 1].view_of())
+}
+
+@export("boris_free")
+pub fn free(ptr: u32, n: u32) needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    for i in 0..s.inputs.len() {
+        if s.inputs[i].len() == n.to_u64() && Slot.address(s.inputs[i].view_of()) == ptr {
+            let _ = s.inputs.try_remove(i)
+            return
+        }
+    }
+}
+
+fn read(s: State, ptr: u32, n: u32) -> Option<str> needs { Slot } {
+    if n == 0 { return .Some("") }
+    for b in s.inputs.view_of() {
+        if b.len() == n.to_u64() && Slot.address(b.view_of()) == ptr {
+            return try { .Some(std.bytes.to_str(b.view_of())?) } catch { std.Malformed { .. } => .None }
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+struct FileRef { path: str, ptr: u32, len: u32 }
+
+@derive(std.Json)
+struct Request {
+    html: bool = false
+    evidence: bool = false
+    layout_path: str = "layouts/main.html"
+    files: Vec<FileRef> = []
+}
+
+@export("boris_last_status")
+pub fn last_status() -> i32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    s.status
+}
+
+@export("boris_compile")
+pub fn compile(ptr: u32, n: u32) -> u32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    s.outputs.clear()
+    s.status = -2
+    let .Some(json) = read(s, ptr, n) else { return 0 }
+    let req = try { std.json.decode<Request>(json)? } catch { std.json.Bad { .. } => return 0 }
+    s.status = -3
+    let files: Vec<boris.core.EmbedSource> = []
+    for f in req.files.view_of() {
+        let .Some(text) = read(s, f.ptr, f.len) else { return 0 }
+        files.push(boris.core.EmbedSource { path: f.path.clone(), text })
+    }
+    let result = boris.core.compile_bundle(files, boris.core.EmbedConfig {
+        html: req.html, evidence: req.evidence, layout_path: req.layout_path.clone()
+    })
+    if result.artifacts.is_empty() {
+        s.status = -4
+        return 0
+    }
+    s.status = if result.ok { 0 } else { 1 }
+    s.outputs.push(std.text.into_bytes(manifest(result)))
+    for a in result.artifacts.view_of() { s.outputs.push(std.text.into_bytes(a.bytes.clone())) }
+    1
+}
+
+// Output zero is the Worker manifest. Artifacts follow in compile_bundle order.
+fn output(handle: u32, index: u64, length: bool) -> u32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    if handle != 1 || index >= s.outputs.len() { return 0 }
+    if length { return s.outputs[index].len().to_u32() }
+    Slot.address(s.outputs[index].view_of())
+}
+
+@export("boris_result_status")
+pub fn result_status(handle: u32) -> i32 needs { Slot } {
+    if handle != 1 { return -5 }
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.outputs.is_empty() { -5 } else { s.status }
+}
+
+@export("boris_result_manifest_ptr")
+pub fn manifest_ptr(handle: u32) -> u32 needs { Slot } { output(handle, 0, false) }
+
+@export("boris_result_manifest_len")
+pub fn manifest_len(handle: u32) -> u32 needs { Slot } { output(handle, 0, true) }
+
+@export("boris_result_artifact_count")
+pub fn artifact_count(handle: u32) -> u32 needs { Slot } {
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    if handle != 1 || s.outputs.is_empty() { return 0 }
+    (s.outputs.len() - 1).to_u32()
+}
+
+@export("boris_result_artifact_ptr")
+pub fn artifact_ptr(handle: u32, index: u32) -> u32 needs { Slot } {
+    output(handle, index.to_u64() + 1, false)
+}
+
+@export("boris_result_artifact_len")
+pub fn artifact_len(handle: u32, index: u32) -> u32 needs { Slot } {
+    output(handle, index.to_u64() + 1, true)
+}
+
+@export("boris_result_free")
+pub fn result_free(handle: u32) needs { Slot } {
+    if handle != 1 { return }
+    let h = state()
+    let s = std.hot.box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    s.outputs.clear()
+}

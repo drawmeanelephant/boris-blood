@@ -1,0 +1,52 @@
+namespace boris.wasm
+
+@derive(std.Json)
+struct Message {
+    severity: str
+    code: str
+    message: str
+    remediation: str
+    sourcePath: Option<str>
+    line: Option<u64>
+    column: Option<u64>
+    id: Option<str>
+}
+
+@derive(std.Json)
+struct Artifact { path: str, media_type: str, index: u64 }
+
+@derive(std.Json)
+struct Manifest {
+    ok: bool
+    compiler_id: str
+    schema_version: str
+    profile: str
+    features: Vec<str>
+    unsupported: Vec<str>
+    diagnostics: Vec<Message>
+    artifacts: Vec<Artifact>
+}
+
+fn manifest(r: boris.core.EmbedResult) -> str {
+    let diagnostics: Vec<Message> = []
+    for d in r.diagnostics.view_of() {
+        diagnostics.push(Message {
+            severity: if d.is_warning { "warning" } else { "error" },
+            code: d.code.clone(), message: d.message.clone(), remediation: d.hint.clone(),
+            sourcePath: if d.path.is_empty() { .None } else { .Some(d.path.clone()) },
+            line: if d.line == 0 { .None } else { .Some(d.line) },
+            column: if d.col == 0 { .None } else { .Some(d.col) },
+            id: d.page_id.clone()
+        })
+    }
+    let artifacts: Vec<Artifact> = []
+    for a in r.artifacts.view_of() {
+        let index = artifacts.len()
+        artifacts.push(Artifact { path: a.path.clone(), media_type: a.media_type.clone(), index })
+    }
+    std.json.encode(Manifest {
+        ok: r.ok, compiler_id: r.compiler_id.clone(), schema_version: r.schema_version.clone(),
+        profile: "embed-ir", features: ["markdown", "closed-frontmatter", "graph", "ir"],
+        unsupported: ["html", "evidence", "custom-layouts"], diagnostics, artifacts
+    })
+}

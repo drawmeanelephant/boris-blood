@@ -1,0 +1,101 @@
+namespace boris.core
+
+pub struct EmbedSource {
+    pub path: str
+    pub text: str
+}
+
+pub struct EmbedConfig {
+    pub input_format: InputFormat = .Markdown
+    pub html: bool = false
+    pub evidence: bool = false
+    pub layout_path: str = "layouts/main.html"
+}
+
+pub struct EmbedArtifact {
+    pub path: str
+    pub media_type: str
+    pub bytes: str
+}
+
+pub struct EmbedResult {
+    pub ok: bool
+    pub diagnostics: Vec<Diagnostic>
+    pub artifacts: Vec<EmbedArtifact>
+    pub manifest_json: str
+    pub compiler_id: str
+    pub schema_version: str
+}
+
+fn memory_path(raw: str) -> Option<str> {
+    if has_drive_prefix(raw) { return .None }
+    let path = raw.replace("\\", "/")
+    if path.starts_with("./") { path = path[2..path.len()].clone() }
+    if !valid_plan_path(path) { return .None }
+    .Some(path)
+}
+
+pub fn embed_sources_of(files: Vec<EmbedSource>) -> Result<Vec<SourceInput>, Diagnostic> {
+    let inputs: Vec<SourceInput> = []
+    let seen: Map<str, bool> = Map.new()
+    for f in files.view_of() {
+        let path = match memory_path(f.path) {
+            .None => return .Err(make_diag(f.path, "InvalidPath", 1, 1, "invalid bundle path", "")),
+            .Some(p) => p,
+        }
+        if seen.contains_str(path) {
+            return .Err(make_diag(path, "DuplicatePath", 1, 1, "duplicate bundle path", ""))
+        }
+        seen.insert(path.clone(), true)
+        inputs.push(SourceInput { path: path, text: .Some(f.text.clone()), root: "" })
+    }
+    .Ok(inputs)
+}
+
+fn rejected_bundle(d: Diagnostic) -> EmbedResult {
+    EmbedResult {
+        ok: false, diagnostics: [d.clone()], artifacts: [], manifest_json: "",
+        compiler_id: COMPILER_ID, schema_version: SCHEMA_VERSION,
+    }
+}
+
+pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResult {
+    if config.html || config.evidence || config.layout_path != "layouts/main.html" {
+        return rejected_bundle(make_diag("", "UnsupportedConfig", 1, 1, "memory compilation supports IR only", ""))
+    }
+    let inputs = match embed_sources_of(files) {
+        .Err(d) => return rejected_bundle(d),
+        .Ok(v) => v,
+    }
+    let compiled = compile_sources(inputs, config.input_format, true, .Memory)
+    let ok = compiled.diagnostics.is_empty()
+    let manifest: str = if ok { manifest_json(compiled.pages, "") } else { "" }
+    let artifacts: Vec<EmbedArtifact> = []
+    if ok {
+        artifacts.push(EmbedArtifact { path: "manifest.json", media_type: "application/json", bytes: manifest.clone() })
+        artifacts.push(EmbedArtifact { path: "graph.json", media_type: "application/json", bytes: graph_json(compiled.pages, compiled.edges) })
+        artifacts.push(EmbedArtifact { path: "completion.json", media_type: "application/json", bytes: completion_json(compiled.pages) })
+    }
+    artifacts.push(EmbedArtifact { path: "build-report.json", media_type: "application/json", bytes: build_report_json(ok, "", "", compiled) })
+    EmbedResult {
+        ok: ok, diagnostics: diagnostic_records(compiled), artifacts: artifacts, manifest_json: manifest,
+        compiler_id: compiler_id(compiled.pages), schema_version: schema_version(compiled.pages),
+    }
+}
+
+pub fn memory_source_provider(paths: Vec<str>, texts: Vec<str>) -> Result<Vec<SourceInput>, Diagnostic> {
+    if paths.len() != texts.len() {
+        return .Err(make_diag("", "LengthMismatch", 1, 1, "expected one text per path", ""))
+    }
+    let files: Vec<EmbedSource> = []
+    let i: u64 = 0
+    while i < paths.len() {
+        files.push(EmbedSource { path: paths[i].clone(), text: texts[i].clone() })
+        i += 1
+    }
+    embed_sources_of(files)
+}
+
+pub fn memory_artifact_sink(result: EmbedResult) -> Vec<EmbedArtifact> {
+    result.artifacts.clone()
+}
