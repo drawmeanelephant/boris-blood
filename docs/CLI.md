@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **42 matches and 75 gaps** on
-macOS arm64, Blood 0.0.25 at `12bff8b`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **63 matches and 54 gaps** on
+macOS arm64, Blood 0.0.25 at combined revision `0c31b9b`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -24,8 +24,13 @@ review fresh Markdown on stdout. Exit 2 indicates an invalid run. Compare
 fresh output before updating the matrix. Changes within an already differing
 channel can leave its classification unchanged.
 
-Each invocation uses fresh copies of the same site, closed stdin and a
-15-second timeout. The runner compares raw stdout, stderr, exit status and
+Each pair runs with the same absolute working directory and `boris` as
+`argv[0]`. The runner deletes the oracle site after recording its final tree
+and rebuilds the fixture at the same path for Blood. This keeps paths in
+profile diagnostics and init instructions comparable without rewriting any
+output. Each process has closed stdin and a 15-second timeout.
+
+The runner compares raw stdout, stderr, exit status and
 the complete final tree by path, type and file digest. It checks the corpus
 pin, exact Zig help on stderr and [reference digests](cli-inputs.sha256).
 It never executes commands extracted from help, contracts or release scripts.
@@ -50,23 +55,22 @@ It never executes commands extracted from help, contracts or release scripts.
   and three Nostr subcommands and their private options are excluded.
   Shared flags still have active probes. No login, signing, relay, live
   publication or server is needed. Watch probes cover help and invalid
-  options only. Daemon events, recovery and loopback serving remain unverified.
+  options only. Run `python3 tests/watch_integration.py "$tmp/boris"` for
+  daemon events, recovery and loopback serving.
 
 ## Release blockers in priority order
 
-1. **Reject unsafe Unicode before writing artifacts.** On the pinned
-   `unicode-smuggling` tree, Zig reports `EUNICODE` at
-   `bidi-override.md:3:18` and exits 1. Blood exits 0 for validation, build
-   and IR, writing HTML and completion data. Preserve the successful
-   `legitimate-punctuation` cases. On `line-separator`, Blood emits a literal
-   U+2028 where Zig escapes it in `ir/completion.json`.
-2. **Check successful builds for silent drift.** Both exit 0 with
-   `--static-dir static` but proof inventory bytes differ. Blood's
-   `--incremental` build omits the cache directory.
-3. **Restore the automation interface.** Help, short version, build info,
-   structured reports, profile execution, target selection, Pages, themes,
-   layout rules and strict output remain gaps. Planning the minimal profile
-   succeeds. Watch, init, scan and export modes also need work.
+1. **Match Unicode escaping in IR.** On `line-separator`, Blood emits a
+   literal U+2028 where Zig escapes it in `ir/completion.json`. The
+   `unicode-smuggling` validation, HTML and IR probes now match Zig’s
+   rejection. Keep the successful `legitimate-punctuation` cases passing.
+2. **Match incremental build output.** Both binaries exit 0 for
+   `build --incremental`, but Blood omits the cache directory.
+3. **Restore the automation interface.** Short version, build info,
+   structured reports, Pages, themes, target layouts and profiles, strict
+   output, scan and export modes remain gaps. The minimal profile now
+   matches for build, validate and plan. The sampled watch and init
+   commands also match.
 4. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. Unsupported
    exporters prevent checking their output invariants. Zig's deterministic
