@@ -1,0 +1,78 @@
+namespace boris.core
+
+// Cooklang seam scaffold (#25).
+// Contract: docs/contracts/cooklang-compatibility.md
+// Seam identity: boris-cooklang-seam-v1
+// IR: 0.4.0 per docs/contracts/ir-schema.md (recipe facet)
+// Oracle: ~/dev/boris/src/cooklang_seam.zig (199 lines) + ir emit
+// Fixtures: ~/dev/boris/docs/contracts/fixtures/cooklang-compatibility/
+// (carbonara.cook etc + expected recipe-scale envelopes)
+
+pub const COOKLANG_SEAM_IDENTITY: str = "boris-cooklang-seam-v1"
+pub const ECOOKLANG: str = "ECOOKLANG"
+
+// IR 0.4.0 constants (see ir-schema.md)
+pub const MAX_INGREDIENT_COUNT: u64 = 512
+pub const MAX_COOKWARE_COUNT: u64 = 128
+pub const MAX_TIMER_COUNT: u64 = 128
+pub const MAX_TOKEN_NAME_BYTES: u64 = 256
+
+pub struct CookQuantity {
+    pub amount: str
+    pub unit: str
+}
+
+pub struct CookIngredient {
+    pub name: str
+    pub quantity: CookQuantity
+    pub preparation: str
+    pub recipe_ref: str
+}
+
+pub struct CookCookware {
+    pub name: str
+    pub quantity: CookQuantity
+}
+
+pub struct CookTimer {
+    pub name: str
+    pub quantity: CookQuantity
+}
+
+pub struct CookRecipe {
+    pub ingredients: Vec<CookIngredient>
+    pub cookware: Vec<CookCookware>
+    pub timers: Vec<CookTimer>
+}
+
+pub struct CookDiagnostic {
+    pub line: u64
+    pub col: u64
+    pub message: str
+}
+
+pub enum CookOutcome {
+    Ok(str)
+    Err(CookDiagnostic)
+}
+
+// Stub: returns input as markdown placeholder with empty recipe.
+// Real impl must delegate to Oliver-equivalent parsing or faithful
+// port of cooklang_seam.zig toMarkdown (sections -> h3, ingredients/
+pub fn cooklang_to_markdown(body: str) -> CookOutcome {
+    // TODO(#25): port cooklang_seam.zig toMarkdown:
+    //   - servings aliases, recipeRef requires ./ (and strip ./ + ext),
+    //   - control-char / invalid-id refusals -> ECOOKLANG,
+    //   - per-node recipe: CookRecipe|null emission (IR 0.4.0, every node),
+    //   - quantities as strings, ingredient refs never merged,
+    //   - deterministic markdown shape (Ingredients/Cookware/Method).
+    .Ok(body.clone())
+}
+
+pub fn is_cook_page_file(name: str) -> bool {
+    name.ends_with(".cook")
+}
+
+pub fn empty_recipe() -> CookRecipe {
+    CookRecipe { ingredients: [], cookware: [], timers: [] }
+}
