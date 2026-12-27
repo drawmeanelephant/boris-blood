@@ -1552,7 +1552,10 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         .Err(code) => return code,
     }
     let stage: str = "${config.html_dir}.boris-stage"
-    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+    if std.sys.Fs.exists(stage)? {
+        if !config.plan_profile.is_empty() { return target_failure("TargetOutputCollision") }
+        std.sys.Fs.remove_tree(stage)?
+    }
     std.sys.Fs.make_dir_all(stage)?
     stage_html_pages(pages, stage)?
     stage_content_assets(preflight.assets.files, stage)?
@@ -1870,9 +1873,33 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
         if !rule.selector.starts_with("id:") { return oracle_usage_error("unsupported layout selector") }
         resolved.layout_rules.push(boris.core.PlanLayoutRule { selector: rule.selector.clone(), layout: std.path.join(root, rule.layout) })
     }
-    if paths_collide(resolved.input, resolved.html_dir) || paths_collide(resolved.html_dir, resolved.input) ||
-        paths_collide(resolved.html_layout, resolved.html_dir) || paths_collide(std.sys.Fs.resolve(config.plan_profile)?, resolved.html_dir) {
-        return oracle_usage_error("invalid target configuration: TargetOutputCollision")
+    let sources: Vec<str> = [resolved.input.clone(), resolved.html_layout.clone(), std.sys.Fs.resolve(config.plan_profile)?]
+    if target.theme.is_some() { sources.push(std.path.join(root, theme)) }
+    if !resolved.static_dir.is_empty() { sources.push(resolved.static_dir.clone()) }
+    for rule in resolved.layout_rules.view_of() { sources.push(rule.layout.clone()) }
+    for source in sources.view_of() {
+        if paths_collide(source, resolved.html_dir) || paths_collide(resolved.html_dir, source) {
+            std.sys.Stdio.eprintln("error: invalid publication profile: OutputConflict")
+            return 2
+        }
+    }
+    let cursor: str = root.clone()
+    for part in target.output.split("/") {
+        cursor = std.path.join(cursor, part)
+        let linked: bool = try {
+            std.sys.Fs.lstat(cursor)?.kind is .Symlink
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is .NotFound) { return 3 }
+                false
+            }
+        }
+        if linked {
+            std.sys.Stdio.eprintln("error: invalid configuration for target '${resolved.target_name}': TargetOutputSymlink")
+            std.sys.Stdio.eprintln("configured targets (canonical order):")
+            report_html_target(resolved)
+            return 2
+        }
     }
     run_config(resolved)?
 }
