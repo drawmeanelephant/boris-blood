@@ -607,3 +607,66 @@ test "bloodmark inspect --input and build --input parse correctly" {
     }
 }
 
+
+test "adapter flags select exactly one mode for HTML and IR" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--cooklang"])
+        assert compiler_requested(["--textile"])
+        assert parse_compiler_args(["--textile", "--cooklang"]) is .None
+        assert parse_compiler_args(["validate", "--cooklang", "--textile"]) is .None
+        assert parse_compiler_args(["build", "--cooklang", "--cooklang"]) is .None
+        assert parse_compiler_args(["--textile", "--html-dir", "dist", "--out", "ir"]) is .None
+        let html = match parse_compiler_args(["--textile"]) {
+            .Some(config) => config,
+            .None => { assert false; return },
+        }
+        assert html.input_format == .Textile && html.command == "build"
+        let ir = match parse_compiler_args(["build", "--cooklang", "--out", "ir"]) {
+            .Some(config) => config,
+            .None => { assert false; return },
+        }
+        assert ir.input_format == .Cook && ir.command == "ir" && ir.out_dir == "ir"
+    }
+}
+
+test "recipe-scale owns the optional file and requires one selector" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["recipe-scale"])
+        let config = match parse_compiler_args(["recipe-scale", "--cooklang", "--id=carbonara", "--factor", "2", "--out=view.json"]) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+        assert config.input_format == .Cook && config.out_dir.is_empty()
+        let request = match config.scale {
+            .Some(r) => r,
+            .None => { assert false; return },
+        }
+        assert request.id == "carbonara" && request.out == "view.json"
+        assert request.by == .Factor(boris.core.Factor { num: 2, den: 1 })
+        assert parse_compiler_args(["recipe-scale", "--id", "carbonara", "--servings=4", "--cooklang"]) is .Some(_)
+        assert parse_compiler_args(["recipe-scale", "--id", "carbonara"]) is .None
+        assert parse_compiler_args(["recipe-scale", "--factor", "2"]) is .None
+        assert parse_compiler_args(["recipe-scale", "--id", "carbonara", "--factor", "2", "--servings", "4"]) is .None
+        assert parse_compiler_args(["recipe-scale", "--id", "carbonara", "--factor", "2", "--no-rag"]) is .None
+        assert parse_compiler_args(["recipe-scale", "--id", "carbonara", "--factor", "2", "--out=x", "--out=y"]) is .None
+    }
+}
+
+test "recipe-scale refuses direct and symlink aliases of the source" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-scale")?
+        defer tmp.close()?
+        let root = tmp.path()
+        let input = std.path.join(root, "content")
+        std.sys.Fs.make_dir_all(input)?
+        let path = std.path.join(input, "index.cook")
+        let alias = std.path.join(root, "view.json")
+        // docs/contracts/fixtures/cooklang-compatibility/content/index.cook
+        let source = "---\nid: index\ntitle: Recipes\n---\n\nPick a recipe from the collection.\n"
+        std.sys.write_text(path, source)?
+        std.sys.Fs.symlink("content/index.cook", alias)?
+        assert run_compiler(["recipe-scale", "--input", input.clone(), "--cooklang", "--id=index", "--factor=2", "--out", alias]) == 2
+        assert run_compiler(["recipe-scale", "--input", input, "--cooklang", "--id=index", "--factor=2", "--out", path.clone()]) == 2
+        assert std.sys.Fs.read_text(path)? == source
+    }
+}

@@ -1,0 +1,20 @@
+namespace boris.core
+
+test "recipe scale carbonara doubles per occurrence and locks timers" {
+    let .Ok(factor) = parse_factor("2") else { assert false; return }
+    let .Ok(target) = parse_servings_target("4") else { assert false; return }
+    let .Ok(ratio) = factor_from_servings(2, target) else { assert false; return }
+    assert factor == ratio
+    assert ratio.num == 2 && ratio.den == 1
+    let .Ok(spaghetti) = scale_amount("400", ratio) else { assert false; return }
+    assert spaghetti.klass == .Scalable
+    assert spaghetti.original == "400"
+    assert spaghetti.scaled == "800"
+    let .Ok(pepper) = scale_amount("", ratio) else { assert false; return }
+    assert pepper.klass == .Empty
+    assert pepper.scaled == ""
+    let pasta = scale_timer_amount("9")
+    assert pasta.klass == .Scalable
+    assert pasta.original == "9"
+    assert pasta.scaled == pasta.original
+}

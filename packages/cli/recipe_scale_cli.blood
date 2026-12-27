@@ -1,0 +1,150 @@
+namespace boris
+
+struct ScaleArgs {
+    input: str = ""
+    id: str = ""
+    factor: str = ""
+    servings: str = ""
+    out: str = ""
+    quiet: bool = false
+}
+
+@derive(Copy, Eq)
+enum ScaleBy {
+    Factor(boris.core.Factor)
+    Servings(u64)
+}
+
+struct ScaleRequest {
+    id: str
+    by: ScaleBy
+    out: str
+}
+
+fn scale_conflict(key: str) -> bool {
+    if key.starts_with("--fail-on-") { return true }
+    for selector in ["--no-rag", "--html", "--html-dir", "--html-layout", "--static-dir",
+        "--target", "--theme", "--sitemap", "--sitemap-path", "--rag", "--rag-dir",
+        "--context", "--context-dir", "--llms", "--llms-path", "--rss", "--rss-path",
+        "--site-url", "--format", "--report", "--watch", "--timings", "--incremental",
+        "--refresh-evidence", "--jobs", "--profile", "--as-of", "--max-age-days"] {
+        if key == selector { return true }
+    }
+    false
+}
+
+fn parse_scale_flag(args: Vec<str>, i: u64, mut state: ScaleArgs) -> Result<u64, str> {
+    let word: str = args[i]
+    if word == "--quiet" {
+        if state.quiet { return .Err("duplicate option: recipe-scale") }
+        state.quiet = true
+        return .Ok(i + 1)
+    }
+    if !word.starts_with("-") { return .Err("unexpected argument: recipe-scale (try --help)") }
+    let key: str = word.split("=")[0]
+    let duplicate: bool = match key {
+        "--input" => !state.input.is_empty(),
+        "--id" => !state.id.is_empty(),
+        "--out" => !state.out.is_empty(),
+        "--factor" => !state.factor.is_empty(),
+        "--servings" => !state.servings.is_empty(),
+        _ => {
+            if scale_conflict(key) { return .Err("conflicting options (try --help)") }
+            return .Err("unknown option: recipe-scale (try --help)")
+        }
+    }
+    if duplicate { return .Err("duplicate option: recipe-scale") }
+    let separate: bool = key.len() == word.len()
+    if separate && i + 1 >= args.len() { return .Err("missing value for recipe-scale") }
+    let value: str = if separate { args[i + 1].clone() } else { word[key.len() + 1..word.len()].clone() }
+    if value.is_empty() { return .Err("empty value for recipe-scale") }
+    match key {
+        "--input" => state.input = value,
+        "--id" => state.id = value,
+        "--out" => state.out = value,
+        "--factor" => state.factor = value,
+        _ => state.servings = value,
+    }
+    .Ok(if separate { i + 2 } else { i + 1 })
+}
+
+fn finish_scale_args(state: ScaleArgs) -> Result<ScaleRequest, str> {
+    if state.id.is_empty() || (state.factor.is_empty() && state.servings.is_empty()) {
+        return .Err("missing value for recipe-scale")
+    }
+    if !state.factor.is_empty() && !state.servings.is_empty() {
+        return .Err("conflicting options (try --help)")
+    }
+    let by: ScaleBy = if !state.factor.is_empty() {
+        match boris.core.parse_factor(state.factor) {
+            .Ok(factor) => .Factor(factor),
+            .Err(_) => return .Err("invalid value for recipe-scale"),
+        }
+    } else {
+        match boris.core.parse_servings_target(state.servings) {
+            .Ok(target) => .Servings(target),
+            .Err(_) => return .Err("invalid value for recipe-scale"),
+        }
+    }
+    .Ok(ScaleRequest { id: state.id.clone(), by: by, out: state.out.clone() })
+}
+
+fn write_scale_file(path: str, text: str, sources: Vec<boris.core.SourceInput>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        if std.sys.Fs.exists(path)? {
+            let destination = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+            if destination.kind == .Dir {
+                std.sys.Stdio.eprintln("error: failed to write scaled view ${path}: IsDir")
+                return 3
+            }
+            for source in sources.view_of() {
+                let input = std.sys.Fs.stat(source.path)?
+                if std.path.normalize(source.path) == std.path.normalize(path) ||
+                    (destination.file_id().is_some() && destination.file_id() == input.file_id()) {
+                    std.sys.Stdio.eprintln("error: scaled view collides with input: ${path}")
+                    return 2
+                }
+            }
+        }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("error: failed to write scaled view ${path}: ${graph_write_kind_name(kind)}")
+            3
+        }
+    }
+}
+
+fn run_recipe_scale(compiled: boris.core.Compiled, request: ScaleRequest) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    for page in compiled.pages.view_of() {
+        if page.id != request.id { continue }
+        let target: Option<u64> = .None
+        let factor: boris.core.Factor = match request.by {
+            .Factor(f) => f,
+            .Servings(n) => {
+                target = .Some(n)
+                let current: u64 = if page.servings_count == 0 { 1 } else { page.servings_count }
+                match boris.core.factor_from_servings(current, n) {
+                    .Ok(f) => f,
+                    .Err(_) => return oracle_usage_error("invalid value for recipe-scale"),
+                }
+            }
+        }
+        let text: str = match boris.core.recipe_scale_json(page, factor, target, "") {
+            .Ok(json) => json,
+            .Err(_) => {
+                std.sys.Stdio.eprintln("error: scaled amount overflow for ${page.id}")
+                return 1
+            }
+        }
+        if !request.out.is_empty() {
+            let code: u8 = write_scale_file(request.out, text, compiled.sources)
+            if code != 0 { return code }
+        }
+        std.sys.Stdio.write_out(text)?
+        return 0
+    }
+    std.sys.Stdio.eprintln("error: recipe page not found: ${request.id}")
+    1
+}
