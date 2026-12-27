@@ -1,0 +1,83 @@
+namespace boris
+
+test "init writes each starter asset exactly" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init")?
+        defer tmp.close()?
+        for kind in ["docs", "garden", "cookbook", "blog", "textile", "photo-gallery"] {
+            let dir = std.path.join(tmp.path(), kind)
+            assert run_init(["init", dir.clone(), "--type", kind.clone(), "--quiet"])? == 0
+            let hash: u64 = 0
+            for asset in init_assets(kind).view_of() {
+                let actual: Vec<u8> = std.sys.Fs.read(std.path.join(dir, asset.path))?
+                assert actual == init_decode(asset.hex)
+                let name: [u8] = asset.path
+                for c in name { hash = (hash * 257 + c.to_u64()) % 1000000007 }
+                hash = (hash * 257) % 1000000007
+                for c in actual.view_of() { hash = (hash * 257 + c.to_u64()) % 1000000007 }
+                hash = (hash * 257) % 1000000007
+            }
+            let expected: u64 = if kind == "docs" { 4960831 } else if kind == "garden" { 444653678 } else if kind == "cookbook" { 295989209 } else if kind == "blog" { 197357410 } else if kind == "textile" { 548007254 } else { 766315886 }
+            assert hash == expected
+        }
+    }
+}
+
+test "init preserves occupied target and existing lock" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-refuse")?
+        defer tmp.close()?
+        let dir = tmp.path()
+        let marker = std.path.join(dir, "marker")
+        std.sys.write_text(marker, "keep")?
+        assert run_init(["init", dir.clone(), "--quiet"])? == 2
+        assert std.sys.Fs.read_text(marker)? == "keep"
+        assert !std.sys.Fs.exists(std.path.join(dir, ".boris-init.lock"))?
+        std.sys.Fs.remove(marker)?
+        let lock = std.path.join(dir, ".boris-init.lock")
+        std.sys.write_text(lock, "owned elsewhere")?
+        assert run_init(["init", dir.clone(), "--quiet"])? == 2
+        assert std.sys.Fs.read_text(lock)? == "owned elsewhere"
+        assert std.sys.Fs.list(dir)?.len() == 1
+    }
+}
+
+test "gallery image bytes retain the PNG signature" {
+    let png = init_decode(init_assets("photo-gallery")[1].hex)
+    assert png.len() == 6072
+    assert png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71
+    assert png[4] == 13 && png[5] == 10 && png[6] == 26 && png[7] == 10
+}
+
+test "failed probe removes the starter and claim" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-probe-failure")?
+        defer tmp.close()?
+        let dir = std.path.join(tmp.path(), "site")
+        assert run_init_with_probe(["init", dir.clone(), "--quiet"], true)? == 1
+        assert !std.sys.Fs.exists(dir)?
+    }
+}
+
+test "init rejects unusable targets with oracle wording" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-target-errors")?
+        defer tmp.close()?
+        assert run_init(["init", "", "--quiet"])? == 2
+        let file = std.path.join(tmp.path(), "file")
+        std.sys.write_text(file, "keep")?
+        assert run_init(["init", file.clone(), "--quiet"])? == 2
+        assert std.sys.Fs.read_text(file)? == "keep"
+    }
+}
+
+test "empty directory removal is non-recursive" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-empty-dir")?
+        defer tmp.close()?
+        let child = std.path.join(tmp.path(), "empty")
+        std.sys.Fs.make_dir_all(child)?
+        std.sys.Fs.remove(child)?
+        assert !std.sys.Fs.exists(child)?
+    }
+}

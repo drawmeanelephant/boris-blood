@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Compare init behavior in disposable workspaces against a Zig oracle."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+TYPES = ('docs', 'garden', 'cookbook', 'blog', 'textile', 'photo-gallery')
+COUNTS = (3, 5, 4, 7, 3, 3)
+
+
+def tree(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+
+def command(binary, cwd, *args):
+    return subprocess.run(['boris', 'init', *args], executable=str(binary), cwd=cwd, capture_output=True)
+
+
+def compare(left, right, label):
+    for field in ('returncode', 'stdout', 'stderr'):
+        if getattr(left, field) != getattr(right, field):
+            raise AssertionError(f'{label}: {field} differs: {getattr(left, field)!r} vs {getattr(right, field)!r}')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('zig', type=Path)
+    parser.add_argument('blood', type=Path)
+    args = parser.parse_args()
+    zig, blood = (p.resolve(strict=True) for p in (args.zig, args.blood))
+    for binary in (zig, blood):
+        if not binary.is_file():
+            raise SystemExit(f'not a binary file: {binary}')
+    with tempfile.TemporaryDirectory(prefix='boris-init-parity-') as tmp:
+        root = Path(tmp)
+        docs_tree = None
+        for kind, count in zip(TYPES, COUNTS):
+            for quiet in (False, True):
+                dirs = [root / f'{kind}-{quiet}-{n}' for n in range(2)]
+                for d in dirs:
+                    d.mkdir()
+                argv = ['site', '--type', kind] + (['--quiet'] if quiet else [])
+                results = [command(exe, d, *argv) for exe, d in zip((zig, blood), dirs)]
+                compare(*results, f'{kind} quiet={quiet}')
+                if results[0].returncode != 0:
+                    raise AssertionError(f'{kind}: failed: {results[0].stderr!r}')
+                if not quiet and f'verified: starter compiled {count} page(s)'.encode() not in results[0].stderr:
+                    raise AssertionError(f'{kind}: missing verified report')
+                left, right = [tree(d / 'site') for d in dirs]
+                different = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
+                if different or any('.boris-init-probe' in k for k in left.keys() | right.keys()):
+                    raise AssertionError(f'{kind}: mismatching or leftover probe files: {different}')
+                if kind == 'docs':
+                    docs_tree = left
+            print(f'{kind}: quiet and verified runs match ({len(left)} files)')
+        for index, argv in enumerate((['--help'], ['--bad'], ['--type'], ['--type=nope'], ['one', 'two'], ['--type', 'docs', '--type', 'blog'], ['site with spaces'])):
+            dirs = [root / f'args-{index}-{n}' for n in range(2)]
+            for d in dirs:
+                d.mkdir()
+            compare(*(command(exe, d, *argv) for exe, d in zip((zig, blood), dirs)), f'arguments {argv}')
+        for situation in ('outside', 'marker', 'lock'):
+            dirs = [root / f'{situation}-{n}' for n in range(2)]
+            for d in dirs:
+                (d / 'cwd').mkdir(parents=True)
+                if situation == 'outside':
+                    continue
+                (d / 'cwd' / 'site').mkdir()
+                (d / 'cwd' / 'site' / ('marker' if situation == 'marker' else '.boris-init.lock')).write_bytes(b'preserve\0this')
+            argv = ['../site'] if situation == 'outside' else ['site']
+            before = [tree(d / 'cwd' / 'site') for d in dirs] if situation != 'outside' else None
+            results = [command(exe, d / 'cwd', *argv) for exe, d in zip((zig, blood), dirs)]
+            compare(*results, situation)
+            if situation == 'outside':
+                if results[0].returncode != 0 or b'skipped the starter compile probe' not in results[0].stderr:
+                    raise AssertionError('outside: skip was not reported')
+                if tree(dirs[0] / 'site') != tree(dirs[1] / 'site'):
+                    raise AssertionError('outside: trees differ')
+            elif results[0].returncode != 2 or any(tree(d / 'cwd' / 'site') != t for d, t in zip(dirs, before)):
+                raise AssertionError(f'{situation}: refusal changed content')
+        for binary in (zig, blood):
+            cwd = root / ('race-zig' if binary == zig else 'race-blood')
+            cwd.mkdir()
+            procs = [subprocess.Popen(['boris', 'init', 'site', '--quiet'], executable=str(binary), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+            for p in procs:
+                p.communicate(timeout=60)
+            if sorted(p.returncode for p in procs) != [0, 2] or tree(cwd / 'site') != docs_tree:
+                raise AssertionError(f'{binary}: race failed or winner tree was changed')
+        print('outside target, refusals, and competing initializers match')
+
+
+if __name__ == '__main__':
+    main()

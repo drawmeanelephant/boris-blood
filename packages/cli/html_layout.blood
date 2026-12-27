@@ -115,7 +115,7 @@ pub fn parse_layout_plan(raw: str) -> Result<LayoutPlan, LayoutError> {
                 .Some(s) => s,
                 .None => return .Err(.UnknownLayoutMarker),
             }
-            if seen_slot(segments, slot) { return .Err(.DuplicateContentMarker) }
+            if !(slot is .PageStatus) && seen_slot(segments, slot) { return .Err(.DuplicateContentMarker) }
             if slot is .Content { seen_content = true }
             segments.push(.Slot(slot))
         }

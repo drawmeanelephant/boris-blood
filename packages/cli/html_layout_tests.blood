@@ -48,6 +48,17 @@ test "known optional layout markers parse into a slot plan" {
     }
 }
 
+test "page status can appear more than once" {
+    match parse_layout_plan("{{page-status}} {{content}} {{page-status}}") {
+        .Err(_) => assert false,
+        .Ok(plan) => {
+            let values = empty_values("body")
+            values.page_status = "draft"
+            assert render_plan(plan, values) == "draft body draft"
+        }
+    }
+}
+
 test "relative hrefs between nested routes" {
     assert rel_href("nested/deep/page.html", "nested/deep/page.html") == "page.html"
     assert rel_href("nested/deep/page.html", "home.html") == "../../home.html"
