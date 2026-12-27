@@ -138,10 +138,10 @@ existing Worker against Blood `compileBundle` for success+malformed bundles.
 **S4 feasibility scaffold**
 
 The native Blood entry point in `packages/core/embed.blood` accepts bundle-relative
-paths. Both source helpers return a Result. A bad path, canonical duplicate,
-format mismatch or unsupported configuration rejects the bundle without artifacts.
-HTML, evidence and custom layout paths return `UnsupportedConfig`. Validation
-errors publish only a failed build report and leave the manifest string empty.
+paths. Both source helpers return a Result. A bad path, canonical duplicate
+or unsupported configuration rejects the bundle without artifacts.
+HTML, evidence and custom layout paths return `UnsupportedConfig`. Format mismatches and invalid page IDs
+publish only a failed build report and leave the manifest string empty.
 Run `blood test` for the direct compiler cases.
 
 Run `node scripts/wasm_probe.mjs [module.wasm]` with the Zig checkout at

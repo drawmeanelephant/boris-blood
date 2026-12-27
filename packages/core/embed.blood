@@ -28,11 +28,7 @@ pub struct EmbedResult {
 }
 
 fn memory_path(raw: str) -> Option<str> {
-    let bytes: [u8] = raw
-    if raw.len() >= 2 && bytes[1] == 58 {
-        let c = bytes[0]
-        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return .None }
-    }
+    if has_drive_prefix(raw) { return .None }
     let path = raw.replace("\\", "/")
     if path.starts_with("./") { path = path[2..path.len()].clone() }
     if !valid_plan_path(path) { return .None }
@@ -71,14 +67,7 @@ pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResu
         .Err(d) => return rejected_bundle(d),
         .Ok(v) => v,
     }
-    let compiled = compile_with_format(inputs, config.input_format, true)
-    if compiled.foreign.is_some() {
-        return rejected_bundle(make_diag("", "InputFormatMismatch", 1, 1, "unexpected page format", ""))
-    }
-    match compiled.invalid_path {
-        .Some(p) => return rejected_bundle(make_diag(p, "InvalidPath", 1, 1, "invalid page path", "")),
-        .None => {},
-    }
+    let compiled = compile_sources(inputs, config.input_format, true, .Memory)
     let ok = compiled.diagnostics.is_empty()
     let manifest: str = if ok { manifest_json(compiled.pages, "") } else { "" }
     let artifacts: Vec<EmbedArtifact> = []
