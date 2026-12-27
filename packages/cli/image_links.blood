@@ -232,7 +232,7 @@ fn resolve_image(destination: str, page: boris.core.Page, assets: PageAssets) ->
         .Some(slash) => "${page.source_path[0..slash]}/${path}",
         .None => path,
     }
-    let root: str = "${strip_owned_ext(page.source_path)}.assets/"
+    let root: str = "${boris.core.strip_page_ext(page.source_path)}.assets/"
     if !resolved.starts_with(root) || !valid_within_tree_path(resolved[root.len()..resolved.len()]) { return .BadPath }
     for asset in assets.files.view_of() {
         if asset.page_source == page.source_path && asset.source_rel == resolved {

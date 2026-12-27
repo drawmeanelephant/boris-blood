@@ -89,7 +89,7 @@ pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -
     let found: Vec<ContentAsset> = []
     let owners: Vec<str> = []
     for page in pages.view_of() {
-        let source_root: str = "${strip_owned_ext(page.source_path)}.assets"
+        let source_root: str = "${boris.core.strip_page_ext(page.source_path)}.assets"
         match asset_root_state(content_root, source_root)? {
             .None => continue,
             .Some(kind) => match kind {

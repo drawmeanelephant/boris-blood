@@ -37,16 +37,11 @@ pub struct WikiRewrite {
     pub diagnostics: Vec<Diagnostic>
 }
 
-fn physical_line_col(sources: Vec<SourceInput>, path: str, offset: u64, fallback: (u64, u64)) -> (u64, u64) {
-    let input: SourceInput = match find_source(sources, path) {
-        .Some(value) => value,
-        .None => return fallback,
+fn origin_line_col(expanded: ExpansionResult, sources: Vec<SourceInput>, located: LocatedSpan, fallback: (u64, u64)) -> (u64, u64) {
+    match expanded.origin_text(sources, located) {
+        .Some(text) => line_col(text, located.span.start, 0),
+        .None => fallback,
     }
-    let text: str = match input.text {
-        .Some(value) => value,
-        .None => return fallback,
-    }
-    line_col(text, offset, 0)
 }
 
 fn relocate_diagnostic(
@@ -59,7 +54,7 @@ fn relocate_diagnostic(
         .Some(value) => value,
         .None => return diagnostic.clone(),
     }
-    let (line, col) = physical_line_col(sources, located.path, located.span.start,
+    let (line, col) = origin_line_col(expanded, sources, located,
         (diagnostic.line, diagnostic.col))
     Diagnostic {
         code: diagnostic.code.clone(),
@@ -100,7 +95,7 @@ pub fn plan_wiki(expanded: ExpansionResult, sources: Vec<SourceInput>) -> WikiPl
                 return WikiPlan { expanded: expanded.clone(), links: [], diagnostics: [diagnostic] }
             }
         }
-        let (line, col) = physical_line_col(sources, located.path, located.span.start, (hit.line, hit.col))
+        let (line, col) = origin_line_col(expanded, sources, located, (hit.line, hit.col))
         links.push(WikiLink {
             target: hit.target.clone(),
             fragment: hit.fragment.clone(),
