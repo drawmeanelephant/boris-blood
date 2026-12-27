@@ -41,6 +41,10 @@ struct CliConfig {
     check_format: str
     check_as_of_days: Option<i64>
     check_max_age: Option<i64>
+    site: Option<boris.core.PlanSite> = .None
+    head_url: Option<str> = .None
+    rss: Option<boris.core.PlanRssProj> = .None
+    sitemap: Option<boris.core.PlanPathProj> = .None
     target_name: str = "default"
     layout_label: str = ""
     layout_rules: Vec<boris.core.PlanLayoutRule> = []
@@ -1248,12 +1252,16 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight) -> Result<
             std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${route}")
         }
         let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let slots = build_slot_values(preflight.pages, index, body, preflight.footer, layout)
+        if config.head_url is .Some(base) {
+            if !is_draft(page) { slots.head = publication_head(base, page, config.rss) }
+        }
         rendered_pages.push(HtmlPage {
             source_path: preflight.pages[index].source_path.clone(),
             body_html: body.clone(),
             draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
             route: route,
-            html: render_plan(layout, build_slot_values(preflight.pages, index, body, preflight.footer, layout)),
+            html: render_plan(layout, slots),
         })
     }
     .Ok(rendered_pages)
@@ -1572,11 +1580,17 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         return target_failure("LinkAuditFailed")
     }
     let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, preflight.assets.files, search.json)
-    let artifacts: str = artifacts_json(records)
+    if config.rss.is_some() || config.sitemap.is_some() {
+        if !stage_projections(config, stage, preflight.pages, mut records)? {
+            std.sys.Fs.remove_tree(stage)?
+            return target_failure("ProjectionFailed")
+        }
+    }
+    let artifacts: str = artifacts_json(config.target_name, records)
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
     std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
-    let outcome: ProofOutcome = run_proof_checks(stage, records, pages, artifacts, search)?
+    let outcome: ProofOutcome = run_proof_checks(config.target_name, stage, records, pages, artifacts, search)?
     std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
@@ -1844,6 +1858,10 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
     resolved.input = std.path.join(root, plan.input)
     resolved.html_dir = std.path.join(root, target.output)
     resolved.target_name = target.name.clone()
+    resolved.site = plan.site.clone()
+    resolved.head_url = target.head_url.clone()
+    resolved.rss = target.rss.clone()
+    resolved.sitemap = target.sitemap.clone()
     let theme: str = target.theme.clone() ?? "themes/boris"
     resolved.layout_label = target.layout.clone() ?? std.path.join(theme, "layouts/main.html")
     resolved.html_layout = std.path.join(root, resolved.layout_label)

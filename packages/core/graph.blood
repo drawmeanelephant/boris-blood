@@ -35,6 +35,7 @@ pub struct Page {
     pub title: Option<str>
     pub status: Option<Status>
     pub published_at: Option<str>
+    pub summary: Option<str> = .None
     pub tags: Vec<str>
     pub relations: Vec<Relation>
     pub relations_line: u64
@@ -324,7 +325,7 @@ pub fn compile_with_format(inputs: Vec<SourceInput>, format: InputFormat, check_
             id: id, source_path: disc.source_path.clone(),
             parent: fm.parent.clone(), parent_index: .None,
             parent_line: fm.parent_line, title: fm.title.clone(),
-            status: fm.status, published_at: fm.published_at.clone(), tags: fm.tags.clone(),
+            status: fm.status, published_at: fm.published_at.clone(), summary: fm.summary.clone(), tags: fm.tags.clone(),
             relations: fm.relations.clone(), relations_line: fm.relations_line,
             body_offset: body_offset, body: body, body_line_base: body_line_base,
             recipe: recipe, servings_count: fm.servings_count, servings_raw: fm.servings_raw.clone(),

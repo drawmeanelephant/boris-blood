@@ -883,7 +883,11 @@ fn plan_bool_text(value: bool) -> str {
 
 pub fn render_plan(plan: PublicationPlan) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    b.push_str("{\n  \"format\": \"boris-publication-plan\",\n  \"schema_version\": 1,\n  \"input\": ")
+    let version: u64 = 1
+    for target in plan.targets.view_of() {
+        if target.head_url.is_some() { version = 3 }
+    }
+    b.push_str("{\n  \"format\": \"boris-publication-plan\",\n  \"schema_version\": ${version},\n  \"input\": ")
     plan_q(mut b, plan.input.clone())
     b.push_str(",\n  \"input_format\": ")
     plan_q(mut b, plan.input_format.clone())

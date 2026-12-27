@@ -351,9 +351,9 @@ pub fn build_inventory(pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>, content_as
     records
 }
 
-pub fn artifacts_json(records: Vec<ArtifactRecord>) -> str {
+pub fn artifacts_json(target_name: str, records: Vec<ArtifactRecord>) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "{\n  \"format\": \"boris-publication-artifacts\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifacts\": [")
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-artifacts\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"artifacts\": [")
     for i in 0..records.len() {
         let r: ArtifactRecord = records[i]
         if i > 0 { w_lit(mut b, ",") }
@@ -526,7 +526,7 @@ struct CheckLine {
     supp_kinds: Vec<str>
 }
 
-pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
     let findings: Vec<Finding> = []
     let missing_count: u64 = 0
     let checked_count: u64 = 0
@@ -621,18 +621,21 @@ pub fn run_proof_checks(out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<H
         CheckLine { id: "rendered-search", status: search_status.clone(), coverage: search_coverage_v, eligible: search_eligible, checked: search_checked, findings_count: search_count, errors: count_sev(findings, search_offset, search_count, "error"), warnings: count_sev(findings, search_offset, search_count, "warning"), infos: count_sev(findings, search_offset, search_count, "info"), subject_digest: search_digest.clone(), supporting_digest: html_digest.clone(), subj_statuses: ["committed"], subj_kinds: ["rendered-search"], supp_statuses: ["committed"], supp_kinds: ["html-page"] },
     ]
 
-    let checks_text: str = checks_json(records, artifacts_text, lines, findings,
+    for i in 0..findings.len() {
+        if findings[i].subject_target.is_some() { findings[i].subject_target = .Some(target_name.clone()) }
+    }
+    let checks_text: str = checks_json(target_name, records, artifacts_text, lines, findings,
         integrity_coverage, all_digest, html_digest, search_digest, empty_d, records.len(), checked_count, html_count, search_count, pages.len(), integrity_count, search_offset, written_search, search_json)
     let verdict: str = verdict_line(lines)
-    let claims_text: str = claims_json(records, artifacts_text, checks_text, lines, findings.len())
-    let touches_text: str = touches_json(records, artifacts_text, checks_text, claims_text, lines, findings)
-    let pack_text: str = proof_pack_json(records, artifacts_text, checks_text, claims_text, touches_text, lines, findings)
-    let index_text: str = proof_html(records, artifacts_text, checks_text, claims_text, touches_text, pack_text, lines, findings)
+    let claims_text: str = claims_json(target_name, records, artifacts_text, checks_text, lines, findings.len())
+    let touches_text: str = touches_json(target_name, records, artifacts_text, checks_text, claims_text, lines, findings)
+    let pack_text: str = proof_pack_json(target_name, records, artifacts_text, checks_text, claims_text, touches_text, lines, findings)
+    let index_text: str = proof_html(target_name, records, artifacts_text, checks_text, claims_text, touches_text, pack_text, lines, findings)
     let warnings_text: str = {
         let parts: Vec<str> = []
         for line in lines.view_of() {
             if line.status != "passed" && line.status != "not-applicable" {
-                parts.push("warning: publication check '${line.id}' for target 'default' reported status '${line.status}'; per-finding detail lives in _boris/proof/checks.json findings[] and the claim mirrors it in _boris/proof/claims.json\n")
+                parts.push("warning: publication check '${line.id}' for target '${target_name}' reported status '${line.status}'; per-finding detail lives in _boris/proof/checks.json findings[] and the claim mirrors it in _boris/proof/claims.json\n")
             }
         }
         std.text.join(parts, "")
@@ -648,14 +651,14 @@ pub fn count_sev(findings: Vec<Finding>, offset: u64, count: u64, severity: str)
     n
 }
 
-fn checks_json(records: Vec<ArtifactRecord>, artifacts_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>, integrity_coverage: str, all_digest: str, html_digest: str, search_digest: str, empty_d: str, eligible_all: u64, checked_all: u64, html_findings: u64, search_findings: u64, html_eligible: u64, integrity_count: u64, search_offset: u64, written_search: Option<str>, search_json: str) -> str {
+fn checks_json(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>, integrity_coverage: str, all_digest: str, html_digest: str, search_digest: str, empty_d: str, eligible_all: u64, checked_all: u64, html_findings: u64, search_findings: u64, html_eligible: u64, integrity_count: u64, search_offset: u64, written_search: Option<str>, search_json: str) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let abs: [u8] = artifacts_text
-    w_lit(mut b, "{\n  \"format\": \"boris-publication-checks\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-checks\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
     b.push_u64(abs.len())
     w_lit(mut b, ",\n    \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(abs))
-    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"artifact_count\": ")
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"${target_name}\",\n    \"artifact_count\": ")
     b.push_u64(records.len())
     w_lit(mut b, "\n  },\n  \"checks\": [\n")
     write_check(mut b, lines[0], ["committed"], [], all_digest, [], [], empty_d, eligible_all, checked_all, 0, 0)
@@ -760,22 +763,22 @@ pub fn limitation_ids_for(claim_id: str) -> Vec<str> {
     ids
 }
 
-fn claims_json(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, lines: Vec<CheckLine>, finding_count: u64) -> str {
+fn claims_json(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, lines: Vec<CheckLine>, finding_count: u64) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let abs: [u8] = artifacts_text
     let cbs: [u8] = checks_text
     let checks_sha: str = sha256_hex(cbs)
-    w_lit(mut b, "{\n  \"format\": \"boris-publication-claims\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-claims\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
     b.push_u64(abs.len())
     w_lit(mut b, ",\n    \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(abs))
-    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"artifact_count\": ")
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-artifacts\",\n    \"schema_version\": 1,\n    \"target\": \"${target_name}\",\n    \"artifact_count\": ")
     b.push_u64(records.len())
     w_lit(mut b, "\n  },\n  \"publication_checks\": {\n    \"path\": \"_boris/proof/checks.json\",\n    \"bytes\": ")
     b.push_u64(cbs.len())
     w_lit(mut b, ",\n    \"sha256\": ")
     w_json_str_p(mut b, checks_sha.clone())
-    w_lit(mut b, ",\n    \"format\": \"boris-publication-checks\",\n    \"schema_version\": 1,\n    \"target\": \"default\",\n    \"check_count\": 3,\n    \"finding_count\": ")
+    w_lit(mut b, ",\n    \"format\": \"boris-publication-checks\",\n    \"schema_version\": 1,\n    \"target\": \"${target_name}\",\n    \"check_count\": 3,\n    \"finding_count\": ")
     b.push_u64(finding_count)
     w_lit(mut b, "\n  },\n  \"claims\": [")
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
@@ -882,29 +885,29 @@ fn write_edge(mut b: std.bytes.Bytes, kind: str, from: str, to: str, first: bool
     w_lit(mut b, "\n    }")
 }
 
-fn touches_json(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
+fn touches_json(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let abs: [u8] = artifacts_text
     let cbs: [u8] = checks_text
     let cls: [u8] = claims_text
-    w_lit(mut b, "{\n  \"format\": \"boris-publication-touches\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"inputs\": {\n    \"artifacts\": {\n      \"path\": \"_boris/proof/artifacts.json\",\n      \"bytes\": ")
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-touches\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"inputs\": {\n    \"artifacts\": {\n      \"path\": \"_boris/proof/artifacts.json\",\n      \"bytes\": ")
     b.push_u64(abs.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(abs))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-artifacts\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"artifact_count\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-artifacts\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"artifact_count\": ")
     b.push_u64(records.len())
     w_lit(mut b, "\n    },\n    \"checks\": {\n      \"path\": \"_boris/proof/checks.json\",\n      \"bytes\": ")
     b.push_u64(cbs.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(cbs))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-checks\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"check_count\": 3,\n      \"finding_count\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-checks\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"check_count\": 3,\n      \"finding_count\": ")
     b.push_u64(findings.len())
     w_lit(mut b, "\n    },\n    \"claims\": {\n      \"path\": \"_boris/proof/claims.json\",\n      \"bytes\": ")
     b.push_u64(cls.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(cls))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-claims\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"claim_count\": 3,\n      \"limitation_count\": 6\n    }\n  },\n  \"nodes\": [")
-    w_lit(mut b, "\n    {\n      \"kind\": \"target\",\n      \"id\": \"target\",\n      \"metadata\": {\n        \"target\": \"default\"\n      }\n    }")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-claims\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"claim_count\": 3,\n      \"limitation_count\": 6\n    }\n  },\n  \"nodes\": [")
+    w_lit(mut b, "\n    {\n      \"kind\": \"target\",\n      \"id\": \"target\",\n      \"metadata\": {\n        \"target\": \"${target_name}\"\n      }\n    }")
     for i in 0..records.len() {
         let r: ArtifactRecord = records[i]
         w_lit(mut b, ",\n    {\n      \"kind\": \"artifact\",\n      \"id\": ")
@@ -1070,7 +1073,7 @@ fn w_str_array_expanded(mut b: std.bytes.Bytes, items: Vec<str>, indent: str) {
     b.push_str("]")
 }
 
-fn proof_pack_json(records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
+fn proof_pack_json(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
     let statements: [str; 3] = [
         "Every committed artifact record selected by the artifact-integrity check was inspected and matched its declared byte count and SHA-256 digest.",
@@ -1094,27 +1097,27 @@ fn proof_pack_json(records: Vec<ArtifactRecord>, artifacts_text: str, checks_tex
     edge_count += 3 + findings.len()
     for i in 0..3 { edge_count += limitation_ids_for(claim_ids[i]).len() }
     let overall: str = overall_status(lines)
-    w_lit(mut b, "{\n  \"format\": \"boris-publication-proof-pack\",\n  \"schema_version\": 1,\n  \"target\": \"default\",\n  \"vcs_revision\": \"\",\n  \"inputs\": {\n    \"artifacts\": {\n      \"path\": \"_boris/proof/artifacts.json\",\n      \"bytes\": ")
+    w_lit(mut b, "{\n  \"format\": \"boris-publication-proof-pack\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"vcs_revision\": \"\",\n  \"inputs\": {\n    \"artifacts\": {\n      \"path\": \"_boris/proof/artifacts.json\",\n      \"bytes\": ")
     b.push_u64(abs.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(abs))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-artifacts\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"artifact_count\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-artifacts\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"artifact_count\": ")
     b.push_u64(records.len())
     w_lit(mut b, "\n    },\n    \"checks\": {\n      \"path\": \"_boris/proof/checks.json\",\n      \"bytes\": ")
     b.push_u64(cbs.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(cbs))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-checks\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"check_count\": 3,\n      \"finding_count\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-checks\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"check_count\": 3,\n      \"finding_count\": ")
     b.push_u64(findings.len())
     w_lit(mut b, "\n    },\n    \"claims\": {\n      \"path\": \"_boris/proof/claims.json\",\n      \"bytes\": ")
     b.push_u64(cls.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(cls))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-claims\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"claim_count\": 3,\n      \"limitation_count\": 6\n    },\n    \"touches\": {\n      \"path\": \"_boris/proof/touches.json\",\n      \"bytes\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-claims\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"claim_count\": 3,\n      \"limitation_count\": 6\n    },\n    \"touches\": {\n      \"path\": \"_boris/proof/touches.json\",\n      \"bytes\": ")
     b.push_u64(tbs.len())
     w_lit(mut b, ",\n      \"sha256\": ")
     w_json_str_p(mut b, sha256_hex(tbs))
-    w_lit(mut b, ",\n      \"format\": \"boris-publication-touches\",\n      \"schema_version\": 1,\n      \"target\": \"default\",\n      \"node_count\": ")
+    w_lit(mut b, ",\n      \"format\": \"boris-publication-touches\",\n      \"schema_version\": 1,\n      \"target\": \"${target_name}\",\n      \"node_count\": ")
     b.push_u64(node_count)
     w_lit(mut b, ",\n      \"edge_count\": ")
     b.push_u64(edge_count)
