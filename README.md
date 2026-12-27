@@ -19,7 +19,7 @@ tracks the port by subsystem.
 
 ## Run the spike CLI
 
-Install [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21).
+Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25).
 From the repository root:
 
     blood pkg fetch
