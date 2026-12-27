@@ -1,0 +1,42 @@
+namespace boris.core
+
+test "Unicode rejection precedes frontmatter errors and counts UTF-8 bytes" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/z.md", "# \u{1F3F4}\u{E0067}\u{E0062}"),
+        inp("content/a.md", "---\r\ntitle: é\u{202E}\u{E0061}"),
+    ]
+    let html = compile_for_html(inputs)
+    assert html.parse_failed && html.diagnostics.len() == 1
+    assert diags_of(html) == "error: EUNICODE: a.md:2:10: bidi embedding/override control can reorder text away from what a reviewer sees [Use the bidi isolates U+2066-U+2069, or rely on the bidi algorithm, which handles Arabic and Hebrew without overrides]"
+    let ir = compile(inputs)
+    assert ir.parse_failed && ir.pages.is_empty() && ir.diagnostics.len() == 2
+    assert render_diag(ir.diagnostics[1]) == "error: EUNICODE: z.md:1:7: Unicode tag character outside an emoji flag sequence carries hidden ASCII [Remove the tag characters; they are only valid as U+1F3F4 + tag letters + U+E007F]"
+}
+
+test "Unicode accepts balanced isolates, emoji joiners and terminated flag tags unchanged" {
+    let body = "\u{2066}\u{2068}سلام\u{2069}\u{2069} 👩\u{200D}💻 \u{1F3F4}\u{E0067}\u{E007F}\n"
+    let c = compile([inp("content/index.md", body)])
+    assert c.diagnostics.is_empty() && c.warnings.is_empty()
+    assert c.pages[0].body == body
+}
+
+test "Unicode warnings survive only successful parses and never rewrite the source" {
+    let body = "A\u{200B}B \u{200B}\u{200B}\u{200B}"
+    let c = compile([inp("content/index.md", body), inp("content/z.md", "A\u{200B}B\u{2067}")])
+    assert c.warnings.len() == 1 && c.warnings[0].col == 2
+    assert c.warnings[0].message == "zero-width characters interleaved between ASCII letters"
+    assert c.pages[0].body == body
+    assert c.diagnostics.len() == 1 && c.diagnostics[0].col == 6
+    assert c.diagnostics[0].message == "bidi isolate is never closed, so its effect spills into later text"
+    let tail = compile([inp("content/run.md", "\u{AD}\u{2060}\u{200C}")])
+    assert tail.warnings[0].message == "run of zero-width characters"
+}
+
+test "Unicode rejects forbidden scalars and preserves the leading BOM category" {
+    for bad in ["\u{1F}", "\u{80}", "\u{FDD0}", "\u{1FFFF}", "\u{206A}", "\u{FFF9}", "\u{FEFF}", "\u{E007F}", "\u{1F3F4}\u{E0061}x"] {
+        let c = compile([inp("content/x.md", "x$bad")])
+        assert c.parse_failed && c.diagnostics[0].code == "EUNICODE"
+    }
+    let bom = compile([inp("content/x.md", "\u{FEFF}x")])
+    assert bom.diagnostics[0].code == "EINVALIDUTF8"
+}

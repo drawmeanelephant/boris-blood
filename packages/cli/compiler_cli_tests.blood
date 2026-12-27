@@ -670,3 +670,30 @@ test "recipe-scale refuses direct and symlink aliases of the source" {
         assert std.sys.Fs.read_text(path)? == source
     }
 }
+
+test "Unicode smuggling fails before HTML publication and writes only a failed IR report" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-unicode")?
+        defer tmp.close()?
+        let content = std.path.join(tmp.path(), "content")
+        let dist = std.path.join(tmp.path(), "dist")
+        let ir = std.path.join(tmp.path(), "ir")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(std.path.join(content, "a.md"), "# A\n\nx\u{202E}")?
+        std.sys.write_text(std.path.join(content, "b.md"), "# B\n\nx\u{E0061}")?
+        for command in ["validate", "build"] {
+            assert run_compiler([command.clone(), "--input", content.clone(), "--html-dir", dist.clone()]) == 1
+            assert !std.sys.Fs.exists(dist)?
+            assert !std.sys.Fs.exists("${dist}.boris-stage")?
+        }
+        assert run_compiler(["--input", content, "--out", ir.clone(), "--no-rag", "--quiet"]) == 1
+        let report = std.sys.Fs.read_text(std.path.join(ir, "build-report.json"))?
+        assert report.contains("\"ok\": false")
+        assert report.contains("\"errorCount\": 2")
+        assert report.contains("\"code\": \"EUNICODE\"")
+        for name in IR_FILES {
+            if name != "build-report.json" { assert !std.sys.Fs.exists(std.path.join(ir, name))? }
+        }
+        assert !std.sys.Fs.exists("${ir}.boris-stage")?
+    }
+}

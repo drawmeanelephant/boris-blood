@@ -1,0 +1,112 @@
+namespace boris.core
+
+fn unicode_error(path: str, src: str, at: u64, message: str, hint: str) -> Diagnostic {
+    let (line, col) = line_col(src, at, 0)
+    make_diag(path, "EUNICODE", line, col, message, hint)
+}
+
+fn invalid_tag(path: str, src: str, at: u64) -> Diagnostic {
+    unicode_error(path, src, at,
+        "Unicode tag character outside an emoji flag sequence carries hidden ASCII",
+        "Remove the tag characters; they are only valid as U+1F3F4 + tag letters + U+E007F")
+}
+
+fn ascii_letter(cp: u32) -> bool {
+    (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)
+}
+
+fn invisible_warning(path: str, src: str, at: u64, between_letters: bool) -> Diagnostic {
+    let message = if between_letters { "zero-width characters interleaved between ASCII letters" } else { "run of zero-width characters" }
+    let warning = unicode_error(path, src, at, message,
+        "Remove the zero-width characters, or report this as a false positive if the text genuinely needs them")
+    warning.is_warning = true
+    warning
+}
+
+/// Scan authored UTF-8 before splitting off frontmatter. The first rejection
+/// takes precedence over any advisory finding. Columns count bytes.
+fn source_unicode(path: str, src: str) -> Option<Diagnostic> {
+    let offset: u64 = 0
+    let prev: u32 = 0
+    let depth: u64 = 0
+    let isolate: u64 = 0
+    let in_tags = false
+    let tag_start: u64 = 0
+    let run: u64 = 0
+    let run_start: u64 = 0
+    let after_letter = false
+    let warning: Option<Diagnostic> = .None
+    let remove = "Remove the character; it has no rendered meaning"
+    for scalar in src.chars() {
+        let cp: u32 = scalar
+        let at = offset
+        offset += if cp < 0x80 { 1 } else if cp < 0x800 { 2 } else if cp < 0x10000 { 3 } else { 4 }
+
+        // A black flag can introduce one or more tag letters and CANCEL TAG.
+        if in_tags {
+            if cp >= 0xE0020 && cp <= 0xE007E { continue }
+            if cp != 0xE007F { return .Some(invalid_tag(path, src, tag_start)) }
+            in_tags = false
+            prev = cp
+            continue
+        }
+        if cp >= 0xE0000 && cp <= 0xE007F {
+            if prev != 0x1F3F4 || cp < 0xE0020 || cp > 0xE007E {
+                return .Some(invalid_tag(path, src, at))
+            }
+            in_tags = true
+            tag_start = at
+            continue
+        }
+        if (cp < 32 && cp != 9 && cp != 10 && cp != 13) || (cp >= 127 && cp <= 159) {
+            return .Some(unicode_error(path, src, at, "control character is not allowed in content source", remove))
+        }
+        if (cp >= 0xFDD0 && cp <= 0xFDEF) || cp % 65536 >= 0xFFFE {
+            return .Some(unicode_error(path, src, at, "Unicode noncharacter is not allowed in content source", remove))
+        }
+        if cp >= 0x206A && cp <= 0x206F {
+            return .Some(unicode_error(path, src, at, "deprecated Unicode format control is not allowed in content source", remove))
+        }
+        if cp >= 0xFFF9 && cp <= 0xFFFB {
+            return .Some(unicode_error(path, src, at, "interlinear annotation character is not intended for interchange", remove))
+        }
+        if cp >= 0x202A && cp <= 0x202E {
+            return .Some(unicode_error(path, src, at,
+                "bidi embedding/override control can reorder text away from what a reviewer sees",
+                "Use the bidi isolates U+2066-U+2069, or rely on the bidi algorithm, which handles Arabic and Hebrew without overrides"))
+        }
+        if cp == 0xFEFF {
+            if at == 0 {
+                return .Some(make_diag(path, "EINVALIDUTF8", 1, 1, "UTF-8 BOM is not allowed",
+                    "Remove the byte-order mark and save the file as UTF-8"))
+            }
+            return .Some(unicode_error(path, src, at,
+                "U+FEFF inside the document is a zero-width control; use U+2060 if a word joiner is intended",
+                "Remove U+FEFF, or use U+2060 WORD JOINER"))
+        }
+        if cp >= 0x2066 && cp <= 0x2068 {
+            if depth == 0 { isolate = at }
+            depth += 1
+        } else if cp == 0x2069 && depth > 0 { depth -= 1 }
+
+        if cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xAD {
+            if run == 0 { run_start = at; after_letter = ascii_letter(prev) }
+            run += 1
+        } else if run > 0 {
+            let between = after_letter && ascii_letter(cp)
+            if !warning.is_some() && (between || run >= 3) {
+                warning = .Some(invisible_warning(path, src, run_start, between))
+            }
+            run = 0
+        }
+        prev = cp
+    }
+    if in_tags { return .Some(invalid_tag(path, src, tag_start)) }
+    if depth > 0 {
+        return .Some(unicode_error(path, src, isolate,
+            "bidi isolate is never closed, so its effect spills into later text",
+            "Close each isolate with U+2069 (POP DIRECTIONAL ISOLATE)"))
+    }
+    if !warning.is_some() && run >= 3 { return .Some(invisible_warning(path, src, run_start, false)) }
+    warning
+}

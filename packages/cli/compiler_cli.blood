@@ -1472,6 +1472,7 @@ fn is_adapter_error(d: boris.core.Diagnostic) -> bool {
 
 fn print_html_warnings(warnings: Vec<boris.core.Diagnostic>) needs { std.sys.Stdio } {
     for w in warnings.view_of() {
+        if w.code == "EUNICODE" { std.sys.Stdio.eprintln(boris.core.render_diag(w)); continue }
         std.sys.Stdio.eprintln("warning: ${w.code}: ${w.path}:${w.line}:${w.col}: ${w.message}")
     }
 }
