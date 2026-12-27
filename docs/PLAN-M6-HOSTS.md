@@ -83,36 +83,46 @@ response, not a file write (`preview_server.zig:10-18`).
 
 ### S3 — Editor host (Svelte client via CLI diagnostics)
 
-**Milestone text** `docs/MILESTONES.md:50`: existing Svelte client opens,
-edits, validates, previews a fixture; diagnostics compared with CLI, not a
-second parser.
+**First integration for #29.** Run from the Blood checkout with Node 22.18+
+and Zig 0.17.1. The export and fixture are disposable. The editor source,
+client and contract come from the same revision as the parity corpus.
 
-**Prior art** — Zig editor host (`~/dev/boris/editor/`): `src/main.zig` prints
-`BORIS_EDITOR_URL=http://127.0.0.1:<port>/#token=...` to stderr, calls a fixed
-`boris --version` + `boris validate/check` and surfaces those diagnostics.
-`src/file_api.zig` restricts writes to `content/**` + `boris.json`;
-`src/validation_daemon.zig` reuses the validate preflight
-(`watch-mode.md:14-22`, single synthetic target, no output).
-No browser-side Markdown parse — Boris is sole parser/graph authority
-(`editor/README.md:6-10`). `/api/files` restores `last_open`.
+```sh
+work=$(mktemp -d)
+git -C "$HOME/dev/boris" archive b19bccc3b3acb8be20692d6c7c32750affc982be | tar -xf - -C "$work"
+(cd "$work" && zig build --build-file editor/build.zig)
+blood pkg fetch
+blood build boris.main -o "$work/boris-blood"
+node tests/editor_integration.mjs "$work/boris-blood" "$work"
+```
 
-**Harness sketch**
+The test imports the Svelte client's `editor/ui/src/lib/api.ts` in Node.
+It supplies the launch location and relative URL resolution. The client
+chooses the default file and sends the session token over real loopback HTTP.
+The test drives the requests made by `App.svelte`, `problems.svelte.ts` and
+`preview.svelte.ts` under the pinned `docs/contracts/editor-host.md` §§3–8.
 
-`python
-ed = spawn_editor(boris_bin=blood_bin, project=site)
-url = parse_launch_line(ed.stderr)          # BORIS_EDITOR_URL regex, editor/README md launch contract
-api_post(url, "/api/files/write", {"path":"content/guides/new.md","body": valid_md})
-assert api_get(url, "/api/files/read?path=content/guides/new.md") == valid_md
-# Diagnostics channel — same bytes as CLI
-cli_diags = run(blood_bin, ["validate", "--report", "-"], cwd=site)  # structured diags
-api_diags = api_get(url, "/api/diagnostics")
-assert sorted(api_diags) == sorted(cli_diags)
-# Preview delegated to backends above
-assert api_get(url, "/api/preview/status")["generation"] == expected
-`
+- Open the valid-site fixture through `/api/files/open` and save through
+  `/api/files/save` with the fingerprint returned by the host.
+- Demand validation through `/api/commands/run` after opening, introducing
+  `parentEntry` and repairing the page. Check that `/api/validate-state`
+  advances and compare every forwarded diagnostic field with the compiler
+  report. A separate one-shot Blood `validate --input content --report PATH`
+  must match the supervised validation daemon's report byte for byte.
+- Rebuild via `/api/preview/rebuild`, which runs `build --input content
+  --incremental --html-dir dist`. A failed rebuild keeps the last good HTML
+  and generation. After recovery, fetch the tokened URL on the separate
+  preview origin and compare its body with the new `dist/index.html`.
 
-Negative: scripted `save` with `../` escapes rejected before hitting Blood
-(`file_api.zig` contract); no extra parser in JS.
+**Remaining blockers.** The pinned Zig host still owns launch, authentication,
+safe writes, daemon supervision and preview delivery. Replace it behind the
+same contract and run the mounted Svelte shell and host conformance suite
+without Zig. The Node test exercises the client's transport and startup file
+selection only. On macOS the pinned compiler supplies preview routes, while
+Blood returns `routes: null` because its incremental build lacks the host's
+`dist/.boris-cache/manifest.json`. Browse site works, but Preview this page
+needs that mapping. The separate Build HTML command also needs Blood
+`build --report`. Profile and adapter sessions remain unverified.
 
 ### S4 — Wasm ABI (`compileBundle` feasibility probe + Worker)
 

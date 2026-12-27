@@ -267,7 +267,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if flag == "--port" || (watch_requested && (flag == "--theme" || flag == "--report")) || ((command == "build" || command == "validate") && flag == "--target") {
+        if flag == "--port" || (watch_requested && flag == "--theme") ||
+            ((watch_requested || command == "validate") && flag == "--report") ||
+            ((command == "build" || command == "validate") && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
             let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
@@ -1826,7 +1828,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return 3
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, false)
-    if config.watch { stats.diagnostics = boris.core.diagnostic_records(compiled) }
+    if config.watch || !config.report.is_empty() { stats.diagnostics = boris.core.diagnostic_records(compiled) }
     print_html_warnings(compiled.warnings)
     if compiled.invalid_path.is_some() {
         stats.failure = "InvalidPath"
@@ -1983,7 +1985,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         let ts = BuildStats {}
         let code: u8 = run_build_target(tc, mut ts)?
         if config.command == "validate" && code == 1 {
-            if config.watch {
+            if config.watch || !config.report.is_empty() {
                 stats.failure = ts.failure.clone()
                 for d in ts.diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
             }
@@ -2332,6 +2334,15 @@ fn report_html_target(config: CliConfig) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
 }
 
+fn write_validation_report(config: CliConfig, code: u8, diagnostics: Vec<boris.core.Diagnostic>) needs { std.sys.Fs, std.sys.Stdio } {
+    let report = boris.core.validation_report(config.input, config.html_dir, code == 0, diagnostics)
+    try { std.sys.Fs.write_atomic(config.report, report)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !config.watch_json { std.sys.Stdio.eprintln("error: failed to write report ${config.report}: ${kind}") }
+        }
+    }
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     if config.watch {
         try { return run_watch(config)? } catch {
@@ -2375,7 +2386,12 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     }
     if config.command == "build" || config.command == "validate" {
         let stats = BuildStats {}
-        return run_build(config, mut stats)?
+        let code = run_build(config, mut stats)?
+        if !config.report.is_empty() {
+            stats.diagnostics.sort_by(|a, b| boris.core.diag_cmp(a, b))
+            write_validation_report(config, code, stats.diagnostics)
+        }
+        return code
     }
 
     let show_progress: bool = !config.quiet && config.command == "ir"

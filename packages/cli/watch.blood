@@ -167,12 +167,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
         if !d.is_warning { state.summary = boris.core.render_diag(d); break }
     }
     if validating && !config.report.is_empty() {
-        let report = boris.core.validation_report(config.input, config.html_dir, code == 0, stats.diagnostics)
-        try { std.sys.Fs.write_atomic(config.report, report)? } catch {
-            std.sys.IoError { kind, .. } => {
-                if !config.watch_json { std.sys.Stdio.eprintln("error: failed to write report ${config.report}: ${kind}") }
-            }
-        }
+        write_validation_report(config, code, stats.diagnostics)
     }
     if config.watch_json {
         let pages: Option<u64> = if validating { .None } else { .Some(stats.pages_written) }
