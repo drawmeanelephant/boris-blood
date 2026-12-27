@@ -86,6 +86,15 @@ def main():
                 p.communicate(timeout=60)
             if sorted(p.returncode for p in procs) != [0, 2] or tree(cwd / 'site') != docs_tree:
                 raise AssertionError(f'{binary}: race failed or winner tree was changed')
+        # A failed success report must not roll back the completed starter.
+        for n, exe in enumerate((zig, blood)):
+            d = root / f'closed-report-{n}'
+            d.mkdir()
+            with open('/dev/null', 'rb') as bad_stderr:
+                result = subprocess.run(['boris', 'init', 'site'], executable=str(exe), cwd=d,
+                                        stdout=subprocess.PIPE, stderr=bad_stderr)
+            if result.returncode != 0 or tree(d / 'site') != docs_tree:
+                raise AssertionError(f'{exe}: failed report discarded starter or changed exit code')
         # Review regressions: exact diagnostics and filesystem effects.
         for argv in (['--version'], ['-V'], ['--build-info'], ['--type='], ['--type', '']):
             dirs = [root / f'info-{len(list(root.iterdir()))}-{n}' for n in range(2)]
