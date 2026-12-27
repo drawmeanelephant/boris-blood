@@ -86,6 +86,43 @@ def main():
                 p.communicate(timeout=60)
             if sorted(p.returncode for p in procs) != [0, 2] or tree(cwd / 'site') != docs_tree:
                 raise AssertionError(f'{binary}: race failed or winner tree was changed')
+        # Review regressions: exact diagnostics and filesystem effects.
+        for argv in (['--version'], ['-V'], ['--build-info'], ['--type='], ['--type', '']):
+            dirs = [root / f'info-{len(list(root.iterdir()))}-{n}' for n in range(2)]
+            for d in dirs:
+                d.mkdir()
+            compare(*(command(exe, d, *argv) for exe, d in zip((zig, blood), dirs)), f'info {argv}')
+        for label, setup, argv in (
+            ('symlink-target', 'symlink', ['site', '--quiet']),
+            ('long-target', 'long', ['site', '--quiet']),
+            ('readonly-target', 'readonly', ['site', '--quiet']),
+            ('dotdot-target', 'dotdot', ['../site']),
+        ):
+            dirs = [root / f'{label}-{n}' for n in range(2)]
+            for d in dirs:
+                (d / 'cwd').mkdir(parents=True)
+                if setup == 'symlink':
+                    (d / 'real').mkdir()
+                    (d / 'cwd' / 'site').symlink_to(d / 'real', target_is_directory=True)
+                elif setup == 'long':
+                    argv = ['a' * 256, '--quiet']
+                elif setup == 'readonly':
+                    (d / 'cwd' / 'site').mkdir()
+                    (d / 'cwd' / 'site').chmod(0o555)
+            results = [command(exe, d / 'cwd', *argv) for exe, d in zip((zig, blood), dirs)]
+            if setup == 'readonly':
+                for d in dirs:
+                    (d / 'cwd' / 'site').chmod(0o755)
+            compare(*results, label)
+            if setup == 'symlink' and any(any((d / 'real').iterdir()) for d in dirs):
+                raise AssertionError(f'{label}: symlink destination was modified')
+            if setup == 'dotdot':
+                for d, result in zip(dirs, results):
+                    target = d / 'site'
+                    if not target.is_dir():
+                        raise AssertionError(f'{label}: target missing')
+                    if b'verified:' in result.stderr or b'skipped the starter compile probe' not in result.stderr:
+                        raise AssertionError(f'{label}: wrong probe disposition: {result.stderr!r}')
         print('outside target, refusals, and competing initializers match')
 
 

@@ -55,25 +55,53 @@ fn init_remove_file(path: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
+fn init_io_error_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotDir => "NotDir",
+        .Exists => "PathAlreadyExists",
+        .IsDir => "IsDir",
+        .Invalid => "BadPathName",
+        .Denied => "AccessDenied",
+        .NotFound => "FileNotFound",
+        .Other { code } => if code == std.os.ENAMETOOLONG { "NameTooLong" } else { "Unexpected" },
+        _ => "Unexpected",
+    }
+}
+
+fn init_create_target_error(name: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: cannot create target directory: ${name}")
+    false
+}
+
 fn init_create_target(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    try {
-        std.sys.Fs.make_dir_all(dir)?
-        true
+    if dir.is_empty() { return init_create_target_error("BadPathName") }
+    let path: str = std.path.normalize(dir)
+    // Zig's createDirPath opens the final component without following links.
+    // Reject a linked target itself, while still allowing a linked parent.
+    let existing: Option<std.sys.FileKind> = try {
+        .Some(std.sys.Fs.lstat(path)?.kind)
     } catch {
         std.sys.IoError { kind, .. } => {
-            let name: str = if kind is .NotDir || kind is .Exists || kind is .IsDir {
-                "NotDir"
-            } else if kind is .Invalid {
-                "BadPathName"
-            } else if kind is .Denied {
-                "AccessDenied"
-            } else if kind is .NotFound {
-                "FileNotFound"
-            } else {
-                "Unexpected"
+            if kind is .NotFound { .None } else { return init_create_target_error(init_io_error_name(kind)) }
+        }
+    }
+    match existing {
+        .Some(kind) => {
+            if kind is .Dir { return true }
+            init_create_target_error("NotDir")
+        }
+        .None => {
+            try {
+                std.sys.Fs.make_dir_all(path)?
+                true
+            } catch {
+                std.sys.IoError { kind, .. } => {
+                    let name: str = if kind is .NotDir || kind is .Exists || kind is .IsDir {
+                        "NotDir"
+                    } else { init_io_error_name(kind) }
+                    init_create_target_error(name)
+                }
             }
-            std.sys.Stdio.eprintln("error: cannot create target directory: ${name}")
-            false
         }
     }
 }
@@ -95,6 +123,12 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
         if word == "--help" || word == "-h" {
             std.sys.Stdio.write_err_bytes(init_decode(INIT_HELP_HEX))?
             return 0
+        } else if word == "--version" || word == "-V" {
+            std.sys.Stdio.write_out("${boris.core.COMPILER_ID}\n")?
+            return 0
+        } else if word == "--build-info" {
+            std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${boris.core.COMPILER_ID}\", \"vcsRevision\": \"\"}\n")?
+            return 0
         } else if word == "--quiet" {
             if seen_quiet { return oracle_usage_error("duplicate option: init") }
             seen_quiet = true
@@ -107,6 +141,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
                 if i >= args.len() { return oracle_usage_error("missing value for init") }
                 kind = args[i].clone()
             } else { kind = word[7..word.len()].clone() }
+            if kind.is_empty() { return oracle_usage_error("empty value for init") }
         } else if word.starts_with("-") {
             return oracle_usage_error("unknown option: init (try --help)")
         } else {
@@ -128,7 +163,8 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
                 std.sys.Stdio.eprintln("error: target directory contains .boris-init.lock — another boris init is running there or a previous one was interrupted; remove that file to retry")
                 return 2
             }
-            fail std.sys.IoError { kind, path }
+            std.sys.Stdio.eprintln("error: boris init failed: ${init_io_error_name(kind)}")
+            return 3
         }
     }
     std.sys.Fs.close(move fd)?
@@ -161,7 +197,8 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
     if kind == "textile" { probe_args.push("--textile") }
     let cwd: str = std.sys.Fs.resolve(".")?
     let target: str = std.sys.Fs.resolve(dir)?
-    let within: bool = target == cwd || target.starts_with("${cwd}/") || cwd == "/"
+    let rel_target: str = std.path.relative(cwd, target)
+    let within: bool = !rel_target.starts_with("..")
     if force_failure {
         std.sys.Fs.make_dir_all(probe)?
         std.sys.write_text(std.path.join(probe, "test-output"), "probe")?

@@ -90,3 +90,48 @@ test "empty directory removal is non-recursive" {
         assert !std.sys.Fs.exists(child)?
     }
 }
+
+test "init rejects a symlinked target without touching its destination" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-symlink")?
+        defer tmp.close()?
+        let other: str = std.path.join(tmp.path(), "other")
+        std.sys.Fs.make_dir_all(other)?
+        let link: str = std.path.join(tmp.path(), "link")
+        std.sys.Fs.symlink("other", link)?
+        assert run_init(["init", link, "--quiet"])? == 2
+        assert std.sys.Fs.list(other)?.len() == 0
+    }
+}
+
+test "init rejects empty type and overlong target components" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-init-target-shape")?
+        defer tmp.close()?
+        assert run_init(["init", "--type=", "--quiet"])? == 2
+        let long_name: str = "a"
+        let i: u64 = 0
+        while i < 255 { long_name = "${long_name}a"; i += 1 }
+        assert run_init(["init", std.path.join(tmp.path(), long_name), "--quiet"])? == 2
+        assert std.sys.Fs.list(tmp.path())?.len() == 0
+    }
+}
+
+test "init info flags short-circuit to the oracle output" {
+    provide { std.sys.Host } {
+        assert run_init(["init", "--version"])? == 0
+        assert run_init(["init", "-V"])? == 0
+        assert run_init(["init", "--build-info"])? == 0
+    }
+}
+
+test "init treats a leading-dot-dot target as outside the probe" {
+    provide { std.sys.Host } {
+        let cwd: str = std.sys.Fs.resolve(".")?
+        let dir: str = std.path.join(cwd, "..site")
+        assert !std.sys.Fs.exists(dir)?
+        assert run_init(["init", "..site"])? == 0
+        assert std.sys.Fs.exists(std.path.join(dir, "boris.json"))?
+        let _ = init_remove_tree(dir)
+    }
+}
