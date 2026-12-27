@@ -85,14 +85,12 @@ pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResu
     if ok {
         artifacts.push(EmbedArtifact { path: "manifest.json", media_type: "application/json", bytes: manifest.clone() })
         artifacts.push(EmbedArtifact { path: "graph.json", media_type: "application/json", bytes: graph_json(compiled.pages, compiled.edges) })
-    }
-    artifacts.push(EmbedArtifact { path: "build-report.json", media_type: "application/json", bytes: build_report_json(ok, "", "", compiled) })
-    if ok {
         artifacts.push(EmbedArtifact { path: "completion.json", media_type: "application/json", bytes: completion_json(compiled.pages) })
     }
+    artifacts.push(EmbedArtifact { path: "build-report.json", media_type: "application/json", bytes: build_report_json(ok, "", "", compiled) })
     EmbedResult {
-        ok: ok, diagnostics: compiled.diagnostics, artifacts: artifacts, manifest_json: manifest,
-        compiler_id: COMPILER_ID, schema_version: SCHEMA_VERSION,
+        ok: ok, diagnostics: diagnostic_records(compiled), artifacts: artifacts, manifest_json: manifest,
+        compiler_id: compiler_id(compiled.pages), schema_version: schema_version(compiled.pages),
     }
 }
 

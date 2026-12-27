@@ -13,9 +13,9 @@ test "memory bundle emits IR with a shared include" {
     assert result.artifacts[0].bytes == result.manifest_json
     assert result.manifest_json.contains("index.md")
     assert result.artifacts[1].path == "graph.json"
-    assert result.artifacts[2].path == "build-report.json"
-    assert result.artifacts[2].bytes.contains("\"ok\": true")
-    assert result.artifacts[3].path == "completion.json"
+    assert result.artifacts[3].path == "build-report.json"
+    assert result.artifacts[3].bytes.contains("\"ok\": true")
+    assert result.artifacts[2].path == "completion.json"
 }
 
 fn check_embed_failure(field: str, code: str) {
@@ -70,4 +70,39 @@ test "IR only embed rejects rendering options" {
         assert result.diagnostics[0].code == "UnsupportedConfig"
         assert result.artifacts.is_empty()
     }
+}
+
+fn check_embed_versions(result: EmbedResult, compiler: str, schema: str) {
+    assert result.ok
+    assert result.compiler_id == compiler
+    assert result.schema_version == schema
+    assert result.artifacts.len() == 4
+    for artifact in result.artifacts.view_of() {
+        if artifact.path != "graph.json" { assert artifact.bytes.contains(result.compiler_id) }
+        if artifact.path != "completion.json" {
+            assert artifact.bytes.contains(result.schema_version)
+        }
+    }
+}
+
+test "semantic bundle metadata matches published IR" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "---\ntitle: Home\nrelations: [relates_to=guide]\n---\n" },
+        EmbedSource { path: "guide.md", text: "---\ntitle: Guide\n---\n" },
+    ], EmbedConfig {})
+    check_embed_versions(result, SEMANTIC_COMPILER_ID, SEMANTIC_SCHEMA_VERSION)
+}
+
+test "recipe metadata and nonfatal warnings match published IR" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.cook", text: "---\ntitle: Soup\n---\nAdd @water{1%cup}.\nAdd @salt{1\n" },
+    ], EmbedConfig { input_format: .Cook })
+    check_embed_versions(result, RECIPE_COMPILER_ID, RECIPE_SCHEMA_VERSION)
+    assert result.diagnostics.len() == 1
+    let warning = result.diagnostics[0]
+    assert warning.is_warning
+    assert warning.code == "ECOOKLANG"
+    assert warning.message.contains("unclosed-braces")
+    assert result.artifacts[3].bytes.contains(warning.code)
+    assert result.artifacts[3].bytes.contains(warning.message)
 }
