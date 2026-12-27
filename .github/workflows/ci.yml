@@ -24,20 +24,20 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
-            sha256: d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
           - os: macos-15
             platform: macos-arm64
-            sha256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.21
+      - name: Install Blood 0.0.25
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --location --retry 3 -o blood.tar.gz \
-            'https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-${{ matrix.platform }}.tar.gz'
+            'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-${{ matrix.platform }}.tar.gz'
           echo '${{ matrix.sha256 }}  blood.tar.gz' | shasum -a 256 -c -
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
@@ -58,12 +58,12 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
-            sha256: d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
             zig_asset: zig-x86_64-linux-0.17.1.tar.xz
             zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
           - os: macos-15
             platform: macos-arm64
-            sha256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
             zig_asset: zig-aarch64-macos-0.17.1.tar.xz
             zig_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
     steps:
@@ -102,11 +102,11 @@ jobs:
           cd "$export_dir"
           zig build -Dvcs-revision=
           shasum -a 256 zig-out/bin/boris | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Install Blood 0.0.21
+      - name: Install Blood 0.0.25
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-${{ matrix.platform }}.tar.gz'
+          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-${{ matrix.platform }}.tar.gz'
           echo '${{ matrix.sha256 }}  blood.tar.gz' | shasum -a 256 -c -
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
