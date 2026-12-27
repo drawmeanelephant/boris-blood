@@ -141,6 +141,11 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/parity.py --commands html,html-nonquiet --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/m3-html.txt"
+      - name: M5 adapter and recipe scale parity (required)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tests/adapter_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/m5.txt"
       - name: Full parity (required)
         shell: bash
         run: |

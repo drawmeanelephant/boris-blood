@@ -1,0 +1,35 @@
+namespace boris.core
+
+// Exact source and adapted bytes from textile-compatibility at b19bccc3.
+test "Textile adapts both pinned pages before component and dependency scans" {
+    let inputs: Vec<SourceInput> = [
+        inp("content/guides/intro.textile", "---\ntitle: Introduction\nparent: index\nstatus: published\ntags: [guide]\n---\nh2. Introduction\n\np. This satellite keeps the existing Trunk/Satellite graph.\n"),
+        inp("content/index.textile", "---\nid: index\ntitle: Textile Tribute\nstatus: published\ntags: [textile, dean-allen]\n---\nh1. Textile Tribute\n\nA *strong* and _careful_ paragraph with +inserted+ and -deleted- text, @code@, and \"Textile\":https://textile-lang.com/.\n\nLiteral comparison: 5 < 7 & 8 > 3.\n\nbq. A small language can leave a long shadow.\n\n* Load\n* Roll\n\np. Then continue in order.\n\n# Ignite\n# Reset\n"),
+    ]
+    let compiled = compile_with_format(inputs, .Textile, true)
+    assert diags_of(compiled) == ""
+    assert ids_of(compiled) == "guides/intro,index"
+    assert compiled.pages[0].parent_index == .Some(1)
+    assert compiled.pages[0].body_offset == 74
+    assert compiled.pages[1].body_offset == 87
+    assert compiled.pages[0].body == "## Introduction\n\nThis satellite keeps the existing Trunk/Satellite graph.\n"
+    assert compiled.pages[1].body == "# Textile Tribute\n\nA **strong** and *careful* paragraph with <ins>inserted</ins> and ~~deleted~~ text, `code`, and [Textile](https://textile-lang.com/).\n\nLiteral comparison: 5 &lt; 7 &amp; 8 &gt; 3.\n\n> A small language can leave a long shadow.\n\n- Load\n- Roll\n\nThen continue in order.\n\n1. Ignite\n2. Reset\n"
+}
+
+test "Textile invalid tree retains the three source-relative diagnostics" {
+    let compiled = compile_with_format([
+        inp("content/attributes.textile", "---\ntitle: Attributes are unsupported\n---\nh2{color:red}. Styled heading\n"),
+        inp("content/malformed.textile", "---\ntitle: Malformed supported syntax\n---\nA *strong phrase without a closer.\n"),
+        inp("content/table.textile", "---\ntitle: Tables are unsupported\n---\ntable.\n| Header | Value |\n| One | Two |\n"),
+    ], .Textile, true)
+    assert compiled.parsed_count == 3
+    assert compiled.diagnostics.len() == 3
+    assert compiled.diagnostics[0].message == "malformed heading or unsupported Textile heading attributes/CSS"
+    assert compiled.diagnostics[1].message == "unclosed Textile phrase modifier"
+    assert compiled.diagnostics[1].col == 3
+    assert compiled.diagnostics[2].message == "Textile tables and table modifiers are unsupported"
+    for d in compiled.diagnostics.view_of() {
+        assert d.code == ETEXTILE
+        assert d.line == 4
+    }
+}

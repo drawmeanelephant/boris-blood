@@ -24,6 +24,9 @@ pub struct LocatedSpan {
 }
 
 pub struct ExpansionResult {
+    // Occurrence zero in an adapter expansion is based on generated Markdown.
+    // Includes still use the original physical source and its own offset.
+    adapted_root: Option<str> = .None
     pub text: str
     pub runs: Vec<OriginRun>
     pub diagnostics: Vec<Diagnostic>
@@ -206,7 +209,16 @@ pub fn expand_page(page: Page, sources: Vec<SourceInput>) -> ExpansionResult {
     if !ok {
         return ExpansionResult { text: "", runs: [], diagnostics: state.diagnostics }
     }
+    let adapted_root: Option<str> = .None
+    if is_cook_page_file(page.source_path) || is_textile_page_file(page.source_path) {
+        if find_source(sources, page.source_path) is .Some(input) {
+            if input.text is .Some(raw) && page.body_offset <= raw.len() {
+                adapted_root = .Some("${raw[0..page.body_offset]}${page.body}")
+            }
+        }
+    }
     ExpansionResult {
+        adapted_root: adapted_root,
         text: state.text.into_str_lossy(),
         runs: state.runs,
         diagnostics: [],
@@ -263,6 +275,12 @@ pub fn ExpansionResult.locate_offset(result: ExpansionResult, offset: u64) -> Op
     .None
 }
 
+fn ExpansionResult.origin_text(result: ExpansionResult, sources: Vec<SourceInput>, located: LocatedSpan) -> Option<str> {
+    if located.occurrence == 0 && result.adapted_root.is_some() { return result.adapted_root.clone() }
+    let input = find_source(sources, located.path)?
+    input.text
+}
+
 pub fn ExpansionResult.locate_bytes(
     result: ExpansionResult,
     sources: Vec<SourceInput>,
@@ -270,8 +288,7 @@ pub fn ExpansionResult.locate_bytes(
     expected: str,
 ) -> Option<LocatedSpan> {
     let located: LocatedSpan = result.locate(span)?
-    let input: SourceInput = find_source(sources, located.path)?
-    let text: str = input.text?
+    let text = result.origin_text(sources, located)?
     if located.span.end > text.len() { return .None }
     if text[located.span.start..located.span.end] != expected { return .None }
     .Some(located)
@@ -312,5 +329,5 @@ pub fn ExpansionResult.with_edits(result: ExpansionResult, edits: Vec<TextEdit>)
         cursor = edit.span.end
     }
     copy_expanded(result, cursor, result.text.len(), mut out, mut runs)
-    ExpansionResult { text: out.into_str_lossy(), runs: runs, diagnostics: result.diagnostics.clone() }
+    ExpansionResult { text: out.into_str_lossy(), runs: runs, adapted_root: result.adapted_root.clone(), diagnostics: result.diagnostics.clone() }
 }
