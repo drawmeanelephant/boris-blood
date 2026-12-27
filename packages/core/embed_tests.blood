@@ -116,6 +116,25 @@ fn check_scan_failure(result: EmbedResult, code: str, report: str) {
     assert result.artifacts[0].bytes == report
 }
 
+test "memory scan failures preserve supplied path order" {
+    let valid = "---\ntitle: Home\n---\n# Home\n"
+    let forward = compile_bundle([
+        EmbedSource { path: "a.textile", text: valid.clone() },
+        EmbedSource { path: "./C:/test.md", text: valid.clone() },
+    ], EmbedConfig {})
+    assert !forward.ok
+    assert forward.diagnostics.len() == 1
+    assert forward.diagnostics[0].code == "ETEXTILE"
+
+    let reverse = compile_bundle([
+        EmbedSource { path: "./C:/test.md", text: valid.clone() },
+        EmbedSource { path: "a.textile", text: valid.clone() },
+    ], EmbedConfig {})
+    assert !reverse.ok
+    assert reverse.diagnostics.len() == 1
+    assert reverse.diagnostics[0].code == "EINVALIDPATH"
+}
+
 test "accepted bundle paths with invalid page IDs publish a failed report" {
     for path in ["bad name.md", "./C:/test.md"] {
         let result = compile_bundle([EmbedSource { path: path.clone(), text: "Hello" }], EmbedConfig {})

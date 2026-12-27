@@ -208,7 +208,8 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
 
     let discovered: Vec<Discovered> = []
     let foreign: Vec<InputFormat> = []
-    for inp in sorted.view_of() {
+    let scan_inputs: Vec<SourceInput> = if provider == .Memory { copy_sources(inputs) } else { copy_sources(sorted) }
+    for inp in scan_inputs.view_of() {
         let source_path: str = relative_source_path(inp.path, inp.root)
         let segs = source_path.split("/")
         if segs.len() > 0 && segs[0] == "includes" { continue }
@@ -218,6 +219,13 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
             .None => continue,
         }
         if kind != format {
+            if provider == .Memory {
+                return Compiled {
+                    pages: [], edges: [], diagnostics: [mode_mismatch(format, kind, provider)], sources: copy_sources(inputs),
+                    parse_failed: false, discovered_count: 0, parsed_count: 0,
+                    invalid_path: .None, foreign: .Some(input_format_name(kind)),
+                }
+            }
             if !foreign.contains(kind) { foreign.push(kind) }
             continue
         }
