@@ -123,6 +123,21 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/reports"
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            brew install llvm@22 lld@22
+            BLOOD_CC="$(brew --prefix llvm@22)/bin/clang"
+            BLOOD_WASM_LD="$(brew --prefix lld@22)/bin/wasm-ld"
+          else
+            if [[ ! -x /usr/bin/clang-18 || ! -x /usr/bin/wasm-ld-18 ]]; then
+              sudo apt-get update
+              sudo apt-get install -y clang-18 lld-18
+            fi
+            BLOOD_CC=/usr/bin/clang-18
+            BLOOD_WASM_LD=/usr/bin/wasm-ld-18
+          fi
+          export BLOOD_CC BLOOD_WASM_LD
+          "$BLOOD_CC" --print-targets | grep wasm32
+          "$BLOOD_WASM_LD" --version
           report="$RUNNER_TEMP/reports/wasm-worker.txt"
           node scripts/wasm_probe.mjs --blood "$BORIS_ZIG_ROOT/zig-out/bin/boris-embed-small.wasm" | tee "$report"
           grep -q '^BLOOD_WORKER_IR_VERIFIED ' "$report"
