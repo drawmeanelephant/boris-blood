@@ -1,6 +1,25 @@
 
 namespace boris
 
+test "validate checks multiple targets without publishing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-multi-validate")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let content: str = std.path.join(root, "content")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        let one: str = std.path.join(root, "one")
+        let two: str = std.path.join(root, "two")
+        let args: Vec<str> = ["validate", "--input", content.clone(), "--html-layout", layout, "--target", "a=${one}", "--target", "b=${two}", "--quiet"]
+        assert run_compiler(args.clone()) == 0
+        assert !std.sys.Fs.exists(one)?
+        assert !std.sys.Fs.exists(two)?
+        std.sys.write_text(std.path.join(content, "broken.md"), "---\nparent: absent\n---\n# Broken\n")?
+        assert run_compiler(args) == 1
+    }
+}
+
 test "target isolation: file output is preserved" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-file")?

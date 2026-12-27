@@ -1819,7 +1819,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     }
     if config.command == "validate" {
         if !audit_links(config, preflight, pages, mut stats)? { return target_failure("LinkAuditFailed") }
-        if !config.quiet && !config.watch { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
+        if !config.quiet && !config.watch && !config.multi_target { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
         return 0
     }
     let out = std.path.normalize(config.html_dir)
@@ -1880,7 +1880,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
 }
 
 fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if config.targets.len() <= 1 || config.command == "validate" {
+    if config.targets.len() <= 1 {
         return run_build_target(config, mut stats)?
     }
     let total: u64 = config.targets.len()
@@ -1891,6 +1891,13 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         let tc: CliConfig = target_config(config, t)
         let ts = BuildStats {}
         let code: u8 = run_build_target(tc, mut ts)?
+        if config.command == "validate" && code == 1 {
+            if config.watch {
+                stats.failure = ts.failure.clone()
+                for d in ts.diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
+            }
+            return code
+        }
         if code > failures { failures = code }
         if code >= 3 { io_failed = true }
         if code != 0 {
@@ -1908,6 +1915,10 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         }
     }
     if failures == 0 {
+        if config.command == "validate" {
+            if !config.quiet && !config.watch { std.sys.Stdio.eprintln("ok: validation passed for ${total} target(s)") }
+            return 0
+        }
         if !config.quiet && !config.watch {
             std.sys.Stdio.eprintln("ok: wrote HTML for ${total} target(s):")
             for t in config.targets.view_of() {
