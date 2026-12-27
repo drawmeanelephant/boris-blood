@@ -68,7 +68,7 @@ Use the [replacement spec](REPLACEMENT.md) for oracle and cutover rules.
 
 **Goal:** Ship and roll back a release without requiring Zig on user machines.
 
-- **Close the compatibility matrix.** Reconcile pinned CLI help, contracts and release tests. Pass the complete corpus, hostile fixtures and fuzz regressions with no omitted commands or unexplained differences.
+- **Close the compatibility matrix.** See the [offline CLI inventory](CLI.md). Reconcile pinned CLI help, contracts and release tests. Pass the complete corpus, hostile fixtures and fuzz regressions with no omitted commands or unexplained differences.
 - **Enforce resource budgets.** Agree on limits before measuring. Record cold builds, incremental edits and peak memory on identical hardware and inputs. Reject candidates over budget.
 - **Package release candidates.** Build from a reviewed tag on standard runners. Verify checksums and run installed binaries on clean Linux and macOS hosts without Zig. Keep publishing manual until approved.
 - **Rehearse cutover and rollback.** Dual-run the release inputs with one publisher. Restore the previous binary and assets, rebuild and compare. Record release approval before switching the default.
