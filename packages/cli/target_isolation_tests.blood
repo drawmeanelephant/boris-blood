@@ -1,6 +1,36 @@
 
 namespace boris
 
+test "target isolation: file output is preserved" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-iso-file")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let out: str = std.path.join(root, "out")
+        std.sys.write_text(out, "keep")?
+        assert run_compiler(["build", "--input", std.path.join(root, "content"), "--html-layout", std.path.join(root, "layouts/main.html"), "--html-dir", out.clone(), "--quiet"]) == 3
+        assert std.sys.Fs.read_text(out)? == "keep"
+    }
+}
+
+test "target isolation: symlink output does not modify its destination" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-iso-symlink")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        iso_write_html_fixture(root)?
+        let real: str = std.path.join(root, "real")
+        let link: str = std.path.join(root, "out")
+        std.sys.Fs.make_dir_all(real)?
+        std.sys.write_text(std.path.join(real, "keep"), "original")?
+        std.sys.Fs.symlink("real", link)?
+        assert run_compiler(["build", "--input", std.path.join(root, "content"), "--html-layout", std.path.join(root, "layouts/main.html"), "--html-dir", link, "--quiet"]) == 2
+        assert std.sys.Fs.read_text(std.path.join(real, "keep"))? == "original"
+        assert !std.sys.Fs.exists(std.path.join(real, "index.html"))?
+    }
+}
+
 // M4 Isolate target publication: overlapping destinations + failed target must not corrupt prior trees.
 // Minimal slice: single default target exercised sequentially to prove atomic isolation.
 

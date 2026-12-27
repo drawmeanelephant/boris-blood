@@ -95,7 +95,12 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
     let mode = watch_mode(config)
     let validating = mode == "validate"
     let action = if validating { "validation" } else { "build" }
-    let targets: Vec<str> = [config.target.clone()]
+    let targets: Vec<str> = []
+    if config.targets.is_empty() {
+        targets.push(config.target.clone())
+    } else {
+        for t in config.targets.view_of() { targets.push(t.name.clone()) }
+    }
     if config.watch_json {
         std.sys.Stdio.write_err_bytes(boris.core.render_build_started(phase, mode, targets, changed))?
     } else if !config.quiet {
@@ -173,6 +178,13 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
 }
 
 fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+    if !config.static_dir.is_empty() {
+        let static_file: bool = try { std.sys.Fs.lstat(config.static_dir)?.kind is .File } catch { std.sys.IoError { .. } => false }
+        if static_file {
+            if !config.watch_json { std.sys.Stdio.eprintln("error: I/O or system failure: NotDir") }
+            return 3
+        }
+    }
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.Signals.close(move signals) ?? () }
     let listeners = Vec.new_linear<std.os.Fd>()
@@ -201,8 +213,11 @@ fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys
     let first = watch_cycle(config, .None, mut state)?
     if first > 1 { return first }
     if config.watch_json {
-        let target = boris.core.watch_quote(config.target)
-        std.sys.Stdio.eprintln("{\"event\":\"watcher-started\",\"mode\":\"${watch_mode(config)}\",\"targets\":[${target}]}")
+        let names: Vec<str> = []
+        if config.targets.is_empty() { names.push(boris.core.watch_quote(config.target)) }
+        else { for t in config.targets.view_of() { names.push(boris.core.watch_quote(t.name)) } }
+        let joined: str = std.text.join(names, ",")
+        std.sys.Stdio.eprintln("{\"event\":\"watcher-started\",\"mode\":\"${watch_mode(config)}\",\"targets\":[${joined}]}")
     }
     if config.serve {
         let url = "http://127.0.0.1:${port}/"
