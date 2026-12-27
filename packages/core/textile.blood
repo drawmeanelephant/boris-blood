@@ -260,6 +260,9 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
     let n: u64 = bs.len()
     let cursor: u64 = 0
     let line_no: u64 = 1
+    let previous_was_ul: bool = false
+    let previous_was_ol: bool = false
+    let previous_set: bool = false
     // we use mutable locals via shadowing loop
     // Instead use while
     while cursor < n {
@@ -315,6 +318,9 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                     let fl = read_line(body, block_start)
                     if fl.had_newline { out.push_byte(10) }
                 }
+                previous_set = false
+                previous_was_ul = false
+                previous_was_ol = false
                 cursor = block_end
                 line_no += block_lines
                 continue
@@ -336,6 +342,7 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                 lln += 1
                 is_first_p = false
             }
+            previous_set = false
             cursor = block_end
             line_no += block_lines
             continue
@@ -364,11 +371,13 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                 cc = line.next
                 lln += 1
             }
+            previous_set = false
             cursor = block_end
             line_no += block_lines
             continue
         }
         if first.starts_with("* ") {
+            if previous_set && previous_was_ol { return .Err(TextileDiagnostic { line: block_line, col: 1, message: "adjacent unordered and ordered Textile list blocks require an intervening paragraph" }) }
             let cc: u64 = block_start
             let lln: u64 = block_line
             while cc < block_end {
@@ -382,11 +391,15 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                 cc = line.next
                 lln += 1
             }
+            previous_set = true
+            previous_was_ul = true
+            previous_was_ol = false
             cursor = block_end
             line_no += block_lines
             continue
         }
         if first.starts_with("# ") {
+            if previous_set && previous_was_ul { return .Err(TextileDiagnostic { line: block_line, col: 1, message: "adjacent unordered and ordered Textile list blocks require an intervening paragraph" }) }
             let cc: u64 = block_start
             let lln: u64 = block_line
             let num: u64 = 1
@@ -402,9 +415,19 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                 lln += 1
                 num += 1
             }
+            previous_set = true
+            previous_was_ul = false
+            previous_was_ol = true
             cursor = block_end
             line_no += block_lines
             continue
+        }
+        match unsupported_block_message(first) {
+            .Some(msg) => { return .Err(TextileDiagnostic { line: block_line, col: 1, message: msg }) },
+            .None => {},
+        }
+        if first == "p." || first == "bq." || first == "*" || first == "#" {
+            return .Err(TextileDiagnostic { line: block_line, col: 1, message: "Textile block content must not be empty" })
         }
         // plain paragraph fallback
         {
@@ -418,10 +441,52 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
                 lln += 1
             }
         }
+        previous_set = false
         cursor = block_end
         line_no += block_lines
     }
     .Ok(try { out.to_str()? } catch { std.Malformed { .. } => return .Err(TextileDiagnostic { line: line_no, col: 1, message: "invalid UTF-8 in Textile output" }) })
+}
+
+
+fn looks_like_heading_signature(line: str) -> bool {
+    let bs: [u8] = line
+    if bs.len() < 2 || bs[0] != 104 { return false }
+    let d: u8 = bs[1]
+    if d < 48 || d > 57 { return false }
+    if bs.len() == 2 { return true }
+    let punct: [u8] = [40, 41, 123, 125, 91, 93, 60, 62, 61]
+    for p in punct { if bs[2] == p { return true } }
+    bs[2] == 46 && bs.len() > 3 && bs[3] != 32
+}
+fn looks_like_footnote_block(line: str) -> bool {
+    let bs: [u8] = line
+    if !line.starts_with("fn") { return false }
+    if bs.len() < 3 { return false }
+    if bs[2] < 48 || bs[2] > 57 { return false }
+    let i: u64 = 2
+    while i < bs.len() && bs[i] >= 48 && bs[i] <= 57 { i += 1 }
+    i < bs.len() && bs[i] == 46
+}
+fn looks_like_table_declaration(line: str) -> bool {
+    if !line.starts_with("table") || line.len() == 5 { return false }
+    let lb: [u8] = line
+    let ch: u8 = lb[5]
+    ch == 46 || ch == 40 || ch == 123 || ch == 91 || ch == 60 || ch == 62 || ch == 61
+}
+fn unsupported_block_message(line: str) -> Option<str> {
+    if looks_like_heading_signature(line) { return .Some("malformed heading or unsupported Textile heading attributes/CSS") }
+    if line.starts_with("bq..") || line.starts_with("bq.:") || line.starts_with("bq{") || line.starts_with("bq(") || line.starts_with("bq[") || line.starts_with("bq<") || line.starts_with("bq>") || line.starts_with("bq=") { return .Some("extended/cited/attributed Textile block quotes are unsupported") }
+    if line.starts_with("p..") || line.starts_with("p{") || line.starts_with("p(") || line.starts_with("p[") || line.starts_with("p<") || line.starts_with("p>") || line.starts_with("p=") { return .Some("extended or attributed Textile paragraphs are unsupported") }
+    if line.starts_with("bc.") || line.starts_with("bc..") || line.starts_with("pre.") || line.starts_with("pre..") || line.starts_with("notextile.") || line.starts_with("###.") { return .Some("this Textile block type is outside the compatibility subset") }
+    if looks_like_footnote_block(line) { return .Some("Textile footnotes and endnotes are unsupported") }
+    if looks_like_table_declaration(line) { return .Some("Textile tables and table modifiers are unsupported") }
+    let bs: [u8] = line
+    if !bs.is_empty() && bs[0] == 124 { return .Some("Textile tables are unsupported") }
+    if line.starts_with("** ") || line.starts_with("## ") || line.starts_with("*# ") || line.starts_with("#* ") { return .Some("nested and mixed Textile lists are unsupported") }
+    if line.starts_with("*(") || line.starts_with("*{") || line.starts_with("#[") || line.starts_with("#(") || line.starts_with("#{") { return .Some("Textile list attributes and CSS are unsupported") }
+    if line.starts_with("- ") { return .Some("Textile definition lists are unsupported") }
+    .None
 }
 
 pub fn is_textile_page_file(name: str) -> bool {
