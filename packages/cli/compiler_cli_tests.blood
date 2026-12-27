@@ -670,3 +670,23 @@ test "recipe-scale refuses direct and symlink aliases of the source" {
         assert std.sys.Fs.read_text(path)? == source
     }
 }
+
+test "generated profiles drive build and non-writing validate from the parent directory" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-profiles")?
+        defer tmp.close()?
+        for kind in ["docs", "garden", "cookbook", "blog", "textile", "photo-gallery"] {
+            let site = std.path.join(tmp.path(), kind)
+            assert run_init(["init", site.clone(), "--type", kind.clone(), "--quiet"])? == 0
+            let profile = std.path.join(site, "boris.json")
+            let output = std.path.join(site, "dist")
+            assert run_compiler(["validate", "--profile", profile.clone(), "--quiet"]) == 0
+            assert !std.sys.Fs.exists(output)?
+            assert run_compiler(["build", "--profile=${profile}", "--quiet"]) == 0
+            assert std.sys.Fs.exists(std.path.join(output, "index.html"))?
+        }
+        assert run_compiler(["build", "--profile", std.path.join(tmp.path(), "missing")]) == 3
+        assert parse_compiler_args(["validate", "--profile="]) is .None
+        assert parse_compiler_args(["build", "--profile", "a", "--profile=b"]) is .None
+    }
+}

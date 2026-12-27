@@ -1,36 +1,37 @@
 namespace boris.core
 
-struct PlanLayoutRule {
-    selector: str
-    layout: str
+pub struct PlanLayoutRule {
+    pub selector: str
+    pub layout: str
 }
 
-struct PlanPathProj {
-    path: str
+pub struct PlanPathProj {
+    pub path: str
 }
 
-struct PlanRssProj {
-    path: str
-    limit: i64
+pub struct PlanRssProj {
+    pub path: str
+    pub limit: i64
 }
 
-struct PlanTarget {
-    name: str
-    output: str
+pub struct PlanTarget {
+    pub name: str
+    pub output: str
     public_target: bool
-    theme: Option<str>
-    layout: Option<str>
-    layout_rules: Vec<PlanLayoutRule>
-    sitemap: Option<PlanPathProj>
-    rss: Option<PlanRssProj>
+    pub head_url: Option<str>
+    pub theme: Option<str>
+    pub layout: Option<str>
+    pub layout_rules: Vec<PlanLayoutRule>
+    pub sitemap: Option<PlanPathProj>
+    pub rss: Option<PlanRssProj>
     llms: Option<PlanPathProj>
-    static_dir: Option<str>
+    pub static_dir: Option<str>
 }
 
-struct PlanSite {
-    url: Option<str>
-    title: Option<str>
-    description: Option<str>
+pub struct PlanSite {
+    pub url: Option<str>
+    pub title: Option<str>
+    pub description: Option<str>
 }
 
 struct PlanGithubPages {
@@ -82,13 +83,13 @@ struct PlanNostr {
     retries: i64
 }
 
-struct PublicationPlan {
-    input: str
-    input_format: str
-    site: Option<PlanSite>
+pub struct PublicationPlan {
+    pub input: str
+    pub input_format: str
+    pub site: Option<PlanSite>
     github_pages: Option<PlanGithubPages>
     standard_site: Option<PlanStandardSite>
-    targets: Vec<PlanTarget>
+    pub targets: Vec<PlanTarget>
     editions: PlanEditions
     nostr: Option<PlanNostr>
 }
@@ -490,7 +491,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
         .Ok(k) => k,
         .Err(e) => return .Err(e),
     }
-    match reject_unknown(keys, scope.clone(), ["name", "output", "public", "theme", "layout", "layout_rules", "sitemap", "rss", "llms", "static"]) {
+    match reject_unknown(keys, scope.clone(), ["name", "output", "public", "theme", "layout", "layout_rules", "head", "sitemap", "rss", "llms", "static"]) {
         .Ok(()) => {}
         .Err(e) => return .Err(e),
     }
@@ -523,6 +524,27 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
     match layout {
         .Some(l) => if !valid_plan_path(l.clone()) { return .Err("InvalidPath") },
         .None => {}
+    }
+    let head_url: Option<str> = .None
+    if cursor_field(c, "head") is .Some(head) {
+        let head_scope: str = "${scope}.head"
+        let head_keys = match scan_object_keys(head, "wrong type in ${head_scope}", head_scope) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if reject_unknown(head_keys, head_scope, ["enabled", "base_url"]) is .Err(e) { return .Err(e) }
+        let enabled = match opt_bool_field(head, "enabled", head_scope, false) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if enabled {
+            let url = match req_str_field(head, "base_url", head_scope) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            head_url = normalize_url(url)
+            if head_url.is_none() { return .Err("InvalidUrl") }
+        }
     }
     let layout_rules: Vec<PlanLayoutRule> = []
     match cursor_field(c, "layout_rules") {
@@ -641,7 +663,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
     }
     .Ok(PlanTarget {
         name: name, output: output, public_target: public_target, theme: theme, layout: layout,
-        layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
+        head_url: head_url, layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
     })
 }
 
@@ -859,7 +881,7 @@ fn plan_bool_text(value: bool) -> str {
     if value { "true" } else { "false" }
 }
 
-fn render_plan(plan: PublicationPlan) -> str {
+pub fn render_plan(plan: PublicationPlan) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     b.push_str("{\n  \"format\": \"boris-publication-plan\",\n  \"schema_version\": 1,\n  \"input\": ")
     plan_q(mut b, plan.input.clone())
@@ -981,7 +1003,13 @@ fn render_plan(plan: PublicationPlan) -> str {
             }
             .None => b.push_str("null"),
         }
-        b.push_str("\n      }\n    }")
+        b.push_str("\n      }")
+        if target.head_url is .Some(url) {
+            b.push_str(",\n      \"head\": {\"enabled\": true, \"base_url\": ")
+            plan_q(mut b, url)
+            b.push_str(", \"ogp\": \"optional\", \"defaults\": {}, \"pages\": []}")
+        }
+        b.push_str("\n    }")
     }
     b.push_str("\n  ],\n  \"editions\": {\n    \"ir\": ")
     match plan.editions.ir.clone() {
@@ -1056,6 +1084,13 @@ pub fn parse_publication_plan(src: [u8], input_override: Option<str>, html_dir_o
 }
 
 pub fn parse_publication_plan_with_format(src: [u8], input_override: Option<str>, html_dir_override: Option<str>, format_override: Option<InputFormat>) -> Result<str, str> {
+    match publication_plan(src, input_override, html_dir_override, format_override) {
+        .Ok(plan) => .Ok(render_plan(plan)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn publication_plan(src: [u8], input_override: Option<str>, html_dir_override: Option<str>, format_override: Option<InputFormat>) -> Result<PublicationPlan, str> {
     let root: std.json.Cursor = std.json.Cursor.new(src)
     let skipped: Result<(), str> = try { root.skip_value()?; .Ok(()) } catch { std.json.Bad { .. } => .Err(plan_bad()) }
     match skipped {
@@ -1353,8 +1388,8 @@ pub fn parse_publication_plan_with_format(src: [u8], input_override: Option<str>
         }
         .None => {}
     }
-    .Ok(render_plan(PublicationPlan {
+    .Ok(PublicationPlan {
         input: final_input, input_format: input_format, site: site, github_pages: github_pages,
         standard_site: standard_site, targets: targets, editions: editions, nostr: nostr,
-    }))
+    })
 }
