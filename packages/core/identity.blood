@@ -3,9 +3,24 @@ namespace boris.core
 
 pub const MAX_ENTITY_ID_BYTES: u64 = 255
 
+fn page_format(path: str) -> Option<InputFormat> {
+    if is_cook_page_file(path) { return .Some(.Cook) }
+    if is_textile_page_file(path) { return .Some(.Textile) }
+    if path.ends_with(".mdx") || path.ends_with(".md") { return .Some(.Markdown) }
+    .None
+}
+
 pub fn is_page_file(name: str) -> bool {
-    name.ends_with(".textile") || name.ends_with(".cook")
-        || name.ends_with(".mdx") || name.ends_with(".md")
+    page_format(name).is_some()
+}
+
+pub fn strip_page_ext(path: str) -> str {
+    let format = match page_format(path) {
+        .Some(f) => f,
+        .None => return path.clone(),
+    }
+    let size: u64 = if path.ends_with(".mdx") { 4 } else { page_extension_for(format).len() }
+    path[0..path.len() - size].clone()
 }
 
 fn is_unicode_whitespace(cp: u32) -> bool {
