@@ -260,10 +260,6 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
     let n: u64 = bs.len()
     let cursor: u64 = 0
     let line_no: u64 = 1
-    let prev_list: Option<bool> = .None
-    let prev_holder: bool = false
-    // track previous list as enum via separate vars
-    let has_prev: bool = false
     // we use mutable locals via shadowing loop
     // Instead use while
     while cursor < n {
@@ -345,9 +341,6 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
             continue
         }
         if first.starts_with("bq. ") {
-            let cur: u64 = block_start
-            let lno: u64 = block_line
-            let is_first_bq: bool = true
             // We need mutable loop; do manual expansion for up to small blocks
             // Simplified: handle single continuations via iteration using recursion-like
             // Instead inline handle first line + rest
@@ -428,7 +421,7 @@ pub fn textile_to_markdown(body: str) -> TextileOutcome {
         cursor = block_end
         line_no += block_lines
     }
-    .Ok(try { out.to_str()? } catch { std.Malformed { .. } => "" })
+    .Ok(try { out.to_str()? } catch { std.Malformed { .. } => return .Err(TextileDiagnostic { line: line_no, col: 1, message: "invalid UTF-8 in Textile output" }) })
 }
 
 pub fn is_textile_page_file(name: str) -> bool {
