@@ -1,0 +1,45 @@
+namespace boris
+
+test "watch last-good survives valid->failed->recovery loop" {
+    provide { std.sys.Host } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-watch-loop")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let dist: str = std.path.join(root, "dist")
+        let layout: str = std.path.join(root, "layouts/main.html")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.Fs.make_dir_all(std.path.join(root, "layouts"))?
+        std.sys.write_text(layout, "<html>{{content}}</html>")?
+        std.sys.write_text(std.path.join(content, "index.md"), "---\ntitle: Home\n---\n# Home\n")?
+        // initial valid build via watch
+        let args_ok: Vec<str> = ["--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", layout.clone(), "--watch", "--watch-json"]
+        let code_ok: u8 = run_compiler(args_ok)
+        assert code_ok == 0
+        let index_html: str = std.path.join(dist, "index.html")
+        assert std.sys.Fs.exists(index_html)?
+        let prev: str = std.sys.Fs.read_text(index_html)?
+        assert prev.contains("Home")
+        // introduce failure: unknown parent
+        std.sys.write_text(std.path.join(content, "index.md"), "---\ntitle: Home\nparent: does-not-exist\n---\n# Home\n")?
+        let args_bad: Vec<str> = ["--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", layout.clone(), "--watch", "--watch-json"]
+        let code_bad: u8 = run_compiler(args_bad)
+        assert code_bad == 1
+        // last-good survives: file unchanged
+        let after: str = std.sys.Fs.read_text(index_html)?
+        assert after == prev
+        // recovery
+        std.sys.write_text(std.path.join(content, "index.md"), "---\ntitle: Home\n---\n# Recovered\n")?
+        let args_rec: Vec<str> = ["--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", layout.clone(), "--watch", "--watch-json"]
+        let code_rec: u8 = run_compiler(args_rec)
+        assert code_rec == 0
+        let rec: str = std.sys.Fs.read_text(index_html)?
+        assert rec.contains("Recovered")
+    }
+}
+
+test "watch ndjson stream hello schema is 1" {
+    let hello: str = boris.core.render_hello("boris/2026.12.3")
+    assert hello.contains("\"watch_events_schema\":1")
+    assert hello.contains("\"event\":\"hello\"")
+}

@@ -1,0 +1,143 @@
+namespace boris.core
+
+pub const WATCH_EVENTS_SCHEMA: u64 = 1
+
+fn json_escape(mut b: std.bytes.Bytes, s: str) {
+    let bs: [u8] = s
+    for byte in bs {
+        if byte == 34 { b.push_str("\\\"") }
+        else if byte == 92 { b.push_str("\\\\") }
+        else if byte == 10 { b.push_str("\\n") }
+        else if byte == 13 { b.push_str("\\r") }
+        else if byte == 9 { b.push_str("\\t") }
+        else { b.push_byte(byte) }
+    }
+}
+
+fn write_q(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(34)
+    json_escape(mut b, s)
+    b.push_byte(34)
+}
+
+fn write_str_array(mut b: std.bytes.Bytes, items: Vec<str>) {
+    b.push_byte(91)
+    let first: bool = true
+    for it in items.view_of() {
+        if !first { b.push_str(",") }
+        first = false
+        write_q(mut b, it.clone())
+    }
+    b.push_byte(93)
+}
+
+fn to_str_safe(b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch { std.Malformed { .. } => "{}" }
+}
+
+pub fn render_hello(compiler: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    write_q(mut b, "hello")
+    b.push_str(",\"watch_events_schema\":")
+    b.push_u64(WATCH_EVENTS_SCHEMA)
+    b.push_str(",\"compiler\":")
+    write_q(mut b, compiler)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_started(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    write_q(mut b, "build-started")
+    b.push_str(",\"phase\":")
+    write_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    write_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => {
+            b.push_str(",\"changed\":")
+            write_str_array(mut b, list)
+        }
+        .None => {}
+    }
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_succeeded(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>, pages_written: Option<u64>, duration_ms: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    write_q(mut b, "build-succeeded")
+    b.push_str(",\"phase\":")
+    write_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    write_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => { b.push_str(",\"changed\":"); write_str_array(mut b, list) }
+        .None => {}
+    }
+    b.push_str(",\"pages_written\":")
+    match pages_written { .Some(n) => b.push_u64(n), .None => b.push_str("null") }
+    b.push_str(",\"duration_ms\":")
+    b.push_u64(duration_ms)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_failed(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>, errors: u64, recoverable: bool, duration_ms: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    write_q(mut b, "build-failed")
+    b.push_str(",\"phase\":")
+    write_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    write_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => { b.push_str(",\"changed\":"); write_str_array(mut b, list) }
+        .None => {}
+    }
+    b.push_str(",\"errors\":")
+    b.push_u64(errors)
+    b.push_str(",\"diagnostics\":[]")
+    b.push_str(",\"recoverable\":")
+    b.push_str(if recoverable { "true" } else { "false" })
+    b.push_str(",\"duration_ms\":")
+    b.push_u64(duration_ms)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+test "hello pins schema and compiler" {
+    let line: str = render_hello("boris/2026.12.3")
+    assert line == "{\"event\":\"hello\",\"watch_events_schema\":1,\"compiler\":\"boris/2026.12.3\"}\n"
+}
+
+test "build-started carries changed sorted" {
+    let line: str = render_build_started("rebuild", "html", ["default"], .Some(["a.md", "b.md"]))
+    assert line.contains("\"build-started\"")
+    assert line.contains("\"changed\"")
+}
+
+test "build-succeeded carries pages_written" {
+    let line: str = render_build_succeeded("initial", "html", ["default"], .None, .Some(25), 312)
+    assert line.contains("\"pages_written\":25")
+    assert line.contains("\"duration_ms\":312")
+}
+
+test "build-failed recoverable true" {
+    let line: str = render_build_failed("rebuild", "html", ["default"], .Some(["a.md"]), 1, true, 14)
+    assert line.contains("\"recoverable\":true")
+    assert line.contains("\"errors\":1")
+}

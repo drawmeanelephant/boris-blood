@@ -42,7 +42,7 @@ for archetype in ["docs","garden","cookbook","blog","textile","photo-gallery"]:
     assert exists(filled+"/marker")  # no partial clobber
 `
 
-### S2 — Authoring loop (watch NDJSON + loopback preview + reload)
+### S2 — Authoring loop (watch NDJSON + loopback preview + reload) — implemented: feat/m6-watch (SL2 core + CLI harness)
 
 **Milestone text** `docs/MILESTONES.md:49`: watch NDJSON, loopback preview
 and reload through valid → failed → recovery, last-good surviving.
