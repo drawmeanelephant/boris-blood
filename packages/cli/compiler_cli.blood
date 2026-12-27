@@ -1368,7 +1368,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
     .Ok(HtmlPreflight { pages: pages, layout: layout, footer: footer, assets: assets, rewritten: rewritten })
 }
 
-fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let rendered_pages: Vec<HtmlPage> = []
     for rewritten in preflight.rewritten.view_of() {
         let index: u64 = rewritten.page
@@ -1382,12 +1382,21 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats:
             .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
         }
         let route: str = html_route(page.id)
+        let html: str = render_plan(preflight.layout, build_slot_values(preflight.pages, index, body, preflight.footer, preflight.layout))
+        // The oracle reports each page as it is rendered, before a later
+        // page can fail the build.
+        if config.command == "build" && !config.quiet {
+            let label = if config.incremental && page_output_reusable(std.path.join(config.html_dir, route), html) {
+                "unchanged"
+            } else { "wrote" }
+            std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
+        }
         rendered_pages.push(HtmlPage {
             source_path: preflight.pages[index].source_path.clone(),
             body_html: body.clone(),
             draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
             route: route,
-            html: render_plan(preflight.layout, build_slot_values(preflight.pages, index, body, preflight.footer, preflight.layout)),
+            html: html,
         })
     }
     .Ok(rendered_pages)
