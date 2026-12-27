@@ -1,5 +1,42 @@
 namespace boris
 
+fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
+    if parse_cli_action(args) is .Some(.Run(config)) { return .Some(config) }
+    .None
+}
+
+test "queries stop at the first unconsumed flag" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["-V"])
+        assert compiler_requested(["--build-info"])
+        assert compiler_requested(["-j=2"])
+        assert parse_cli_action(["-V", "--help", "--bad"]) is .Some(.Version)
+        assert parse_cli_action(["--build-info", "-V"]) is .Some(.BuildInfo)
+        assert parse_cli_action(["--help", "--build-info"]) is .Some(.Help)
+        assert parse_cli_action(["--input", "-V", "--build-info"]) is .Some(.BuildInfo)
+        assert parse_cli_action(["build", "--bad", "-V"]) is .None
+        assert parse_cli_action(["validate", "-j", "2", "-V"]) is .Some(.Version)
+        assert parse_cli_action(["build", "-j", "-V"]) is .None
+    }
+}
+
+test "job aliases share bounds, duplicate checks and mode conflicts" {
+    provide { std.sys.Host } {
+        if parse_compiler_args(["build", "-j", "64"]) is .Some(c) { assert c.jobs == 64 } else { assert false }
+        if parse_compiler_args(["-j=+1_2"]) is .Some(c) { assert c.jobs == 12 } else { assert false }
+        for bad in ["-j", "-j=", "-j2", "-j=0", "-j=65", "-j=-1", "-j=1_", "-j=_1", "-j=999999999999999999999"] {
+            assert parse_cli_action([bad.clone()]) is .None
+        }
+        assert parse_job_count("1__2") == .Some(12)
+        assert parse_cli_action(["--rag", "-j=2"]) is .None
+        assert parse_cli_action(["--context-dir", "out", "-j", "1", "-V"]) is .Some(.Version)
+        assert parse_cli_action(["--jobs=1", "-j", "2"]) is .None
+        assert parse_cli_action(["plan", "--profile=x", "-j=1", "--jobs=1"]) is .None
+        assert parse_cli_action(["--out", "ir", "-j=1"]) is .None
+        assert parse_cli_action(["validate", "-j", "2"]) is .None
+    }
+}
+
 test "Unicode smuggling fails before HTML publication and writes only a failed IR report" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("boris-unicode")?
