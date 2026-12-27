@@ -31,6 +31,28 @@ fn reuse_page(live: str, dest: str, html: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
+// A staged directory must never replace a non-directory output component.
+// Inspect all directories before touching the published tree so a late
+// collision cannot leave a partially updated site.
+fn staged_output_conflict(stage: str, out: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(stage)?.view_of() {
+        let from: str = std.path.join(stage, entry.name)
+        let to: str = std.path.join(out, entry.name)
+        let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.lstat(to)?.kind) } catch { std.sys.IoError { .. } => .None }
+        match kind {
+            .Some(found) => {
+                if entry.kind is .Dir {
+                    if !(found is .Dir) { return "TargetOutputSymlink" }
+                    let nested: str = staged_output_conflict(from, to)?
+                    if !nested.is_empty() { return nested }
+                } else if entry.kind is .File && found is .Dir { return "IsDir" }
+            }
+            .None => {}
+        }
+    }
+    ""
+}
+
 fn merge_tree(stage: str, out: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for entry in std.sys.Fs.list(stage)?.view_of() {
         let from: str = std.path.join(stage, entry.name)
@@ -49,11 +71,8 @@ fn merge_tree(stage: str, out: str) needs { std.sys.Fs } fails { std.sys.IoError
                 merge_tree(from, to)?
             }
             .File => {
-                let existing: bool = try { std.sys.Fs.exists(to)? } catch { std.sys.IoError { .. } => false }
-                if existing {
-                    let kind = std.sys.Fs.lstat(to)?.kind
-                    if kind is .Dir { std.sys.Fs.remove_tree(to)? } else { std.sys.Fs.remove(to)? }
-                }
+                // Rename replaces a file atomically; deleting it first would
+                // lose the previous output if the rename subsequently fails.
                 std.sys.Fs.rename(from, to)?
             }
             .Symlink => {}

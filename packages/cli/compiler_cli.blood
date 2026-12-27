@@ -1203,8 +1203,12 @@ fn report_diagnostics(diagnostics: Vec<boris.core.Diagnostic>, mut stats: BuildS
     1
 }
 
-fn report_image_failure(diagnostic: boris.core.Diagnostic, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn report_image_failure(config: CliConfig, diagnostic: boris.core.Diagnostic, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     stats.diagnostics.push(diagnostic.clone())
+    if config.watch {
+        stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+            "target '${config.target}' compilation failed: AssetFailed", "Fix the layout template and retry the build"))
+    }
     std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic.clone()]))?
     target_failure("AssetFailed")
 }
@@ -1355,7 +1359,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         .Ok(loaded) => loaded,
         .Err(code) => return .Err(code),
     }
-    if config.watch && !config.static_dir.is_empty() {
+    if (config.watch || config.command == "build") && !config.static_dir.is_empty() {
         let dir = config.static_dir
         if !std.sys.Fs.exists(dir)? {
             return .Err(watch_static_error(config, mut stats, "StaticDirMissing", "Create the static directory \"${dir}\" or drop --static-dir"))
@@ -1366,6 +1370,15 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         let entries: Vec<str> = []
         if collect_static_walk(dir, "", mut entries)? {
             return .Err(watch_static_error(config, mut stats, "StaticSymlink", "Remove the symlink under static directory \"${dir}\"; static entries must be regular files"))
+        }
+        let theme_paths: Vec<str> = theme_output_paths(config.html_layout)?
+        for entry in entries.view_of() {
+            if static_path_unsafe(entry) {
+                return .Err(watch_static_error(config, mut stats, "StaticPathUnsafe", "Remove the unsafe path under static directory \"${dir}\""))
+            }
+            if theme_paths.contains(entry) {
+                return .Err(watch_static_error(config, mut stats, "StaticPathCollision", "Rename the colliding entry under static directory \"${dir}\" so it does not shadow a page or asset output"))
+            }
         }
         for page in pages.view_of() {
             if entries.contains(html_route(page.id)) {
@@ -1395,7 +1408,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         // page's fragments have been checked.
         if config.command == "build" {
             if rewrite_images(pages[index].body, pages[index], assets) is .Err(diagnostic) {
-                return .Err(report_image_failure(diagnostic, mut stats)?)
+                return .Err(report_image_failure(config, diagnostic, mut stats)?)
             }
         }
     }
@@ -1409,7 +1422,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats:
         let page: boris.core.Page = preflight.pages[index]
         let text: str = match rewrite_images(rewritten.text, page, preflight.assets) {
             .Ok(value) => value,
-            .Err(diagnostic) => return .Err(report_image_failure(diagnostic, mut stats)?),
+            .Err(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
         }
         let body: str = match render_boris_body(text, page.source_path, page.body_line_base) {
             .Ok(html) => html,
@@ -1866,6 +1879,24 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
+    let conflict: str = staged_output_conflict(stage, out)?
+    if conflict == "TargetOutputSymlink" {
+        if config.watch {
+            return watch_usage(mut stats, config.html_dir, "TargetOutputSymlink",
+                "target '${config.target}' compilation failed: TargetOutputSymlink",
+                "Remove the symlink at \"${config.html_dir}\" or choose a different output directory for target '${config.target}'")
+        }
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: TargetOutputSymlink")
+        return 2
+    }
+    if conflict == "IsDir" {
+        stats.failure = if config.watch { "MultiTargetIoFailed" } else { "IsDir" }
+        stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+            "target '${config.target}' compilation failed: IsDir", "Fix the layout template and retry the build"))
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: IsDir")
+        if !config.watch { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
+        return 3
+    }
     commit_tree(stage, out, backup)?
     scrub_stale_outputs(config, pages, theme_assets, preflight.assets.files)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
@@ -1902,7 +1933,13 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         if code >= 3 { io_failed = true }
         if code != 0 {
             if config.watch {
-                for d in ts.diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
+                for d in ts.diagnostics.view_of() {
+                    let seen: bool = false
+                    for existing in stats.diagnostics.view_of() {
+                        if boris.core.diag_cmp(existing, d) is .Equal && existing.hint == d.hint && existing.page_id == d.page_id && existing.is_warning == d.is_warning { seen = true }
+                    }
+                    if !seen { stats.diagnostics.push(d.clone()) }
+                }
             }
             if !config.watch {
                 if code >= 3 {

@@ -182,6 +182,71 @@ def validate(binary, site):
         stop(proc, signal.SIGINT)
 
 
+def multi_target_diagnostics(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-multi-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        edit(site / "theme/layouts/main.html", "{{content}}\n")
+        edit(site / "content/index.md", INVALID)
+        with watcher(binary, site, "watch", "--target", "a=one", "--target", "b=two") as proc:
+            fields = dict(phase="initial", mode="html", targets=["a", "b"])
+            event(proc, "build-started", **fields)
+            event(proc, "build-failed", **fields, errors=1, diagnostics=[ERROR], recoverable=True)
+            event(proc, "watcher-started", mode="html", targets=["a", "b"])
+            stop(proc, signal.SIGTERM)
+
+
+def nested_output_symlink(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-output-link-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        (site / "dist").mkdir()
+        (site / "victim").mkdir()
+        edit(site / "content/index.md", "# Home\n")
+        edit(site / "theme/layouts/main.html", "{{content}}\n")
+        edit(site / "dist/index.html", "previous")
+        edit(site / "victim/keep", "safe")
+        (site / "dist/_boris").symlink_to("../victim", target_is_directory=True)
+        with watcher(binary, site, "watch") as proc:
+            fields = dict(phase="initial", mode="html", targets=["default"])
+            event(proc, "build-started", **fields)
+            error = dict(severity="error", code="EUSAGE",
+                         message="target 'default' compilation failed: TargetOutputSymlink",
+                         remediation='Remove the symlink at "dist" or choose a different output directory for target \'default\'',
+                         sourcePath="dist", line=None, column=None, id=None)
+            event(proc, "build-failed", **fields, errors=1, diagnostics=[error], recoverable=False)
+            assert proc.wait(timeout=5) == 2
+        assert (site / "dist/_boris").is_symlink()
+        assert (site / "dist/index.html").read_text() == "previous"
+        assert (site / "victim/keep").read_text() == "safe"
+
+
+def missing_image_diagnostics(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-image-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        edit(site / "content/index.md", "# Home\n\n![bad](missing.png)\n")
+        edit(site / "theme/layouts/main.html", "{{content}}\n")
+        errors = [dict(severity="error", code="EASSET",
+                       message="content-local image asset not found in page sibling tree: missing.png",
+                       remediation="Place the file under the page's sibling <stem>.assets/ directory",
+                       sourcePath="index.md", line=3, column=1, id=None),
+                  dict(severity="error", code="ELAYOUT",
+                       message="target 'default' compilation failed: AssetFailed",
+                       remediation="Fix the layout template and retry the build",
+                       sourcePath="theme/layouts/main.html", line=None, column=None, id=None)]
+        for args, mode in ((["watch"], "html"), (["validate", "--watch"], "validate")):
+            with watcher(binary, site, *args) as proc:
+                fields = dict(phase="initial", mode=mode, targets=["default"])
+                event(proc, "build-started", **fields)
+                event(proc, "build-failed", **fields, errors=2, diagnostics=errors, recoverable=True)
+                event(proc, "watcher-started", mode=mode, targets=["default"])
+                stop(proc, signal.SIGTERM)
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(prefix="boris-watch-") as root:
         site = Path(root)
@@ -209,6 +274,9 @@ def main(binary):
             assert not (site / "dist").exists()
         publish(binary, site)
         validate(binary, site)
+    multi_target_diagnostics(binary)
+    nested_output_symlink(binary)
+    missing_image_diagnostics(binary)
     print("watch integration passed")
 
 
