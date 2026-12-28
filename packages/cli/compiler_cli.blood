@@ -336,7 +336,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if flag == "--port" || (html_command && flag == "--theme") ||
-            ((watch_requested || command == "validate" || command == "build") && flag == "--report") ||
+            ((watch_requested || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
             (html_command && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
@@ -878,7 +878,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
         (watch && command == "validate" && (html_dir_set || !target_dir.is_empty() || serve || port.is_some() || incremental)) ||
-        (!report.is_empty() && command != "validate" && (watch || command != "build")) {
+        (!report.is_empty() && command != "validate" && command != "check" && command != "impact" && (watch || command != "build")) {
         oracle_usage_error("conflicting options (try --help)")
         return .None
     }
@@ -2123,6 +2123,39 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
     failures
 }
 
+fn write_cli_file(path: str, label: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let out_is_dir: bool = try {
+        std.sys.Fs.list(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if out_is_dir {
+        std.sys.Stdio.eprintln("error: failed to write ${label} ${path}: IsDir")
+        return 3
+    }
+    let write_code: u8 = try {
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("error: failed to write ${label} ${path}: ${graph_write_kind_name(kind)}")
+            3
+        }
+    }
+    return write_code
+}
+
+fn emit_analysis(report: str, text: str, failed: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if report.is_empty() {
+        std.sys.Stdio.write_err_bytes(text)?
+    } else {
+        let code = write_cli_file(report, "report", text)
+        if code != 0 { return code }
+    }
+    if failed { 1 } else { 0 }
+}
+
 fn graph_write_kind_name(kind: std.sys.IoKind) -> str {
     match kind {
         .NotFound => "FileNotFound",
@@ -2599,26 +2632,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
             std.sys.Stdio.write_out(text)?
             return 0
         }
-        let out_is_dir: bool = try {
-            std.sys.Fs.list(config.out_dir)?
-            true
-        } catch {
-            std.sys.IoError { .. } => false
-        }
-        if out_is_dir {
-            std.sys.Stdio.eprintln("error: failed to write graph render ${config.out_dir}: IsDir")
-            return 3
-        }
-        let write_code: u8 = try {
-            std.sys.Fs.write(config.out_dir, std.bytes.of_str(text))?
-            0
-        } catch {
-            std.sys.IoError { kind, .. } => {
-                std.sys.Stdio.eprintln("error: failed to write graph render ${config.out_dir}: ${graph_write_kind_name(kind)}")
-                3
-            }
-        }
-        return write_code
+        return write_cli_file(config.out_dir, "graph render", text)
     }
 
     if config.command == "impact" {
@@ -2630,8 +2644,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
                 } else {
                     boris.core.render_impact_report(health, config.impact_target, impact)
                 }
-                std.sys.Stdio.write_err_bytes(text)?
-                return 0
+                return emit_analysis(config.report, text, false)?
             }
             .None => {
                 std.sys.Stdio.eprintln("error: impact target not found: ${config.impact_target}")
@@ -2655,8 +2668,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         } else {
             boris.core.render_check_report(health)
         }
-        std.sys.Stdio.write_err_bytes(check_text)?
-        return if failed { 1 } else { 0 }
+        return emit_analysis(config.report, check_text, failed)?
     }
 
     progress(show_progress, "boris: ignite emitting IR → ${config.out_dir}\n")?

@@ -832,3 +832,28 @@ test "missing theme and conflicting profile do not publish the default site" {
         assert !std.sys.Fs.exists(output)?
     }
 }
+
+test "analysis reports preserve findings on policy failure and reject invalid destinations" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-analysis")?
+        defer tmp.close()?
+        let content = std.path.join(tmp.path(), "content")
+        let report = std.path.join(tmp.path(), "report.json")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(std.path.join(content, "home.md"), "# Home\n")?
+        assert run_compiler(["check", "--input", content.clone(), "--report", report.clone(), "--format=json"]) == 0
+        let original = std.sys.Fs.read_text(report)?
+        assert original.contains("home")
+        assert run_compiler(["check", "--input", content.clone(), "--report=${report}", "--format=json", "--quiet", "--fail-on-unreferenced"]) == 1
+        assert std.sys.Fs.read_text(report)? == original
+        assert run_compiler(["impact", "home", "--input", content.clone(), "--report", report.clone()]) == 0
+        let impact = std.sys.Fs.read_text(report)?
+        assert impact.contains("home") && impact != original
+        assert run_compiler(["impact", "missing", "--input", content.clone(), "--report", report.clone()]) == 2
+        assert std.sys.Fs.read_text(report)? == impact
+        assert run_compiler(["check", "--input", content.clone(), "--report", content.clone()]) == 3
+        assert run_compiler(["check", "--input", content, "--report", "${tmp.path()}/missing/report"]) == 3
+        assert parse_compiler_args(["check", "--report=x", "--report", "y"]) is .None
+        assert parse_compiler_args(["impact", "home", "--report="]) is .None
+    }
+}
