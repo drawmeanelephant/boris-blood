@@ -16,6 +16,7 @@ struct FootnoteNumbers {
     numbers: Map<Vec<u8>, u64>
     totals: Vec<u64>
     seen: Vec<u64>
+    strict: bool = false
     marker_value: str
 }
 
@@ -117,12 +118,20 @@ fn push_footnote_ref(mut out: std.bytes.Bytes, mut f: FootnoteNumbers, label: Ve
     f.seen[number - 1] += 1
     let ordinal: u64 = f.seen[number - 1]
     let suffix: str = if ordinal == 1 { "" } else { "-${ordinal}" }
+    if f.strict {
+        out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-${number}\" id=\"fnref-${number}${suffix}\">${number}</a></sup>")
+        return
+    }
     out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-${number}\" id=\"fnref-${number}${suffix}\" data-footnote-ref${f.marker_value}>${number}</a></sup>")
 }
 
 fn push_backrefs(mut out: std.bytes.Bytes, f: FootnoteNumbers, number: u64) {
     for ordinal in 1..f.totals[number - 1] + 1 {
         let id: str = if ordinal == 1 { "${number}" } else { "${number}-${ordinal}" }
+        if f.strict {
+            out.push_str(" <a href=\"#fnref-${id}\" class=\"footnote-backref\" title=\"Back to reference ${id}\">↩</a>")
+            continue
+        }
         out.push_str(" <a href=\"#fnref-${id}\" class=\"footnote-backref\" data-footnote-backref${f.marker_value} data-footnote-backref-idx=\"${id}\" aria-label=\"Back to reference ${id}\">↩</a>")
     }
 }
@@ -143,7 +152,7 @@ fn push_code_block(mut out: std.bytes.Bytes, info: Vec<u8>, content: Vec<u8>) {
 
 /// Writes a node's start. Returns true when an end tag must follow its
 /// children.
-fn push_open(src: [u8], doc: Document, id: u64, bare: bool, mut f: FootnoteNumbers, mut out: std.bytes.Bytes) -> bool {
+fn push_open(src: [u8], doc: Document, id: u64, bare: bool, strict: bool, mut f: FootnoteNumbers, mut out: std.bytes.Bytes) -> bool {
     let node: Node = doc.nodes[id]
     match node.kind {
         .Document => {}
@@ -161,14 +170,8 @@ fn push_open(src: [u8], doc: Document, id: u64, bare: bool, mut f: FootnoteNumbe
         .Paragraph => { if !bare { out.push_str("<p>") } }
         .Heading { level, id: explicit, class_name } => {
             out.push_str("<h${level}")
-            if explicit is .Some(value) {
-                push_attribute(mut out, "id", value)
-            } else {
-                let text: std.bytes.Bytes = std.bytes.Bytes.new()
-                for child in node.children { push_heading_text(src, doc, child, mut text) }
-                let slug: Vec<u8> = slugify(text.view_of())
-                if !slug.is_empty() { push_attribute(mut out, "id", slug) }
-            }
+            let slug = heading_id(src, doc, node)
+            if !slug.is_empty() || explicit.is_some() { push_attribute(mut out, "id", slug) }
             if class_name is .Some(value) { push_attribute(mut out, "class", value) }
             out.push_byte(62)
         }
@@ -198,7 +201,7 @@ fn push_open(src: [u8], doc: Document, id: u64, bare: bool, mut f: FootnoteNumbe
             out.push_byte(62)
         }
         .Footnote => return false,
-        .Rule => { out.push_str("<hr />\n"); return false }
+        .Rule => { out.push_str(if strict { "<hr>\n" } else { "<hr />\n" }); return false }
         .Code { info, content } => { push_code_block(mut out, info, content); return false }
         .Html(content) => {
             out.push_bytes(content)
@@ -217,7 +220,7 @@ fn push_open(src: [u8], doc: Document, id: u64, bare: bool, mut f: FootnoteNumbe
             out.push_byte(34)
             push_attribute(mut out, "alt", alt)
             push_title(mut out, title)
-            out.push_str(" />")
+            out.push_str(if strict { ">" } else { " />" })
             return false
         }
         .Autolink { href, label } => {
@@ -232,7 +235,7 @@ fn push_open(src: [u8], doc: Document, id: u64, bare: bool, mut f: FootnoteNumbe
         .Text => { push_escaped_text(mut out, src[node.span.start..node.span.end]); return false }
         .RawHtml => { out.push_bytes(src[node.span.start..node.span.end]); return false }
         .SoftBreak => { out.push_byte(10); return false }
-        .HardBreak => { out.push_str("<br />\n"); return false }
+        .HardBreak => { out.push_str(if strict { "<br>\n" } else { "<br />\n" }); return false }
     }
     true
 }
@@ -268,7 +271,7 @@ fn is_paragraph(doc: Document, id: u64) -> bool {
 
 /// Queues children in reverse. Paragraphs in tight items drop their tags, and
 /// a newline separates `<li>` or `<dd>` from the first block-level child.
-fn push_children(doc: Document, id: u64, tight_item: bool, mut stack: Vec<Frame>) {
+fn push_children(doc: Document, id: u64, tight_item: bool, strict: bool, mut stack: Vec<Frame>) {
     let node: Node = doc.nodes[id]
     let children: [u64] = node.children
     if node.kind is .Footnote { return }
@@ -281,6 +284,12 @@ fn push_children(doc: Document, id: u64, tight_item: bool, mut stack: Vec<Frame>
     while i > 0 {
         i -= 1
         if is_table && i == 0 {
+            if strict && children.len() == 1 {
+                stack.push(.Marker("</tbody>\n"))
+                stack.push(enter(children[0]))
+                stack.push(.Marker("<tbody>\n"))
+                break
+            }
             stack.push(.Marker(if children.len() > 1 { "</thead>\n<tbody>\n" } else { "</thead>\n" }))
             stack.push(enter(children[0]))
             stack.push(.Marker("<thead>\n"))
@@ -302,7 +311,8 @@ fn push_children(doc: Document, id: u64, tight_item: bool, mut stack: Vec<Frame>
 }
 
 fn push_footnotes(doc: Document, f: FootnoteNumbers, mut stack: Vec<Frame>) {
-    stack.push(.Marker("</ol>\n</section>\n"))
+    if f.strict { stack.push(.Marker("</ol>\n</div>\n")) }
+    else { stack.push(.Marker("</ol>\n</section>\n")) }
     let number: u64 = f.labels.len()
     while number > 0 {
         let node: u64 = match find_footnote(doc, f.labels[number - 1]) {
@@ -319,25 +329,81 @@ fn push_footnotes(doc: Document, f: FootnoteNumbers, mut stack: Vec<Frame>) {
         stack.push(.FootnoteItem(number))
         number -= 1
     }
-    stack.push(.Marker("<section class=\"footnotes\" data-footnotes${f.marker_value}>\n<ol>\n"))
+    if f.strict { stack.push(.Marker("<div class=\"footnotes\">\n<ol>\n")) }
+    else { stack.push(.Marker("<section class=\"footnotes\" data-footnotes${f.marker_value}>\n<ol>\n")) }
 }
 
-/// Renders one Markdown segment, including its footnotes section.
+pub fn strict_id(id: [u8]) -> bool {
+    if id.len() == 0 || !is_letter(id[0]) { return false }
+    for b in id {
+        if !is_letter(b) && !is_digit(b) && b != 45 && b != 95 && b != 46 && b != 58 { return false }
+    }
+    true
+}
+
+fn heading_id(src: [u8], doc: Document, node: Node) -> Vec<u8> {
+    if node.kind is .Heading { id: explicit, .. } && explicit is .Some(value) { return value.clone() }
+    let text = std.bytes.Bytes.new()
+    for child in node.children { push_heading_text(src, doc, child, mut text) }
+    slugify(text.view_of())
+}
+
+fn strict_ids(src: [u8], doc: Document, notes: FootnoteNumbers) -> Option<str> {
+    let seen = Set.new<str>()
+    for node in doc.nodes.view_of() {
+        if node.kind is .Heading { .. } {
+            let id = heading_id(src, doc, node)
+            if id.is_empty() && node.kind is .Heading { id: .None, .. } { continue }
+            if !strict_id(id.view_of()) { return .Some("InvalidHtml4StrictId") }
+            let name = std.text.from_utf8_lossy(id.view_of())
+            if seen.contains(name) { return .Some("DuplicateHtml4StrictId") }
+            seen.insert(name)
+        }
+    }
+    for i in 0..notes.totals.len() {
+        let n = i + 1
+        if seen.contains("fn-${n}") || seen.contains("fnref-${n}") { return .Some("DuplicateHtml4StrictId") }
+        for ordinal in 2..(notes.totals[i] + 1) {
+            if seen.contains("fnref-${n}-${ordinal}") { return .Some("DuplicateHtml4StrictId") }
+        }
+    }
+    .None
+}
+
 pub fn render(body: str, xhtml: bool) -> Option<str> {
+    match render_profile(body, xhtml, false) {
+        .Ok(html) => .Some(html),
+        .Err(_) => .None,
+    }
+}
+
+pub fn render_profile(body: str, xhtml: bool, strict: bool) -> Result<str, str> {
     let src: [u8] = body
     let doc: Document = parse(src)
     let footnotes: FootnoteNumbers = number_footnotes(doc, xhtml)
+    footnotes.strict = strict
+    if strict && strict_ids(src, doc, footnotes) is .Some(error) { return .Err(error) }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let stack: Vec<Frame> = [enter(0)]
     while !stack.is_empty() {
         let frame: Frame = stack.pop() catch { std.NotFound { .. } => break }
         match frame {
             .Enter { node, tight, bare, newline, backref } => {
-                if xhtml && (doc.nodes[node].kind is .RawHtml || doc.nodes[node].kind is .Html(_)) { return .None }
+                if (strict || xhtml) && (doc.nodes[node].kind is .RawHtml || doc.nodes[node].kind is .Html(_)) {
+                    return .Err(if strict { "RawHtmlNotHtml4Strict" } else { "EXHTML" })
+                }
+                if strict {
+                    if doc.nodes[node].kind is .List { ordered, start } && ordered && start != 1 {
+                        return .Err("OrderedListStartNotHtml4Strict")
+                    }
+                    if doc.nodes[node].kind is .Table(_) && doc.nodes[node].children.is_empty() {
+                        return .Err("EmptyTableNotHtml4Strict")
+                    }
+                }
                 if newline { out.push_byte(10) }
-                if push_open(src, doc, node, bare, mut footnotes, mut out) {
+                if push_open(src, doc, node, bare, strict, mut footnotes, mut out) {
                     stack.push(.Exit { node: node, bare: bare, backref: backref })
-                    push_children(doc, node, tight, mut stack)
+                    push_children(doc, node, tight, strict, mut stack)
                 }
             }
             .Exit { node, bare, backref } => {
@@ -348,7 +414,7 @@ pub fn render(body: str, xhtml: bool) -> Option<str> {
             .FootnoteItem(number) => out.push_str("<li id=\"fn-${number}\">\n"),
         }
     }
-    .Some(std.text.from_utf8_lossy(out.view_of()))
+    .Ok(std.text.from_utf8_lossy(out.view_of()))
 }
 
 pub struct InlineLink {

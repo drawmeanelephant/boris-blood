@@ -1,0 +1,291 @@
+namespace boris
+
+// The Strict profile accepts the same closed subset as the pinned compiler.
+const STRICT_DOCTYPE: str = "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">"
+const STRICT_EMPTY: str = "br hr img meta link"
+const STRICT_BLOCK: str = "div p h1 h2 h3 h4 h5 h6 pre blockquote ul ol dl table hr"
+const STRICT_INLINE_TAG: str = "a em strong b i del ins big small sup sub cite span code acronym abbr q br img"
+const STRICT_GLOBAL: str = "id class style title lang dir"
+
+fn strict_has(words: str, value: str) -> bool {
+    for word in words.split(" ") { if word == value { return true } }
+    false
+}
+
+fn strict_child(parent: str, child: str) -> bool {
+    if strict_has("html", parent) { return strict_has("head body", child) }
+    if strict_has("head", parent) { return strict_has("title meta link style", child) }
+    if strict_has("body", parent) { return strict_has(STRICT_BLOCK, child) }
+    if strict_has("div li dd th td", parent) { return strict_has(STRICT_BLOCK, child) || strict_has(STRICT_INLINE_TAG, child) }
+    if strict_has("blockquote", parent) { return strict_has(STRICT_BLOCK, child) }
+    if strict_has("p h1 h2 h3 h4 h5 h6 dt a em strong b i del ins big small sup sub cite span code acronym abbr q", parent) { return strict_has(STRICT_INLINE_TAG, child) }
+    if strict_has("ul ol", parent) { return strict_has("li", child) }
+    if strict_has("dl", parent) { return strict_has("dt dd", child) }
+    if strict_has("table", parent) { return strict_has("caption thead tfoot tbody", child) }
+    if strict_has("thead tfoot tbody", parent) { return strict_has("tr", child) }
+    if strict_has("tr", parent) { return strict_has("th td", child) }
+    if strict_has("pre", parent) { return strict_has(STRICT_INLINE_TAG, child) && !strict_has("img big small sup sub", child) }
+    if strict_has("caption", parent) { return strict_has(STRICT_INLINE_TAG, child) }
+    false
+}
+
+fn strict_attr(tag: str, name: str) -> bool {
+    if strict_has(STRICT_GLOBAL, name) && !strict_has("html head title meta link style", tag) { return true }
+    if strict_has("html", tag) { return strict_has("lang dir", name) }
+    if strict_has("meta", tag) { return strict_has("http-equiv name content scheme", name) }
+    if strict_has("link", tag) { return strict_has("href rel rev type charset hreflang media title", name) }
+    if strict_has("style", tag) { return strict_has("type media title", name) }
+    if strict_has("a", tag) { return strict_has("href name rel rev charset hreflang type accesskey tabindex", name) }
+    if strict_has("blockquote q", tag) { return strict_has("cite", name) }
+    if strict_has("img", tag) { return strict_has("src alt longdesc height width ismap", name) }
+    if strict_has("th td", tag) { return strict_has("abbr axis headers scope rowspan colspan align char charoff valign", name) }
+    if strict_has("tr thead tbody tfoot", tag) { return strict_has("align char charoff valign", name) }
+    if strict_has("table", tag) { return strict_has("summary width border frame rules cellspacing cellpadding", name) }
+    false
+}
+
+fn strict_value(name: str, value: str) -> bool {
+    match name {
+        "id" => boris.markdown.strict_id(value),
+        "dir" => strict_has("ltr rtl", value),
+        "align" => strict_has("left center right justify char", value),
+        "valign" => strict_has("top middle bottom baseline", value),
+        "scope" => strict_has("row col rowgroup colgroup", value),
+        "ismap" => value == "ismap",
+        "frame" => strict_has("void above below hsides lhs rhs vsides box border", value),
+        "rules" => strict_has("none groups rows cols all", value),
+        _ => {
+            if strict_has("rowspan colspan height width border cellspacing cellpadding", name) {
+                let bytes: [u8] = value
+                if bytes.len() == 0 { return false }
+                for b in bytes { if b != 37 && (b < 48 || b > 57) { return false } }
+            }
+            true
+        }
+    }
+}
+
+struct StrictFrame {
+    name: str
+    children: u64 = 0
+    phase: u64 = 0
+}
+
+struct StrictCheck {
+    pos: u64 = 0
+    frames: Vec<StrictFrame> = []
+    ids: Set<str> = Set.new<str>()
+    headers: Vec<str> = []
+    root: bool = false
+}
+
+fn strict_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+fn StrictCheck.skip(mut c: StrictCheck, src: [u8]) {
+    while c.pos < src.len() && strict_space(src[c.pos]) { c.pos += 1 }
+}
+
+fn StrictCheck.name(mut c: StrictCheck, src: [u8]) -> str {
+    let start = c.pos
+    while c.pos < src.len() && (is_html_name_byte(src[c.pos]) || src[c.pos] == 95) { c.pos += 1 }
+    std.text.from_utf8_lossy(src[start..c.pos])
+}
+
+fn StrictCheck.reference(mut c: StrictCheck, src: [u8]) -> Option<str> {
+    let start = c.pos
+    c.pos += 1
+    if c.pos < src.len() && src[c.pos] == 35 {
+        c.pos += 1
+        let base: u64 = 10
+        if c.pos < src.len() && ascii_lower(src[c.pos]) == 120 { base = 16; c.pos += 1 }
+        let digits = c.pos
+        let n: u64 = 0
+        while c.pos < src.len() {
+            let digit = digit_in(src[c.pos], 16) ?? 16
+            if digit == 16 { break }
+            if digit >= base { n = 1114112 }
+            if n <= 1114111 { n = n * base + digit }
+            c.pos += 1
+        }
+        if digits == c.pos || c.pos == src.len() || src[c.pos] != 59 || n > 1114111 ||
+            (n >= 55296 && n <= 57343) || (n < 32 && n != 9 && n != 10 && n != 13) {
+            return .Some("invalid character reference: ${std.text.from_utf8_lossy(src[start..c.pos])}")
+        }
+    } else {
+        let name = c.name(src)
+        if name.is_empty() { return .Some("expected an HTML name") }
+        if c.pos == src.len() || src[c.pos] != 59 ||
+            !strict_has("amp lt gt quot nbsp copy reg mdash ndash hellip lsquo rsquo ldquo rdquo trade euro bull middot", name) {
+            return .Some("unsupported or malformed HTML entity: ${name}")
+        }
+    }
+    c.pos += 1
+    .None
+}
+
+fn StrictCheck.child(mut c: StrictCheck, tag: str) -> Option<str> {
+    if c.frames.is_empty() {
+        if c.root { return .Some("multiple document roots: ${tag}") }
+        c.root = true
+        if tag != "html" { return .Some("document root must be html: ${tag}") }
+        return .None
+    }
+    let i = c.frames.len() - 1
+    let parent = c.frames[i].name.clone()
+    if !strict_child(parent, tag) { return .Some("element is not allowed in its parent: ${tag}") }
+    for f in c.frames.view_of() {
+        if tag == "a" && f.name == "a" { return .Some("nested links are not allowed: a") }
+        if f.name == "pre" && strict_has("img big small sup sub", tag) { return .Some("element excluded inside pre: ${tag}") }
+    }
+    let count = c.frames[i].children
+    let phase = c.frames[i].phase
+    if parent == "html" && (count >= 2 || (count == 0) != (tag == "head")) {
+        return .Some("html requires head followed by body: ${tag}")
+    }
+    if parent == "head" {
+        if tag == "title" {
+            if phase != 0 { return .Some("head requires one title: title") }
+            c.frames[i].phase = 1
+        }
+        if tag == "style" && phase != 1 { return .Some("head requires a title: style") }
+    }
+    if parent == "table" {
+        let next: u64 = match tag { "caption" => 0, "thead" => 1, "tfoot" => 2, _ => 3 }
+        if next < phase || (next != 3 && next == phase && count > 0) { return .Some("invalid table section order: ${tag}") }
+        c.frames[i].phase = next
+    }
+    c.frames[i].children += 1
+    .None
+}
+
+fn StrictCheck.close(mut c: StrictCheck, src: [u8], tag: str) -> Option<str> {
+    c.skip(src)
+    if c.pos == src.len() || src[c.pos] != 62 || c.frames.is_empty() { return .Some("unbalanced closing tag: ${tag}") }
+    c.pos += 1
+    let f = c.frames.pop() catch { std.NotFound { .. } => return .Some("unbalanced closing tag: ${tag}") }
+    if f.name != tag { return .Some("mismatched closing tag: ${tag}") }
+    if tag == "html" && f.children != 2 { return .Some("html requires head and body") }
+    if tag == "head" && f.phase != 1 { return .Some("head requires exactly one title") }
+    if strict_has("ul ol dl blockquote thead tfoot tbody tr", tag) && f.children == 0 { return .Some("container needs at least one child: ${tag}") }
+    if tag == "table" && f.phase != 3 { return .Some("table needs at least one tbody") }
+    if tag == "body" && f.children == 0 { return .Some("body needs at least one block") }
+    .None
+}
+
+fn StrictCheck.attribute(mut c: StrictCheck, src: [u8], attr: str) -> Option<str> {
+    c.skip(src)
+    if c.pos == src.len() || src[c.pos] != 61 { return .Some("attribute needs a quoted value: ${attr}") }
+    c.pos += 1
+    c.skip(src)
+    if c.pos == src.len() || src[c.pos] != 34 { return .Some("attribute needs double quotes: ${attr}") }
+    c.pos += 1
+    let start = c.pos
+    while c.pos < src.len() && src[c.pos] != 34 {
+        if src[c.pos] == 60 || src[c.pos] == 62 { return .Some("unescaped attribute value: ${attr}") }
+        if src[c.pos] == 38 {
+            if c.reference(src) is .Some(err) { return .Some(err) }
+        } else { c.pos += 1 }
+    }
+    if c.pos == src.len() { return .Some("unterminated attribute value: ${attr}") }
+    let value = std.text.from_utf8_lossy(src[start..c.pos])
+    if !strict_value(attr, value) { return .Some("invalid HTML 4.01 Strict attribute value: ${attr}") }
+    if attr == "id" {
+        if c.ids.contains(value) { return .Some("duplicate document id: ${value}") }
+        c.ids.insert(value.clone())
+    }
+    if attr == "headers" {
+        let before = c.headers.len()
+        for id in value.replace("\t", " ").replace("\r", " ").replace("\n", " ").split(" ") {
+            if id.is_empty() { continue }
+            if !boris.markdown.strict_id(id) { return .Some("invalid header reference: ${id}") }
+            c.headers.push(id.clone())
+        }
+        if before == c.headers.len() { return .Some("headers requires an id reference") }
+    }
+    c.pos += 1
+    .None
+}
+
+fn StrictCheck.open(mut c: StrictCheck, src: [u8], tag: str) -> Option<str> {
+    if !strict_has(STRICT_BLOCK, tag) && !strict_has(STRICT_INLINE_TAG, tag) &&
+        !strict_has("html head body title meta link style li dt dd caption thead tfoot tbody tr th td", tag) {
+        return .Some("unsupported HTML 4.01 Strict element: ${tag}")
+    }
+    if c.child(tag) is .Some(err) { return .Some(err) }
+    let attrs = Set.new<str>()
+    while true {
+        let before = c.pos
+        c.skip(src)
+        if c.pos == src.len() { return .Some("unterminated opening tag: ${tag}") }
+        if src[c.pos] == 62 { c.pos += 1; break }
+        if c.pos == before { return .Some("attribute needs whitespace: ${tag}") }
+        let attr = c.name(src)
+        if attr.is_empty() { return .Some("expected an HTML name") }
+        if !strict_attr(tag, attr) { return .Some("unsupported HTML 4.01 Strict attribute: ${attr}") }
+        if attrs.contains(attr) { return .Some("duplicate attribute: ${attr}") }
+        if attrs.len() == 32 { return .Some("too many attributes: ${tag}") }
+        attrs.insert(attr.clone())
+        if c.attribute(src, attr) is .Some(err) { return .Some(err) }
+    }
+    if tag == "img" && (!attrs.contains("src") || !attrs.contains("alt")) { return .Some("img needs src and alt: img") }
+    if tag == "meta" && !attrs.contains("content") { return .Some("meta needs content: meta") }
+    if tag == "style" && !attrs.contains("type") { return .Some("style needs type: style") }
+    if !strict_has(STRICT_EMPTY, tag) {
+        if c.frames.len() == 256 { return .Some("HTML nesting limit exceeded: ${tag}") }
+        c.frames.push(StrictFrame { name: tag.clone() })
+    }
+    .None
+}
+
+fn StrictCheck.run(mut c: StrictCheck, html: str) -> Option<str> {
+    if !html.starts_with(STRICT_DOCTYPE) { return .Some("missing HTML 4.01 Strict DOCTYPE") }
+    c.pos = STRICT_DOCTYPE.len()
+    let src: [u8] = html
+    while c.pos < src.len() {
+        let b = src[c.pos]
+        if b == 60 {
+            c.pos += 1
+            if c.pos == src.len() { return .Some("unterminated tag") }
+            let closing = src[c.pos] == 47
+            if closing { c.pos += 1 }
+            let tag = c.name(src)
+            if tag.is_empty() { return .Some("expected an HTML name") }
+            let error = if closing { c.close(src, tag) } else { c.open(src, tag) }
+            if error.is_some() { return error }
+            continue
+        }
+        if !strict_space(b) {
+            if c.frames.is_empty() { return .Some("text outside html") }
+            let parent = c.frames[c.frames.len() - 1].name
+            if strict_has("html head body ul ol dl table thead tfoot tbody tr", parent) {
+                return .Some("text is not allowed in this container: ${parent}")
+            }
+            if b < 32 || b == 127 { return .Some("invalid control character") }
+        }
+        if b == 38 {
+            if c.reference(src) is .Some(err) { return .Some(err) }
+        } else { c.pos += 1 }
+    }
+    if !c.root || !c.frames.is_empty() { return .Some("incomplete HTML document") }
+    for id in c.headers.view_of() {
+        if !c.ids.contains(id) { return .Some("unresolved header reference: ${id}") }
+    }
+    .None
+}
+
+fn strict_document_error(html: str) -> Option<str> {
+    let checker = StrictCheck {}
+    let error = checker.run(html)?
+    let (line, col) = line_col_of(html, checker.pos)
+    let at = " at assembled HTML ${line}:${col}"
+    let i = error.find(": ") ?? error.len()
+    if i < error.len() { return .Some("${error[0..i]}${at}${error[i..error.len()]}") }
+    .Some("${error}${at}")
+}
+
+fn strict_failure(page: boris.core.Page, layout: str, reason: str) -> boris.core.Diagnostic {
+    let d = boris.core.make_diag(page.source_path, "EHTML4STRICT", 0, 0,
+        "HTML 4.01 Strict page '${html_route(page.id)}': ${reason} (selected layout: ${layout})",
+        "Use a Strict-compatible layout and content; remove raw HTML, duplicate/invalid ids, non-1 ordered-list starts, and unsupported markup")
+    boris.core.with_page(d, page.id)
+}

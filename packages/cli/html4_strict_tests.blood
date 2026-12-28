@@ -1,0 +1,21 @@
+namespace boris
+
+test "Strict document validation checks references after the last tag" {
+    let prefix = "${STRICT_DOCTYPE}<html><head><title>Data</title></head><body>"
+    let table = "<table><tbody><tr><td headers=\"later\">Cell</td></tr></tbody></table>"
+    assert strict_document_error("${prefix}${table}<p id=\"later\">Heading</p></body></html>").is_none()
+    assert strict_document_error("${prefix}${table}\n</body></html>") == .Some("unresolved header reference at assembled HTML 2:15: later")
+}
+
+test "Strict document error positions count bytes and include layout markup" {
+    let prefix = "${STRICT_DOCTYPE}<html><head><title>Title</title></head><body><div>\n"
+    assert strict_document_error("${prefix}é<main>") == .Some("unsupported HTML 4.01 Strict element at assembled HTML 2:8: main")
+    assert strict_document_error("${prefix}<p id=\"abc\"></p><p id=\"abc\">") == .Some("duplicate document id at assembled HTML 2:27: abc")
+}
+
+test "Strict document checks table order and mixed character references" {
+    let prefix = "${STRICT_DOCTYPE}<html><head><title>Title</title></head><body>\n"
+    assert strict_document_error("${prefix}<p>&amp;&#65;&#x1F642;</p></body></html>").is_none()
+    assert strict_document_error("${prefix}<table><tbody><tr><td></td></tr></tbody><thead>").is_some()
+    assert strict_document_error("${prefix}<p>&#xD800;</p></body></html>").is_some()
+}

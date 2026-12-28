@@ -65,6 +65,7 @@ struct CliConfig {
     check_max_age: Option<i64>
     site: Option<boris.core.PlanSite> = .None
     head_url: Option<str> = .None
+    ogp_required: bool = false
     pages_base_url: str = ""
     pages_origin: str = ""
     pages_base_path: str = ""
@@ -2017,16 +2018,25 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
             .Ok(value) => value,
             .Err(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
         }
-        let body: str = match render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, config.html4, html_route(page.id)) {
-            .Ok(html) => html,
-            .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
-        }
         let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let selected = if layout.path == config.html_layout && !config.layout_label.is_empty() { config.layout_label.clone() } else { layout.path.clone() }
+        let body: str = match render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, config.html4, route) {
+            .Ok(html) => html,
+            .Err(diagnostics) => {
+                if !diagnostics.is_empty() && diagnostics[0].code == "EHTML4STRICT" {
+                    return .Err(report_diagnostics([strict_failure(page, selected, diagnostics[0].message)], mut stats)?)
+                }
+                return .Err(report_diagnostics(diagnostics, mut stats)?)
+            }
+        }
         let slots = build_slot_values(preflight.pages, index, body, preflight.footer, layout, config.html4)
         if config.head_url is .Some(base) {
-            if !is_draft(page) { slots.head = publication_head(base, page, config.rss) }
+            if !is_draft(page) { slots.head = publication_head(config.html4, base, page, config.rss) }
         }
         let html: str = render_plan(layout, slots)
+        if config.html4 && strict_document_error(html) is .Some(reason) {
+            return .Err(report_diagnostics([strict_failure(page, selected, reason)], mut stats)?)
+        }
         // The oracle reports each page as it is rendered, before a later
         // page can fail the build.
         if config.command == "build" && !config.quiet {
@@ -2460,6 +2470,19 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
             .None => {}
         }
     }
+    if config.html4 && config.head_url.is_some() {
+        if config.ogp_required {
+            return report_diagnostics([boris.core.make_diag(config.layout_label, "EHEAD", 0, 0,
+                "target '${config.target}' compiler-owned head metadata: HeadOgpUnsupported",
+                "Use a target-local public base and declared image, put {{head}} directly inside <head>, and remove hand-authored owned tags")], mut stats)?
+        }
+        let warning = boris.core.make_diag(config.layout_label, "WHEADOGP", 0, 0,
+            "HTML 4.01 Strict omits optional OpenGraph and article property tags; canonical, description, Twitter and RSS links remain available",
+            "Use the html or xhtml output profile to emit OpenGraph tags")
+        warning.is_warning = true
+        stats.diagnostics.push(warning.clone())
+        std.sys.Stdio.write_err_bytes(diagnostics_text([warning]))?
+    }
     let theme_assets: Vec<ThemeAsset> = []
     let cache = RenderCache {}
     if config.command == "build" {
@@ -2560,6 +2583,9 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let outcome: ProofOutcome = match previous {
         .Some(proof) => proof,
         .None => run_proof_checks(config.target, stage, records, pages, artifacts, search, config.html4)?,
+    }
+    if config.html4 && strict_document_error(outcome.index_html).is_some() {
+        return target_failure("InvalidHtml4StrictPage")
     }
     let tm_checks: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
@@ -3027,12 +3053,15 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     resolved.target = target.name.clone()
     resolved.site = plan.site.clone()
     resolved.head_url = target.head_url.clone()
+    resolved.ogp_required = target.ogp_required
+    resolved.html4 = target.html_profile == .Some("html4_strict")
+    resolved.xhtml = target.html_profile == .Some("xhtml")
     resolved.rss = target.rss.clone()
     resolved.sitemap = target.sitemap.clone()
     let theme: str = target.theme.clone() ?? "themes/boris"
     resolved.layout_label = target.layout.clone() ?? std.path.join(theme, "layouts/main.html")
     resolved.html_layout = std.path.join(root, resolved.layout_label)
-    resolved.targets = [TargetSpec { name: resolved.target.clone(), html_dir: resolved.html_dir.clone(), html_layout: resolved.html_layout.clone() }]
+    resolved.targets = [TargetSpec { html4: resolved.html4, xhtml: resolved.xhtml, name: resolved.target.clone(), html_dir: resolved.html_dir.clone(), html_layout: resolved.html_layout.clone() }]
     if target.static_dir is .Some(dir) { resolved.static_dir = std.path.join(root, dir) }
     for rule in target.layout_rules.view_of() {
         if !rule.selector.starts_with("id:") { return oracle_usage_error("unsupported layout selector") }

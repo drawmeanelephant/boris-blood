@@ -6,16 +6,18 @@ fn publication_escape(text: str) -> str {
     finish(mut b)
 }
 
-fn publication_head(base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
+fn publication_head(strict: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
     let b = std.bytes.Bytes.new()
     let url = publication_escape("${base}/${html_route(page.id)}")
     let title = publication_escape(display_title(page))
     let kind: str = if page.published_at.is_some() { "article" } else { "website" }
     b.push_str("<link rel=\"canonical\" href=\"${url}\">\n")
     if page.summary is .Some(text) { b.push_str("<meta name=\"description\" content=\"${publication_escape(text)}\">\n") }
-    b.push_str("<meta property=\"og:url\" content=\"${url}\">\n<meta property=\"og:title\" content=\"${title}\">\n<meta property=\"og:type\" content=\"${kind}\">\n")
-    if page.summary is .Some(text) { b.push_str("<meta property=\"og:description\" content=\"${publication_escape(text)}\">\n") }
-    if page.published_at is .Some(date) { b.push_str("<meta property=\"article:published_time\" content=\"${date}\">\n") }
+    if !strict {
+        b.push_str("<meta property=\"og:url\" content=\"${url}\">\n<meta property=\"og:title\" content=\"${title}\">\n<meta property=\"og:type\" content=\"${kind}\">\n")
+        if page.summary is .Some(text) { b.push_str("<meta property=\"og:description\" content=\"${publication_escape(text)}\">\n") }
+        if page.published_at is .Some(date) { b.push_str("<meta property=\"article:published_time\" content=\"${date}\">\n") }
+    }
     b.push_str("<meta name=\"twitter:card\" content=\"summary\">\n<meta name=\"twitter:title\" content=\"${title}\">\n")
     if page.summary is .Some(text) { b.push_str("<meta name=\"twitter:description\" content=\"${publication_escape(text)}\">\n") }
     if rss is .Some(feed) {

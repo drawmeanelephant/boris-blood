@@ -1,5 +1,6 @@
-"""Compare profile selection, XHTML serialization and refusal diagnostics."""
+"""Compare HTML, XHTML and HTML 4.01 Strict output, reports and refusals."""
 import argparse
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -46,7 +47,53 @@ PROBES = [
 ]
 
 
+STRICT = "--target-profile default=html4-strict --report report.json"
+DOCTYPE = b'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">'
+DOCUMENT = DOCTYPE + b'\n<html><head><title>Example</title></head>\n<body><div>{{content}}</div></body></html>\n'
+
+
+def strict_cases():
+    sentinel = [("dist/index.html", b"prior publication\n")]
+    for body in (b"<div>raw</div>", b"Raw <em>inline</em>", b"2. Not one",
+                 b"# 2026", b"# Same\n\n# Same", b"# One\n\n<Aside id=\"one\">\nText\n</Aside>",
+                 b"---\n\nLine  \nbreak", b"Note[^1] twice[^1].\n\n[^1]: Body.",
+                 b"| H |\n|---|", b"# fn-1\n\nText[^1]\n\n[^1]: Note", b"## Foo {#1bad}",
+                 b"![alt](https://example.test/image.png)", b"<Aside>\n<em>raw</em>\n</Aside>",
+                 b"~~~html\n<div>literal</div>\n~~~", b"# Valid\n\n1. First"):
+        for command in ("build --quiet", "validate"):
+            yield f"{command} {STRICT}", dict(fixture(body + b"\n"), default_layout_bytes=DOCUMENT,
+                                                existing_files=sentinel)
+
+    for fragment in (b"<main></main>", b"<p hidden></p>", b"<p class='x'></p>",
+                     b'<p id="a" id="b"></p>', b'<p id="123"></p>', b'<p id="title"></p>',
+                     b"<div>&bogus;</div>", b"<p>&#xD800;</p>", b"<p>&#0;</p>", b"<p>&#x20;</p>",
+                     b"<a><span><a></a></span></a>", b"<pre><code><sup></sup></code></pre>",
+                     b"<ul></ul>", b"<p></b>", b"<p><div></div></p>", b"<img src=\"x\">",
+                     b"<table></table>", b"<table><tbody><tr><td headers=\"missing\">Cell</td></tr></tbody></table>",
+                     b"<table><tbody><tr><td headers=\"title\">Cell</td></tr></tbody></table>",
+                     b"<div>" * 256 + b"</div>" * 256, b"<!-- comment -->"):
+        layout = DOCUMENT.replace(b"{{content}}", fragment + b"{{content}}")
+        yield f"build {STRICT}", dict(fixture(b"# Title\n"), default_layout_bytes=layout,
+                                      existing_files=sentinel)
+
+    for layout in (LAYOUT, DOCUMENT.replace(b"<title>Example</title>", b""),
+                   DOCUMENT.replace(b"</head>", b"<title>Again</title></head>"),
+                   DOCUMENT.replace(b"<body>", b"<body>text"), DOCUMENT + b"<html>",
+                   DOCUMENT.replace(b"</html>", b"")):
+        yield f"validate {STRICT}", dict(fixture(b"# Title\n"), default_layout_bytes=layout)
+
+    for ogp in ("optional", "required"):
+        profile = {"format": "boris-publication-profile", "schema_version": 1,
+                   "targets": [{"name": "default", "output": "dist", "theme": "themes/html4-strict",
+                                "html_profile": "html4_strict",
+                                "head": {"enabled": True, "base_url": "https://example.com", "ogp": ogp}}]}
+        for command in ("plan", "build --quiet --report report.json", "validate --report report.json"):
+            yield f"{command} --profile p.json", dict(files=[("index.md", b"# Title\n")], omit_static=True,
+                                                       existing_files=[("p.json", json.dumps(profile).encode())])
+
+
 def cases(corpus):
+    yield from strict_cases()
     for root in ("docs/contracts/fixtures/valid/content", "content"):
         for probe in (f"build {PROFILE}", f"validate {PROFILE} --report report.json"):
             yield probe, dict(content=str(corpus / root))
