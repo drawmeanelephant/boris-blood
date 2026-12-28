@@ -94,3 +94,20 @@ test "IR graph output present regardless of search toggle (separate projection)"
         assert std.sys.Fs.exists(std.path.join(ir, "manifest.json"))?
     }
 }
+
+test "CLI projection URLs encode route segments and preserve base escapes" {
+    assert projection_url("https://example.test/a%20b", "news/A&B 1.html") == "https://example.test/a%20b/news/A%26B%201.html"
+    assert deployment_url("https://example.test:65536").is_none()
+    assert deployment_url("https://example.test/path%2").is_none()
+    assert deployment_url("https://example.test/docs///") == .Some("https://example.test/docs")
+}
+
+test "CLI publication paths reject reserved namespaces and directory feeds" {
+    provide { std.sys.Host } {
+        assert !valid_sitemap_path("_BORIS/Search/map.xml")
+        assert !valid_sitemap_path(".boris-cache/map.xml")
+        assert !valid_sitemap_path("a/../map.xml")
+        assert valid_sitemap_path("maps/a.xml")
+        assert parse_cli_action(["--rss-path", "feeds/", "--site-url", "https://example.test", "--rss-title", "News", "--rss-description", "Updates"]).is_none()
+    }
+}

@@ -155,7 +155,7 @@ fn push_escaped_label(mut out: std.bytes.Bytes, label: str) {
     }
 }
 
-fn push_encoded_fragment(mut out: std.bytes.Bytes, fragment: str) {
+pub fn push_uri_component(mut out: std.bytes.Bytes, fragment: str) {
     let hex: [u8] = "0123456789ABCDEF"
     let bytes: [u8] = fragment
     for byte in bytes {
@@ -274,7 +274,7 @@ pub fn rewrite_wiki(
         match link.fragment.clone() {
             .Some(fragment) => {
                 href.push_byte(35)
-                push_encoded_fragment(mut href, fragment)
+                push_uri_component(mut href, fragment)
             }
             .None => {},
         }

@@ -10,7 +10,11 @@ fn parse_export_size(raw: str) -> u64 {
 }
 
 fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if config.command == "context" && config.input.starts_with("/") {
+    if config.command != "rag" && config.input.starts_with("/") {
+        if config.command == "rss" {
+            std.sys.Stdio.eprintln("error: invalid RSS configuration: AbsolutePath")
+            return 2
+        }
         std.sys.Stdio.eprintln("error: I/O or system failure: AbsoluteContentRoot")
         return 3
     }
@@ -18,7 +22,12 @@ fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Std
     let root = std.path.relative(cwd, std.sys.Fs.resolve(config.input)?)
     let out = std.path.normalize(config.out_dir)
     let kind = config.command
-    for path in [out.clone(), "${out}.boris-stage", "${out}.boris-${kind}-stage", "${out}.boris-${kind}-prev"] {
+    let paths: Vec<str> = [out.clone(), "${out}.boris-stage"]
+    if kind != "rss" {
+        paths.push("${out}.boris-${kind}-stage")
+        paths.push("${out}.boris-${kind}-prev")
+    }
+    for path in paths.view_of() {
         let absolute = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(cwd, path)) }
         let rel = std.path.relative(cwd, absolute)
         let problem = if rel == ".." || rel.starts_with("../") { "WorkspaceEscape" }

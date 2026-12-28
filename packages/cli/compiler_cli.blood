@@ -93,6 +93,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     for word in args.view_of() {
         if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
         if word == "--target-layout" || word.starts_with("--target-layout=") { return true }
+        if publication_flag(word.split("=")[0]) { return true }
         if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
         if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { return true }
         if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") ||
@@ -268,8 +269,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let target_dir: str = ""
     let targets: Vec<TargetSpec> = []
     let watch_requested = watch || args.contains("--watch")
+    let publication_requested = args.contains("--rss") || args.contains("--sitemap")
     let context_requested = args.contains("--context") || args.contains("--context-dir")
     for arg in args.view_of() {
+        if arg.split("=")[0] == "--rss-path" || arg.split("=")[0] == "--sitemap-path" { publication_requested = true }
         if arg.starts_with("--context-dir=") { context_requested = true }
     }
     let jobs_set = false
@@ -306,6 +309,16 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let context_dir = "context"
     let scope = ""
     let split_size: u64 = 0
+    let publication: Vec<str> = []
+    let site_url = ""
+    let rss_title = ""
+    let rss_description = ""
+    let rss_limit: i64 = 20
+    let rss_path = "rss.xml"
+    let sitemap_path = "sitemap.xml"
+    let site: Option<boris.core.PlanSite> = .None
+    let rss: Option<boris.core.PlanRssProj> = .None
+    let sitemap: Option<boris.core.PlanPathProj> = .None
     let projection_flags: Vec<str> = []
     let scan = !args.is_empty() && args[0] == "scan"
     if scan { start = 1 }
@@ -341,6 +354,32 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             continue(if word == flag { i + 2 } else { i + 1 })
         }
         let html_command = command == "ir" || command == "build" || command == "validate"
+        if publication_flag(flag) && (word == flag || (flag != "--rss" && flag != "--sitemap")) {
+            if publication.contains(flag) {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            publication.push(flag.clone())
+            if flag == "--rss" || flag == "--sitemap" { continue(i + 1) }
+            if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+            if (flag == "--sitemap-path" && !valid_sitemap_path(value)) || (flag == "--rss-path" && (value.starts_with("/") || value.ends_with("/"))) {
+                oracle_usage_error("invalid value for ${blame}")
+                return .None
+            }
+            if flag == "--site-url" { site_url = value.clone() }
+            if flag == "--rss-title" { rss_title = value.clone() }
+            if flag == "--rss-description" { rss_description = value.clone() }
+            if flag == "--rss-path" { rss_path = value.clone() }
+            if flag == "--sitemap-path" { sitemap_path = value.clone() }
+            if flag == "--rss-limit" {
+                let limit = parse_export_size(value)
+                if limit < 1 || limit > 500 { oracle_usage_error("invalid value for --rss-limit (must be 1-500; try --help)"); return .None }
+                rss_limit = limit.to_i64()
+            }
+            continue(if word == flag { i + 2 } else { i + 1 })
+        }
         if html_command && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir" || flag == "--scope" || flag == "--split-size") {
             if projection_flags.contains(flag) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
@@ -368,18 +407,18 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             projection_flags.push(word.clone())
             continue(i + 1)
         }
-        if html_command && context_requested {
-            if word == "--llms" || word == "--rss" {
+        if html_command && (context_requested || publication_requested) {
+            if word == "--llms" {
                 projection_flags.push(flag.clone())
                 continue(i + 1)
             }
-            if flag == "--llms-path" || flag == "--rss-path" || flag == "--target-profile" || flag == "--format" {
+            if flag == "--llms-path" || flag == "--target-profile" || flag == "--format" {
                 if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
                 projection_flags.push(flag.clone())
                 continue(if word == flag { i + 2 } else { i + 1 })
             }
         }
-        if watch_requested && (flag == "--format" || flag == "--rss") {
+        if watch_requested && flag == "--format" {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
@@ -408,7 +447,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if flag == "--port" || (html_command && flag == "--theme") ||
-            ((watch_requested || context_requested || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
+            ((watch_requested || context_requested || (html_command && publication_requested) || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
             (html_command && (flag == "--target" || flag == "--target-layout")) {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
@@ -927,6 +966,72 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         oracle_usage_error("--theme conflicts with --html-layout (try --help)")
         return .None
     }
+    if !publication.is_empty() {
+        let wants_rss = publication.contains("--rss") || publication.contains("--rss-path")
+        let wants_map = publication.contains("--sitemap") || publication.contains("--sitemap-path")
+        if command == "plan" && !plan_profile_set { oracle_usage_error("missing value for plan"); return .None }
+        if command == "proof" || command == "plan" || ((command == "check" || command == "impact") && wants_map) {
+            let mode = if command == "proof" { "proof verify" } else { command.clone() }
+            let offender = if publication.contains("--sitemap") { "--sitemap" } else if wants_map { "--sitemap-path" } else { publication[0].clone() }
+            oracle_usage_error("${mode} conflicts with ${offender} (try --help)")
+            return .None
+        }
+        if scan || (command != "ir" && command != "build" && (command != "validate" || wants_rss)) {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        if wants_rss {
+            let conflicts: Vec<str> = []
+            for token in ["--rag", "--rag-dir", "--context", "--context-dir", "--target-profile", "--sitemap", "--sitemap-path"] {
+                if projection_flags.contains(token) || publication.contains(token) { conflicts.push(token.clone()) }
+            }
+            if plan_profile_set { conflicts.push("--profile") }
+            if out_set { conflicts.push("--out") }
+            if no_rag { conflicts.push("--no-rag") }
+            if explicit_html { conflicts.push("--html") }
+            if html_dir_set { conflicts.push("--html-dir") }
+            if html_layout_set { conflicts.push("--html-layout") }
+            if !theme.is_empty() { conflicts.push("--theme") }
+            if !targets.is_empty() { conflicts.push("--target") }
+            if !target_layouts.is_empty() { conflicts.push("--target-layout") }
+            if !pending_rules.is_empty() { conflicts.push("--layout-rule") }
+            if __static_dir_set { conflicts.push("--static-dir") }
+            if conflicts.len() == 1 {
+                let selector = if publication.contains("--rss") { "--rss" } else { "--rss-path" }
+                oracle_usage_error("${selector} conflicts with ${conflicts[0]} (try --help)")
+                return .None
+            }
+            if !conflicts.is_empty() || !projection_flags.is_empty() {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            if site_url.is_empty() || rss_title.is_empty() || rss_description.is_empty() {
+                oracle_usage_error("RSS mode requires --site-url, --rss-title, and --rss-description (try --help)")
+                return .None
+            }
+            if watch || incremental || jobs_set || !report.is_empty() {
+                oracle_usage_error("conflicting options (try --help)")
+                return .None
+            }
+            command = "rss"
+            out_dir = rss_path.clone()
+            rss = .Some(boris.core.PlanRssProj { path: rss_path, limit: rss_limit })
+        } else if !rss_title.is_empty() || !rss_description.is_empty() || publication.contains("--rss-limit") {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        } else if !wants_map {
+            oracle_usage_error("--site-url conflicts with --rss/--sitemap (try --help)")
+            return .None
+        } else {
+            if site_url.is_empty() { oracle_usage_error("--sitemap / --sitemap-path require --site-url (try --help)"); return .None }
+            if out_set || no_rag || !projection_flags.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
+            sitemap = .Some(boris.core.PlanPathProj { path: sitemap_path })
+        }
+        match deployment_url(site_url) {
+            .Some(base) => site = .Some(boris.core.PlanSite { url: .Some(base), title: .Some(rss_title), description: .Some(rss_description) }),
+            .None => { oracle_usage_error("invalid value for --site-url (expected an http(s) deployment URL)"); return .None },
+        }
+    }
     if jobs_set {
         if command == "proof" {
             oracle_usage_error("proof verify conflicts with --jobs (try --help)")
@@ -951,10 +1056,6 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
     }
     if projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
-        if projection_flags.contains("--rss") || projection_flags.contains("--rss-path") {
-            oracle_usage_error("--rss conflicts with --context (try --help)")
-            return .None
-        }
         if projection_flags.contains("--bundles-only") || projection_flags.contains("--complete") ||
             projection_flags.contains("--llms") || projection_flags.contains("--llms-path") ||
             projection_flags.contains("--target-profile") || projection_flags.contains("--format") ||
@@ -1109,7 +1210,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
     } else {
-        if !out_dir.is_empty() && command != "graph" { usage_error("--out is only valid for IR compilation"); return .None }
+        if !out_dir.is_empty() && command != "graph" && command != "rss" { usage_error("--out is only valid for IR compilation"); return .None }
         if no_rag { usage_error("--no-rag is only valid for IR compilation"); return .None }
         if command == "build" || command == "validate" {
             if html_dir.is_empty() || html_layout.is_empty() {
@@ -1149,6 +1250,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     .Some(.Run(CliConfig {
         command: command,
         rag_complete: projection_flags.contains("--complete"),
+        site: site, rss: rss, sitemap: sitemap,
         scope: scope,
         split_size: split_size,
         input_format: input_format,
@@ -2119,6 +2221,13 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         .Ok(value) => value,
         .Err(code) => return code,
     }
+    if config.sitemap is .Some(map) {
+        let path = lower_str(map.path)
+        if watch_overlap(path, "_boris/proof") { return sitemap_collision(config) }
+        for page in preflight.pages.view_of() {
+            if watch_overlap(path, lower_str(html_route(page.id))) { return sitemap_collision(config) }
+        }
+    }
     let prior_static = Map.new<str, str>()
     let fingerprints: Vec<str> = []
     if config.watch && config.command == "build" {
@@ -2176,6 +2285,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     }
     let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
     if config.rss.is_some() || config.sitemap.is_some() {
+        if config.sitemap is .Some(map) {
+            for record in records.view_of() {
+                if watch_overlap(lower_str(map.path), lower_str(record.path)) { return sitemap_collision(config) }
+            }
+        }
         if !stage_projections(config, stage, preflight.pages, mut records)? {
             return target_failure("ProjectionFailed")
         }
@@ -2198,6 +2312,15 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         stage_doctor_cache(stage, config.target, pages, outcome.scans, records, search.documents)
     }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
+    let obsolete: Option<str> = .None
+    let marker_path = ".boris-cache/sitemap-output-path"
+    if watch_read_output(out, marker_path) is .Some(marker) {
+        obsolete = stale_sitemap(out, marker, records)
+        if config.sitemap.is_none() {
+            std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
+            std.sys.write_text(std.path.join(stage, marker_path), "\n")?
+        }
+    }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {
         if config.watch {
@@ -2217,6 +2340,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return 3
     }
     commit_tree(stage, out, backup)?
+    if obsolete is .Some(path) { std.sys.Fs.remove(std.path.join(out, path))? }
     scrub_stale_outputs(config, records, prior_static)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
     if !outcome.warnings.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(outcome.warnings) }
@@ -2750,7 +2874,8 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         }
     }
     let rag = config.command == "rag"
-    let projection = config.command == "context" || rag
+    let rss = config.command == "rss"
+    let projection = config.command == "context" || rag || rss
     if projection {
         let status = validate_export_path(config)?
         if status != 0 { return status }
@@ -2796,7 +2921,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, true)
     if exporting && (compiled.invalid_path.is_some() || compiled.foreign.is_some()) {
-        if !projection { publish_ir(compiled, config.input, config.out_dir)? }
+        if config.command == "ir" { publish_ir(compiled, config.input, config.out_dir)? }
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 1
     }
@@ -2808,7 +2933,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     if !compiled.diagnostics.is_empty() {
         if exporting {
             progress(show_progress, "boris: content validation failed (${compiled.diagnostics.len()} error(s))\n")?
-            if !projection { publish_ir(compiled, config.input, config.out_dir)? }
+            if config.command == "ir" { publish_ir(compiled, config.input, config.out_dir)? }
         }
         if rag { progress(show_progress, "boris: RAG export aborted (content validation failed)\n")? }
         print_pipeline_diagnostics(compiled, config.quiet)?
@@ -2816,7 +2941,8 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     }
 
     if rag { return run_rag(config, compiled)? }
-    if projection { return run_context(config, compiled)? }
+    if rss { return run_rss(config, compiled)? }
+    if config.command == "context" { return run_context(config, compiled)? }
     if config.scale is .Some(request) { return run_recipe_scale(compiled, request)? }
     if config.command == "graph" {
         let text: str = if config.graph_format == "dot" {

@@ -34,26 +34,40 @@ fn rss_date(date: str) -> str {
     "${weekdays[weekday]}, ${date[8..10]} ${months[month - 1]} ${date[0..4]} ${date[11..19]} GMT"
 }
 
+fn xml_text(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#xD;")
+}
+
+fn projection_url(base: str, path: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(xml_text(base))
+    for part in path.split("/") {
+        b.push_byte(47)
+        boris.core.push_uri_component(mut b, part)
+    }
+    finish(mut b)
+}
+
 fn render_rss(site: boris.core.PlanSite, base: str, pages: Vec<boris.core.Page>, limit: i64) -> str {
     let b = std.bytes.Bytes.new()
-    let title = publication_escape(site.title.clone() ?? "")
-    let description = publication_escape(site.description.clone() ?? "")
+    let title = xml_text(site.title.clone() ?? "")
+    let description = xml_text(site.description.clone() ?? "")
     b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n  <channel>\n")
-    b.push_str("    <title>${title}</title>\n    <link>${publication_escape(base)}</link>\n    <description>${description}</description>\n    <generator>${COMPILER_ID}</generator>\n")
+    b.push_str("    <title>${title}</title>\n    <link>${xml_text(base)}</link>\n    <description>${description}</description>\n    <generator>${COMPILER_ID}</generator>\n")
     let posts: Vec<boris.core.Page> = []
     for page in pages.view_of() {
-        if !is_draft(page) && page.published_at.is_some() { posts.push(page.clone()) }
+        if !is_draft(page) && page.published_at.is_some() && page.summary.is_some() { posts.push(page.clone()) }
     }
     posts.sort_by(|a, b| boris.core.cmp_str(b.published_at.clone() ?? "", a.published_at.clone() ?? ""))
     for i in 0..posts.len() {
         if i >= limit.to_u64() { break }
         let page = posts[i].clone()
-        let url = publication_escape("${base}/${html_route(page.id)}")
-        let summary = publication_escape(page.summary.clone() ?? "")
-        b.push_str("    <item>\n      <title>${publication_escape(display_title(page))}</title>\n      <link>${url}</link>\n")
+        let url = projection_url(base, html_route(page.id))
+        let summary = xml_text(page.summary.clone() ?? "")
+        b.push_str("    <item>\n      <title>${xml_text(display_title(page))}</title>\n      <link>${url}</link>\n")
         b.push_str("      <guid isPermaLink=\"true\">${url}</guid>\n      <description>${summary}</description>\n")
         if page.published_at is .Some(date) { b.push_str("      <pubDate>${rss_date(date)}</pubDate>\n") }
-        for tag in page.tags.view_of() { b.push_str("      <category>${publication_escape(tag)}</category>\n") }
+        for tag in page.tags.view_of() { b.push_str("      <category>${xml_text(tag)}</category>\n") }
         b.push_str("    </item>\n")
     }
     b.push_str("  </channel>\n</rss>\n")
@@ -62,7 +76,7 @@ fn render_rss(site: boris.core.PlanSite, base: str, pages: Vec<boris.core.Page>,
 
 fn stage_projection(stage: str, path: str, kind: str, version: str, text: str, mut records: Vec<ArtifactRecord>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let dest = std.path.join(stage, path)
-    if std.sys.Fs.exists(dest)? || path.starts_with("_boris/") || path.starts_with(".boris-cache/") { return false }
+    if std.sys.Fs.exists(dest)? || path.starts_with("_boris/proof/") || path.starts_with(".boris-cache/") { return false }
     std.sys.Fs.make_dir_all(std.path.parent(dest) ?? stage.clone())?
     std.sys.write_text(dest, text.clone())?
     records.push(ArtifactRecord {
@@ -83,7 +97,7 @@ fn stage_projections(config: CliConfig, stage: str, pages: Vec<boris.core.Page>,
         b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
         for record in records.view_of() {
             if record.advertised == .Some(true) {
-                b.push_str("  <url><loc>${publication_escape(base)}/${publication_escape(record.path)}</loc></url>\n")
+                b.push_str("  <url><loc>${projection_url(base, record.path)}</loc></url>\n")
             }
         }
         b.push_str("</urlset>\n")
@@ -93,4 +107,25 @@ fn stage_projections(config: CliConfig, stage: str, pages: Vec<boris.core.Page>,
     }
     records.sort_by(|a, b| boris.core.cmp_str(a.path, b.path))
     true
+}
+
+// A marker alone cannot authorize deletion. Require the published inventory
+// and the bytes on disk to identify the same prior sitemap.
+fn stale_sitemap(out: str, marker: str, live: Vec<ArtifactRecord>) -> Option<str> needs { std.sys.Fs } {
+    if !marker.ends_with("\n") { return .None }
+    let path = marker[0..marker.len() - 1].clone()
+    if !valid_sitemap_path(path) || watch_overlap(lower_str(path), "_boris/proof") { return .None }
+    for record in live.view_of() {
+        if watch_overlap(lower_str(record.path), lower_str(path)) { return .None }
+    }
+    let inventory = watch_read_output(out, "_boris/proof/artifacts.json")?
+    let records = pv_field(std.json.Cursor.new(inventory), "artifacts")?
+    while true {
+        let next = try { records.next_elem()? } catch { std.json.Bad { .. } => return .None }
+        if next is .Some(record) {
+            if pv_str(pv_field(record, "kind")?)? != "sitemap" || pv_str(pv_field(record, "path")?)? != path { continue }
+            if sha256_hex(watch_read_output(out, path)?) == pv_str(pv_field(record, "sha256")?)? { return .Some(path) }
+        } else { break }
+    }
+    .None
 }
