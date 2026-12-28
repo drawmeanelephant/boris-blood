@@ -18,6 +18,8 @@ pub struct PlanTarget {
     pub name: str
     pub output: str
     public_target: bool
+    pub html_profile: Option<str> = .None
+    pub ogp_required: bool = false
     pub head_url: Option<str>
     pub theme: Option<str>
     pub layout: Option<str>
@@ -593,7 +595,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
         .Ok(k) => k,
         .Err(e) => return .Err(e),
     }
-    match reject_unknown(keys, scope.clone(), ["name", "output", "public", "theme", "layout", "layout_rules", "head", "sitemap", "rss", "llms", "static"]) {
+    match reject_unknown(keys, scope.clone(), ["name", "output", "public", "theme", "layout", "layout_rules", "head", "html_profile", "sitemap", "rss", "llms", "static"]) {
         .Ok(()) => {}
         .Err(e) => return .Err(e),
     }
@@ -627,6 +629,14 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
         .Some(l) => if !valid_plan_path(l.clone()) { return .Err("InvalidPath") },
         .None => {}
     }
+    let html_profile = match opt_str_field(c, "html_profile", scope) {
+        .Ok(value) => value,
+        .Err(e) => return .Err(e),
+    }
+    if html_profile is .Some(profile) && profile != "html" && profile != "xhtml" && profile != "html4_strict" {
+        return .Err("invalid value \"${profile}\" for field \"html_profile\" in ${scope}")
+    }
+    let ogp_required = false
     let head_url: Option<str> = .None
     if cursor_field(c, "head") is .Some(head) {
         let head_scope: str = "${scope}.head"
@@ -634,7 +644,15 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
         }
-        if reject_unknown(head_keys, head_scope, ["enabled", "base_url"]) is .Err(e) { return .Err(e) }
+        if reject_unknown(head_keys, head_scope, ["enabled", "base_url", "ogp"]) is .Err(e) { return .Err(e) }
+        let ogp = match opt_str_field(head, "ogp", head_scope) {
+            .Ok(value) => value ?? "optional",
+            .Err(e) => return .Err(e),
+        }
+        if ogp != "optional" && ogp != "required" {
+            return .Err("invalid value \"${ogp}\" for field \"ogp\" in ${head_scope}")
+        }
+        ogp_required = ogp == "required"
         let enabled = match opt_bool_field(head, "enabled", head_scope, false) {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
@@ -765,7 +783,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
     }
     .Ok(PlanTarget {
         name: name, output: output, public_target: public_target, theme: theme, layout: layout,
-        head_url: head_url, layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
+        html_profile: html_profile, ogp_required: ogp_required, head_url: head_url, layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
     })
 }
 
@@ -987,7 +1005,7 @@ pub fn render_plan(plan: PublicationPlan) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let version: u64 = 1
     for target in plan.targets.view_of() {
-        if target.head_url.is_some() { version = 3 }
+        if target.head_url.is_some() || target.html_profile.is_some() { version = 3 }
     }
     b.push_str("{\n  \"format\": \"boris-publication-plan\",\n  \"schema_version\": ${version},\n  \"input\": ")
     plan_q(mut b, plan.input.clone())
@@ -1110,10 +1128,15 @@ pub fn render_plan(plan: PublicationPlan) -> str {
             .None => b.push_str("null"),
         }
         b.push_str("\n      }")
+        if target.html_profile is .Some(profile) {
+            b.push_str(",\n      \"html_profile\": ")
+            plan_q(mut b, profile)
+        }
         if target.head_url is .Some(url) {
+            let ogp = if target.ogp_required { "required" } else { "optional" }
             b.push_str(",\n      \"head\": {\"enabled\": true, \"base_url\": ")
             plan_q(mut b, url)
-            b.push_str(", \"ogp\": \"optional\", \"defaults\": {}, \"pages\": []}")
+            b.push_str(", \"ogp\": \"${ogp}\", \"defaults\": {}, \"pages\": []}")
         }
         b.push_str("\n    }")
     }
