@@ -1,0 +1,159 @@
+namespace boris
+
+struct RagPack {
+    body: std.bytes.Bytes
+    count: u64 = 0
+}
+
+struct RagWorking {
+    packs: Vec<RagPack> = []
+    records: Vec<str> = []
+    parents: u64 = 0
+    neighbors: u64 = 0
+    relations: u64 = 0
+    selected_relations: u64 = 0
+}
+
+fn rag_version() -> str { COMPILER_ID["boris/".len()..COMPILER_ID.len()].clone() }
+
+fn rag_collision(source: str) -> bool {
+    let bytes: [u8] = source
+    let at: u64 = 0
+    while at < bytes.len() {
+        while at < bytes.len() && (bytes[at] == 32 || bytes[at] == 9) { at += 1 }
+        if source[at..source.len()].starts_with("<!-- boris-rag-doc:") { return true }
+        while at < bytes.len() && bytes[at] != 10 { at += 1 }
+        at += 1
+    }
+    false
+}
+
+fn rag_add(mut work: RagWorking, page: boris.core.Page, source: str, doc: str, cap: u64) -> bool {
+    let id = "content/${page.id}"
+    let marker = "<!-- boris-rag-doc: id=\"${context_text(id, .Contents)}\" source=\"${context_text(page.source_path, .Contents)}\" category=\"content\""
+    let ends: Vec<u64> = []
+    let start: u64 = 0
+    if doc.len() <= cap { ends.push(doc.len()) }
+    else {
+        // Leave room for the closing marker, part numbers and separators.
+        let reserve = marker.len() + 4 + 24
+        if reserve >= cap { return false }
+        while start < doc.len() {
+            let end = context_boundary(doc, start, cap - reserve)
+            if end == start { return false }
+            ends.push(end)
+            start = end
+        }
+    }
+    let hash = sha256_hex(source)
+    start = 0
+    let n: u64 = 0
+    for end in ends.view_of() {
+        n += 1
+        let body = doc[start..end]
+        let part = if ends.len() > 1 { " part=\"${n}/${ends.len()}\"" } else { "" }
+        let extra = if body.ends_with("\n") { "" } else { "\n" }
+        let instance = "\n${marker}${part} -->\n${body}${extra}\n"
+        if work.packs.is_empty() || work.packs[work.packs.len() - 1].body.len() + instance.len() > cap {
+            work.packs.push(RagPack { body: std.bytes.Bytes.new() })
+        }
+        let index = work.packs.len() - 1
+        work.packs[index].body.push_str(instance)
+        work.packs[index].count += 1
+        let path = "working-${index + 1}.md"
+        let state = continuation(n, ends.len())
+        work.records.push("{\"rag_id\":${boris.core.watch_quote(id)},\"source\":${boris.core.watch_quote(page.source_path)},\"category\":\"content\",\"entity_id\":${boris.core.watch_quote(page.id)},\"pack\":\"${path}\",\"part\":${n},\"part_count\":${ends.len()},\"continuation\":\"${state}\",\"bytes\":${body.len()},\"source_sha256\":\"${hash}\"}")
+        start = end
+    }
+    true
+}
+
+fn rag_publish(config: CliConfig, files: Vec<ContextFile>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if publish_export(std.path.normalize(config.out_dir), "rag", files)? { return true }
+    std.sys.Stdio.eprintln("error: I/O or system failure: RagPublishFailed")
+    false
+}
+
+fn rag_working(config: CliConfig, compiled: boris.core.Compiled, selected: Vec<u64>, docs: Vec<str>, sources: Map<str, str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let work = RagWorking {}
+    let cap = if config.split_size == 0 { 262144 } else { config.split_size }
+    let parents = Set.new<str>()
+    for page in compiled.pages.view_of() { work.relations += page.relations.len() }
+    let i: u64 = 0
+    for index in selected.view_of() {
+        if rag_collision(docs[i]) {
+            std.sys.Stdio.eprintln("error: export projection failed: SeparatorCollision")
+            return 1
+        }
+        if compiled.pages[index].parent is .Some(parent) { parents.insert(parent.clone()) }
+        i += 1
+    }
+    i = 0
+    for index in selected.view_of() {
+        let page = compiled.pages[index]
+        work.selected_relations += page.relations.len()
+        if !config.scope.is_empty() && page.id != config.scope && !page.id.starts_with("${config.scope}/") {
+            if parents.contains(page.id) { work.parents += 1 } else { work.neighbors += 1 }
+        }
+        if !rag_add(mut work, page, sources.lookup(page.source_path) ?? "", docs[i], cap) {
+            std.sys.Stdio.eprintln("error: export projection failed: OversizedBlock")
+            return 1
+        }
+        i += 1
+    }
+    let files: Vec<ContextFile> = []
+    let uploads: Vec<str> = []
+    let paths = std.bytes.Bytes.new()
+    let bytes: u64 = 0
+    let count = work.packs.len()
+    i = 0
+    while i < count {
+        let path = "working-${i + 1}.md"
+        let body = finish(mut work.packs[i].body)
+        let doc = "# Boris working context pack ${i + 1}/${count}\n\nEach document below is a complete Boris source file. To reuse one, copy\neverything after its `<!-- boris-rag-doc: ... -->` marker through the next\nmarker (or the end of the file).\n\n${body}"
+        let size = doc.len()
+        let documents = work.packs[i].count
+        bytes += size
+        paths.push_str("    ${path}\n")
+        uploads.push("{\"path\":\"${path}\",\"bytes\":${size},\"documents\":${documents}}")
+        progress(!config.quiet, "  rag pack    ${path} (${size} bytes, ${documents} document(s))\n")?
+        files.push(ContextFile { path: path, doc: doc })
+        i += 1
+    }
+    let total = compiled.pages.len()
+    let tokens = bytes / 4
+    let manifest = std.bytes.Bytes.new()
+    manifest.push_str("{\n  \"format\":\"boris-rag\",\n  \"schema_version\":2,\n  \"boris_version\":\"${rag_version()}\",\n  \"mode\":\"working\",\n")
+    manifest.push_str("  \"scope\":${boris.core.watch_quote(config.scope)},\n  \"scope_closure\":\"parents+semantic-relations\",\n")
+    manifest.push_str("  \"graph_page_count\":${total},\n  \"selected_page_count\":${selected.len()},\n  \"structural_parent_count\":${work.parents},\n  \"semantic_neighbor_count\":${work.neighbors},\n")
+    manifest.push_str("  \"graph_relation_count\":${work.relations},\n  \"selected_relation_count\":${work.selected_relations},\n  \"pack_target\":${cap},\n  \"approximate_tokens\":${tokens},\n")
+    manifest.push_str("  \"upload_files\":[${std.text.join(uploads, ",")}],\n  \"documents\":[${std.text.join(work.records, ",")}],\n  \"sidecar_files\":[\"manifest.json\"]\n}\n")
+    files.push(ContextFile { path: "manifest.json", doc: finish(mut manifest) })
+    if !rag_publish(config, files)? { return 3 }
+    progress(!config.quiet, "RAG working-context export done.\n  seeds=0  selected=${selected.len()}/${total}  parents=${work.parents}  neighbors=${work.neighbors}  packs=${count}  tokens≈${tokens}\n")?
+    if !config.quiet { print_pipeline_diagnostics(compiled, false)? }
+    progress(!config.quiet, "ok: wrote RAG working context under ${config.out_dir}\n  Selected pages: ${selected.len()} / ${total}\n  Structural context: ${work.parents} parent page(s), ${work.neighbors} semantic neighbor(s)\n  System context: 0 seed(s)\n  Upload files (${count}):\n${finish(mut paths)}  Approximate upload bytes: ${bytes}\n  Approximate tokens: ${tokens}\n  Non-upload sidecar: manifest.json (1 file)\n\n")?
+    0
+}
+
+fn run_rag(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let selected = context_selection(compiled.pages, config.scope)
+    if selected.is_empty() && !config.scope.is_empty() {
+        std.sys.Stdio.eprintln("error: export projection failed: InvalidScope")
+        return 1
+    }
+    progress(!config.quiet, "\nExporting RAG corpus → ${config.out_dir}/\n")?
+    let sources = export_sources(compiled)
+    let docs: Vec<str> = []
+    for index in selected.view_of() {
+        let page = compiled.pages[index]
+        if sources.lookup(page.source_path) is .Some(raw) {
+            docs.push("${raw[0..page.body_offset]}${page.body}")
+        } else {
+            std.sys.Stdio.eprintln("error: I/O or system failure: MissingSource")
+            return 3
+        }
+    }
+    if config.rag_complete { return rag_complete(config, compiled, docs)? }
+    rag_working(config, compiled, selected, docs, sources)?
+}

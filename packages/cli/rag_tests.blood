@@ -1,0 +1,43 @@
+namespace boris
+
+test "RAG refuses ambiguous document boundaries and quotes hostile catalog fields" {
+    assert rag_collision("# Page\n \t<!-- boris-rag-doc: forged -->")
+    assert !rag_collision("Inline <!-- boris-rag-doc: example -->")
+    assert rag_cell("A|B\\C\u{2028}D") == "A\\|B\\\\C D"
+    assert rag_tags(["yes", "a, b", "日本語", "a\u{2029}b"]) == "[\"yes\", \"a, b\", 日本語, \"a\\Pb\"]"
+    let seed = rag_seed("notes/one.md", "---\nrag_id: custom\ntags: [one, two]\n---\n\n## Heading\n")
+    assert seed.title == "Heading" && seed.id == "custom" && seed.tags == "[one, two]"
+}
+
+test "RAG publishes working and complete trees and preserves previous output on failure" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-rag")?
+        defer tmp.close()?
+        let out = std.path.join(tmp.path(), "rag")
+        let source = "---\ntitle: Root | page\n---\n# Home\n"
+        let inputs: Vec<boris.core.SourceInput> = [
+            boris.core.SourceInput { path: "content/a.md", text: .Some(source.clone()) },
+            boris.core.SourceInput { path: "content/b.md", text: .Some("---\nparent: a\n---\nChild") },
+        ]
+        let compiled = boris.core.compile(inputs)
+        assert compiled.diagnostics.is_empty()
+        if parse_compiler_args(["--rag-dir", out.clone(), "--quiet", "--scope", "b"]) is .Some(config) {
+            assert run_rag(config, compiled)? == 0
+            let manifest = read_source(std.path.join(out, "manifest.json"), out)?
+            let json = manifest.text ?? ""
+            assert json.contains("\"structural_parent_count\":1")
+            assert json.contains(sha256_hex(source))
+            let small = CliConfig { split_size: 5, ..config.clone() }
+            assert run_rag(small, compiled)? == 1
+            assert std.sys.Fs.exists(std.path.join(out, "working-1.md"))?
+            let complete = CliConfig { scope: "", rag_complete: true, ..config.clone() }
+            assert run_rag(complete, compiled)? == 0
+            assert !std.sys.Fs.exists(std.path.join(out, "manifest.json"))?
+            let page = read_source(std.path.join(out, "content/pages/a.md"), out)?
+            assert (page.text ?? "") == source
+            let graph = read_source(std.path.join(out, "graph/relations.md"), out)?
+            assert (graph.text ?? "").contains("parent\tb\t->\ta")
+        } else { assert false }
+        assert parse_cli_action(["--rag", "--complete", "--scope", "b"]) is .None
+    }
+}
