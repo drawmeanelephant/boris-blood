@@ -22,7 +22,13 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
 """
 
 
+struct PendingRule {
+    target: str
+    rule: boris.core.PlanLayoutRule
+}
+
 struct TargetSpec {
+    rules: Vec<boris.core.PlanLayoutRule> = []
     name: str
     html_dir: str
     html_layout: str
@@ -84,6 +90,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
+        if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
         if word == "--target-layout" || word.starts_with("--target-layout=") { return true }
         if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
         if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") ||
@@ -254,6 +261,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let report: str = ""
     let theme: str = ""
     let target: str = "default"
+    let pending_rules: Vec<PendingRule> = []
     let target_layouts = Map.new<str, str>()
     let target_dir: str = ""
     let targets: Vec<TargetSpec> = []
@@ -365,6 +373,26 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if watch_requested && (flag == "--format" || flag == "--rss") {
             oracle_usage_error("conflicting options (try --help)")
             return .None
+        }
+        if html_command && flag == "--layout-rule" {
+            if word != flag { oracle_usage_error("invalid value for ${blame}"); return .None }
+            if i + 3 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let name = args[i + 1].clone()
+            let selector = args[i + 2].clone()
+            let path = args[i + 3].clone()
+            if name.is_empty() || selector.is_empty() || path.is_empty() {
+                oracle_usage_error("empty value for ${blame}")
+                return .None
+            }
+            let bytes: [u8] = path
+            if !valid_watch_target_name(name) || name.starts_with("-") ||
+                !selector.starts_with("id:") || !boris.core.validate_entity_id(selector[3..selector.len()].clone()) ||
+                path.starts_with("-") || !boris.core.valid_plan_path(path) || (bytes.len() >= 2 && bytes[1] == 58) {
+                oracle_usage_error("invalid value for ${blame}")
+                return .None
+            }
+            pending_rules.push(PendingRule { target: name, rule: boris.core.PlanLayoutRule { selector: selector, layout: path } })
+            continue(i + 4)
         }
         if flag == "--theme" && !theme.is_empty() {
             oracle_usage_error("duplicate option: ${blame}")
@@ -901,9 +929,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
     }
-    if !target_layouts.is_empty() {
+    let has_layouts = !target_layouts.is_empty() || !pending_rules.is_empty()
+    if has_layouts {
         if command != "validate" && out_set && theme.is_empty() && !html_layout_set && !html_dir_set && !explicit_html {
-            let selector = if targets.is_empty() { "--target-layout" } else { "--target" }
+            let selector = if !targets.is_empty() { "--target" } else if !target_layouts.is_empty() { "--target-layout" } else { "--layout-rule" }
             oracle_usage_error("${selector} conflicts with --out (try --help)")
             return .None
         }
@@ -938,7 +967,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if plan_profile_set && command != "plan" {
-        let profile_driven = (theme.is_empty() && target_layouts.is_empty()) || command == "validate" || watch
+        let profile_driven = (theme.is_empty() && !has_layouts) || command == "validate" || watch
         let other_selector = explicit_html || html_layout_set || html_dir_set || __static_dir_set || (!theme.is_empty() && !targets.is_empty())
         if out_set || no_rag || (profile_driven && other_selector) {
             oracle_usage_error("conflicting options (try --help)")
@@ -948,11 +977,15 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("--profile conflicts with --theme (try --help)")
             return .None
         }
+        if !pending_rules.is_empty() {
+            oracle_usage_error("--profile conflicts with --layout-rule (try --help)")
+            return .None
+        }
         if (command == "validate" || watch) && !target_layouts.is_empty() {
             oracle_usage_error("--profile conflicts with --target-layout (try --help)")
             return .None
         }
-        if input_set && theme.is_empty() && target_layouts.is_empty() { plan_input_override = .Some(input.clone()) }
+        if input_set && theme.is_empty() && !has_layouts { plan_input_override = .Some(input.clone()) }
     }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
@@ -990,7 +1023,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set && target_layouts.is_empty()) {
+        if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set && !has_layouts) {
             if !report.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
             command = "ir"
             if !out_set { out_dir = ".boris" }
@@ -1013,9 +1046,23 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 .Some(path) => { applied += 1; path.clone() },
                 .None => html_layout.clone(),
             }
-            filled.push(TargetSpec { name: t.name.clone(), html_dir: t.html_dir.clone(), html_layout: layout })
+            let rules: Vec<boris.core.PlanLayoutRule> = []
+            for pending in pending_rules.view_of() {
+                if pending.target != t.name { continue }
+                if rules.len() >= 256 { oracle_usage_error("invalid value for ${blame}"); return .None }
+                for prior in rules.view_of() {
+                    if prior.selector == pending.rule.selector {
+                        oracle_usage_error("duplicate option: --layout-rule")
+                        return .None
+                    }
+                }
+                rules.push(pending.rule.clone())
+                applied += 1
+            }
+            rules.sort_by(|a, b| boris.core.cmp_str(a.selector, b.selector))
+            filled.push(TargetSpec { rules: rules, name: t.name.clone(), html_dir: t.html_dir.clone(), html_layout: layout })
         }
-        if applied != target_layouts.len() {
+        if applied != target_layouts.len() + pending_rules.len() {
             oracle_usage_error("invalid value for ${blame}")
             return .None
         }
@@ -1088,7 +1135,8 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         out_dir: out_dir,
         html_dir: html_dir.clone(),
         html_layout: html_layout.clone(),
-        explicit_layout_selector: !theme.is_empty() || !target_layouts.is_empty(),
+        explicit_layout_selector: !theme.is_empty() || has_layouts,
+        layout_rules: if targets.is_empty() { [] } else { targets[0].rules.clone() },
         static_dir: static_dir,
         jobs: jobs,
         incremental: incremental || watch,
@@ -1960,6 +2008,7 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
         out_dir: base.out_dir.clone(),
         html_dir: t.html_dir.clone(),
         html_layout: t.html_layout.clone(),
+        layout_rules: t.rules.clone(),
         static_dir: base.static_dir.clone(),
         jobs: base.jobs,
         incremental: base.incremental,
@@ -2216,7 +2265,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         if !config.quiet && !config.watch {
             std.sys.Stdio.eprintln("ok: wrote HTML for ${total} target(s):")
             for t in config.targets.view_of() {
-                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=0")
+                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=${t.rules.len()}")
             }
             for verdict in verdicts.view_of() { std.sys.Stdio.eprintln("  ${verdict}") }
         }
@@ -2628,10 +2677,19 @@ fn target_path_linked(path: str) -> bool needs { std.sys.Fs } {
     false
 }
 
+fn rule_theme_root(path: str) -> str {
+    if !route_parent(path).ends_with("/layouts") { return "" }
+    theme_root_of(path)
+}
+
 fn layout_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let cwd = std.sys.Fs.resolve(".")?
     let out = std.path.relative(cwd, std.sys.Fs.resolve(t.html_dir)?)
     if out == ".." || out.starts_with("../") { return "WorkspaceEscape" }
+    for rule in t.rules.view_of() {
+        if rule_theme_root(rule.layout) != rule_theme_root(t.html_layout) { return "MixedThemeRoots" }
+        if target_path_linked(rule.layout) { return "TargetOutputSymlink" }
+    }
     if target_path_linked(t.html_layout) { return "TargetOutputSymlink" }
     let selected = target_config(config, t)
     selected.input = std.path.relative(cwd, std.sys.Fs.resolve(config.input)?)
@@ -2644,27 +2702,28 @@ fn layout_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.
 }
 
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
-    if config.watch {
-        try { return run_watch(config)? } catch {
-            std.sys.IoError { kind, path } => {
-                if !config.watch_json { std.sys.Stdio.eprintln("error: ${path}: ${kind}") }
-                return 3
-            }
-        }
-    }
     if config.command == "bloodmark" { return run_bloodmark(config) }
     if config.command == "proof" { return run_proof_verify(config.proof_html_dir.clone(), config.proof_max_errors, config.proof_max_warnings, config.proof_block_code.clone(), config.quiet)? }
     if config.command == "build" || config.command == "validate" {
         for t in config.targets.view_of() {
+            if config.watch && t.rules.is_empty() { continue }
             let failure = if config.explicit_layout_selector { layout_target_error(config, t)? } else { "" }
             if failure.is_empty() && target_path_linked(t.html_dir) { failure = "TargetOutputSymlink" }
             if !failure.is_empty() {
                 std.sys.Stdio.eprintln("error: invalid configuration for target '${t.name}': ${failure}")
                 std.sys.Stdio.eprintln("configured targets (canonical order):")
                 for item in config.targets.view_of() {
-                    std.sys.Stdio.eprintln("  target ${item.name}: out=${item.html_dir} layout=${item.html_layout} rules=0")
+                    std.sys.Stdio.eprintln("  target ${item.name}: out=${item.html_dir} layout=${item.html_layout} rules=${item.rules.len()}")
                 }
                 return 2
+            }
+        }
+    }
+    if config.watch {
+        try { return run_watch(config)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !config.watch_json { std.sys.Stdio.eprintln("error: ${path}: ${kind}") }
+                return 3
             }
         }
     }

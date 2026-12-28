@@ -27,6 +27,10 @@ fn watch_overlap(path: str, other: str) -> bool {
 fn watch_collision(config: CliConfig, targets: Vec<TargetSpec>, path: str) -> bool {
     if watch_overlap(path, config.input) { return true }
     for t in targets.view_of() {
+        for rule in t.rules.view_of() {
+            let dir = route_parent(rule.layout)
+            if watch_overlap(path, rule.layout) || (!dir.is_empty() && dir != "." && watch_overlap(path, dir)) { return true }
+        }
         let parent = route_parent(t.html_layout)
         if watch_overlap(path, t.html_layout) || (!parent.is_empty() && parent != "." && watch_overlap(path, parent)) { return true }
         if t.name != config.target && watch_overlap(path, t.html_dir) { return true }
@@ -46,7 +50,7 @@ fn watch_configuration(config: CliConfig, targets: Vec<TargetSpec>, mut stats: B
             let code = watch_usage(mut stats, config.html_dir, name, message, "Move target '${config.target}' output \"${config.html_dir}\" ${hint}")
             std.sys.Stdio.eprintln("configured targets (canonical order):")
             for t in targets.view_of() {
-                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=0")
+                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=${t.rules.len()}")
             }
             return code
         }
@@ -229,6 +233,9 @@ fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys
     if layout_dir.ends_with("/layouts") && !theme.is_empty() { roots.push(theme.clone()) }
     else if !layout_dir.is_empty() { roots.push(layout_dir.clone()) }
     else { roots.push(config.html_layout.clone()) }
+    for t in config.targets.view_of() {
+        for rule in t.rules.view_of() { roots.push(rule.layout.clone()) }
+    }
     let watcher = boris.core.polling_watcher_new(roots)
     let state = WatchState {}
     if config.watch_json { std.sys.Stdio.write_err_bytes(boris.core.render_hello(boris.core.COMPILER_ID))? }

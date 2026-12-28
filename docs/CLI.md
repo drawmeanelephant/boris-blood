@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **89 matches and 28 gaps** on
-macOS arm64, Blood 0.0.25 at revision `d9cd713`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **90 matches and 27 gaps** on
+macOS arm64, Blood 0.0.25 at revision `df0d635`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -91,7 +91,9 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
 2. **Restore the automation interface.** Pages, target profiles, strict
    output, scan, RAG and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
-   explicit theme and target layout commands also match. Explicit theme builds with profile
+   explicit theme and target layout commands also match. CLI layout rules support
+   exact page IDs. Glob and role selectors and CLI rule combinations with
+   profiles remain unsupported. Explicit theme builds with profile
    verification metadata remain unsupported.
 3. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. Unsupported
