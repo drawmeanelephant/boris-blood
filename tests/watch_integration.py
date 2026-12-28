@@ -198,6 +198,26 @@ def multi_target_diagnostics(binary):
             stop(proc, signal.SIGTERM)
 
 
+def exact_layout_rebuild(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-rule-") as root:
+        site = Path(root)
+        (site / "content").mkdir()
+        (site / "theme/layouts").mkdir(parents=True)
+        edit(site / "theme/layouts/main.html", "Fallback {{content}}")
+        alt = "theme/layouts/alt.html"
+        edit(site / alt, "Selected {{content}}")
+        edit(site / "content/index.md", "# Home")
+        edit(site / "content/other.md", "# Other")
+        with watcher(binary, site, "watch", "--layout-rule", "default", "id:index", alt) as proc:
+            cycle(proc, "html", 2)
+            assert "Selected" in (site / "dist/index.html").read_text()
+            assert "Fallback" in (site / "dist/other.html").read_text()
+            edit(site / alt, "Changed {{content}}")
+            cycle(proc, "html", 1, [alt])
+            assert "Changed" in (site / "dist/index.html").read_text()
+            stop(proc, signal.SIGTERM)
+
+
 def secondary_output_events(binary):
     with tempfile.TemporaryDirectory(prefix="boris-watch-secondary-") as root:
         site = Path(root)
@@ -445,6 +465,7 @@ def main(binary):
             assert not (site / "dist").exists()
         publish(binary, site)
         validate(binary, site)
+    exact_layout_rebuild(binary)
     secondary_output_events(binary)
     watch_restart(binary)
     static_rebuild(binary)

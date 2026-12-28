@@ -878,3 +878,20 @@ test "target layouts attach by name before or after targets and inherit the glob
         assert parse_cli_action(["build", "--target-layout", "default=x", "--target-layout=default=y"]) is .None
     }
 }
+
+test "exact layout rules attach by target and reject malformed or duplicate declarations" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--layout-rule", "default", "id:home", "alt.html"])
+        for verb in ["build", "validate"] {
+            if parse_compiler_args([verb.clone(), "--layout-rule", "b", "id:home", "b.html", "--target", "b=out-b", "--target", "a=out-a", "--layout-rule", "a", "id:home", "a.html"]) is .Some(c) {
+                assert c.layout_rules.len() == 1 && c.layout_rules[0].layout == "a.html"
+                assert target_config(c, c.targets[1]).layout_rules[0].layout == "b.html"
+            } else { assert false }
+        }
+        assert parse_cli_action(["build", "--layout-rule", "default", "id:home"]) is .None
+        assert parse_cli_action(["build", "--layout-rule", "default", "id:", "alt.html"]) is .None
+        assert parse_cli_action(["build", "--layout-rule", "missing", "id:home", "alt.html"]) is .None
+        assert parse_cli_action(["build", "--layout-rule", "default", "id:home", "../alt.html"]) is .None
+        assert parse_cli_action(["build", "--layout-rule", "default", "id:home", "a", "--layout-rule", "default", "id:home", "b"]) is .None
+    }
+}
