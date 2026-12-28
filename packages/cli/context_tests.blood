@@ -1,0 +1,27 @@
+namespace boris
+
+test "context metadata cannot inject YAML lines or close a source fence" {
+    assert context_yaml("a\u{85}b\u{2028}c\u{2029}d") == "\"a\\Nb\\Lc\\Pd\""
+    assert context_text("a\u{2028}b ###", .Heading) == "a b \\#\\#\\#"
+    assert context_fence("before ````` after") == "``````"
+}
+
+test "context chunk boundaries skip blank lines and headings inside fences" {
+    let body = "a\n\n~~~~\n\n# code\n~~~\n\n~~~~\n\nend"
+    assert context_boundary(body, 0, 21) == 3
+    assert context_boundary(body, 3, 18) == 3
+    assert context_boundary(body, 3, body.len()) == body.len()
+}
+
+test "context selectors accept either spelling and reject conflicting outputs" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--context"])
+        if parse_compiler_args(["--context-dir=export", "--scope", "guides", "--split-size=1_024"]) is .Some(c) {
+            assert c.command == "context" && c.out_dir == "export"
+            assert c.scope == "guides" && c.split_size == 1024
+        } else { assert false }
+        assert parse_cli_action(["--context", "--out", "ir"]) is .None
+        assert parse_cli_action(["--context", "--rag"]) is .None
+        assert parse_cli_action(["--context", "--split-size=0"]) is .None
+    }
+}

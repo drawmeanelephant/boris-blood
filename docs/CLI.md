@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **80 matches and 37 gaps** on
-macOS arm64, Blood 0.0.25 at revision `7814d22`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **87 matches and 30 gaps** on
+macOS arm64, Blood 0.0.25 at revision `3c689f0`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -62,12 +62,27 @@ The `line-separator`, `unicode-smuggling` and `legitimate-punctuation` fixtures
 match Zig for validation, HTML and IR. The IR serializer escapes U+0085,
 U+2028 and U+2029 while preserving ordinary punctuation.
 
+## Context exports
+
+Run `boris --context` for a full bundle or `boris --context-dir bundle --scope home`
+for a scoped export. Use a dedicated output directory. A successful export replaces
+its contents. The context suite compares repeated exports, scope, split sizes,
+hostile inputs and failed publication against the pinned compiler.
+
+```sh
+python3 -B tests/context_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
+```
+
+Portable Unicode ID collision detection remains incomplete. Two collision
+fixtures differ in diagnostics and exit status. Context provenance uses
+Blood’s pre-alpha, unaudited SHA-256 implementation.
+
 ## Release blockers in priority order
 
 1. **Match incremental build output.** Both binaries exit 0 for
    `build --incremental`, but their output trees differ. Blood now emits an incremental manifest for editor preview.
 2. **Restore the automation interface.** Pages, target layouts and profiles, strict
-   output, scan and export modes remain gaps. The minimal profile now
+   output, scan, RAG and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme commands also match. Explicit theme builds with profile
    verification metadata remain unsupported.

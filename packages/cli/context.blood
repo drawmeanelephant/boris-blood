@@ -1,0 +1,362 @@
+namespace boris
+
+fn parse_export_size(raw: str) -> u64 {
+    let value = if raw.starts_with("+") { raw[1..raw.len()].clone() } else { raw.clone() }
+    if value.starts_with("_") || value.ends_with("_") { return 0 }
+    try { std.num.parse_u64(value.replace("_", ""))? } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+fn validate_context_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if config.input.starts_with("/") {
+        std.sys.Stdio.eprintln("error: I/O or system failure: AbsoluteContentRoot")
+        return 3
+    }
+    let cwd = std.sys.Fs.resolve(".")?
+    let root = std.path.relative(cwd, std.sys.Fs.resolve(config.input)?)
+    let out = std.path.normalize(config.out_dir)
+    for path in [out.clone(), "${out}.boris-stage", "${out}.boris-context-stage", "${out}.boris-context-prev"] {
+        let absolute = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(cwd, path)) }
+        let rel = std.path.relative(cwd, absolute)
+        let problem = if rel == ".." || rel.starts_with("../") { "WorkspaceEscape" }
+            else if rel.is_empty() || rel == "." || watch_overlap(lower_str(root), lower_str(rel)) { "TargetOutputCollision" }
+            else if target_path_linked(path) { "TargetOutputSymlink" }
+            else { "" }
+        if !problem.is_empty() {
+            std.sys.Stdio.eprintln("error: invalid target configuration: ${problem}")
+            return 2
+        }
+    }
+    0
+}
+
+// Only requested pages contribute semantic edges. Close over parents afterwards.
+fn context_selection(pages: Vec<boris.core.Page>, scope: str) -> Vec<u64> {
+    let selected: Vec<u64> = []
+    if scope.starts_with("/") || scope.contains("..") || scope.contains("\\") { return selected }
+    let ids = Set.new<str>()
+    for page in pages.view_of() {
+        if scope.is_empty() || page.id == scope || page.id.starts_with("${scope}/") {
+            ids.insert(page.id.clone())
+            for relation in page.relations.view_of() { ids.insert(relation.target.clone()) }
+        }
+    }
+    let i: u64 = 0
+    while i < pages.len() {
+        if ids.contains(pages[i].id) {
+            let parent = pages[i].parent_index
+            while parent is .Some(at) {
+                if ids.contains(pages[at].id) { break }
+                ids.insert(pages[at].id.clone())
+                parent = pages[at].parent_index
+            }
+        }
+        i += 1
+    }
+    i = 0
+    while i < pages.len() {
+        if ids.contains(pages[i].id) { selected.push(i) }
+        i += 1
+    }
+    selected
+}
+
+// YAML has its own escapes for Unicode line breaks. Keep Markdown headings
+// on one line and prevent a trailing run of hashes becoming an ATX closer.
+enum ContextText {
+    Yaml
+    Heading
+    Contents
+}
+
+fn context_text(value: str, mode: ContextText) -> str {
+    let yaml = mode is .Yaml
+    let b = std.bytes.Bytes.new()
+    let bs: [u8] = value
+    let end = bs.len()
+    if mode is .Heading {
+        while end > 0 && bs[end - 1] == 35 { end -= 1 }
+        if end > 0 && bs[end - 1] != 32 && bs[end - 1] != 9 { end = bs.len() }
+    }
+    if yaml { b.push_byte(34) }
+    let i: u64 = 0
+    while i < end {
+        let c = bs[i]
+        if c == 194 && i + 1 < end && bs[i + 1] == 133 {
+            b.push_str(if yaml { "\\N" } else { " " })
+            i += 2
+            continue
+        }
+        if c == 226 && i + 2 < end && bs[i + 1] == 128 && (bs[i + 2] == 168 || bs[i + 2] == 169) {
+            b.push_str(if !yaml { " " } else if bs[i + 2] == 168 { "\\L" } else { "\\P" })
+            i += 3
+            continue
+        }
+        if !yaml { b.push_byte(if c < 32 { 32 } else { c }) }
+        else if c == 34 || c == 92 { b.push_byte(92); b.push_byte(c) }
+        else if c == 10 { b.push_str("\\n") }
+        else if c == 13 { b.push_str("\\r") }
+        else if c == 9 { b.push_str("\\t") }
+        else if c < 32 || c == 127 {
+            let hex = "0123456789abcdef"
+            let hi = (c / 16).to_u64()
+            let lo = (c % 16).to_u64()
+            b.push_str("\\x")
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else { b.push_byte(c) }
+        i += 1
+    }
+    while i < bs.len() { b.push_str("\\#"); i += 1 }
+    if yaml { b.push_byte(34) }
+    finish(mut b)
+}
+
+fn context_yaml(value: str) -> str { context_text(value, .Yaml) }
+
+fn context_fence(source: str) -> str {
+    let bs: [u8] = source
+    let longest: u64 = 2
+    let run: u64 = 0
+    for c in bs {
+        run = if c == 96 { run + 1 } else { 0 }
+        if run > longest { longest = run }
+    }
+    let fence = std.bytes.Bytes.new()
+    while longest > 0 { fence.push_byte(96); longest -= 1 }
+    fence.push_byte(96)
+    finish(mut fence)
+}
+
+fn continuation(number: u64, count: u64) -> str {
+    if count == 1 { "single" } else if number == count { "continued" } else { "continues" }
+}
+
+fn context_page(page: boris.core.Page, source: str, hash: str, number: u64, count: u64) -> str {
+    let title = page.title ?? page.id.clone()
+    let role = if page.parent.is_some() { "satellite" } else { "trunk" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("---\nformat: boris-context-page\nschema_version: 1\n")
+    b.push_str("entity_id: ${context_yaml(page.id)}\nsource_path: ${context_yaml(page.source_path)}\n")
+    b.push_str("source_sha256: \"${hash}\"\nrole: \"${role}\"\ntitle: ${context_yaml(title)}\nparent: ${context_yaml(page.parent ?? "")}\n")
+    if count > 0 {
+        b.push_str("part: ${number}\npart_count: ${count}\ncontinuation: \"${continuation(number, count)}\"\n")
+    }
+    b.push_str("relations:\n")
+    for relation in page.relations.view_of() {
+        b.push_str("  - kind: ${context_yaml(relation.kind)}\n    target: ${context_yaml(relation.target)}\n")
+    }
+    let fence = context_fence(source)
+    b.push_str("---\n\n# ${context_text(title, .Heading)}\n\n## Source\n${fence}markdown\n")
+    b.push_str(source)
+    if !source.ends_with("\n") { b.push_byte(10) }
+    b.push_str("${fence}\n")
+    finish(mut b)
+}
+
+struct ContextFile {
+    path: str
+    doc: str
+}
+
+struct ContextParts {
+    files: Vec<ContextFile> = []
+    records: Vec<str> = []
+    chunks: Vec<str> = []
+    current: std.bytes.Bytes
+    count: u64 = 0
+}
+
+const PART_HEADER: str = "# Boris AI context bundle part\n\n"
+
+fn finish_part(mut parts: ContextParts) {
+    if parts.chunks.is_empty() { return }
+    let path = "parts/part-${parts.files.len() + 1}.md"
+    let doc = finish(mut parts.current)
+    let chunks = std.text.join(parts.chunks, ",")
+    parts.records.push("{\"path\":\"${path}\",\"bytes\":${doc.len()},\"chunks\":[${chunks}]}")
+    parts.files.push(ContextFile { path: path, doc: doc })
+    parts.chunks = []
+    parts.current = std.bytes.Bytes.new()
+}
+
+// Return the last safe boundary within budget, never splitting a fenced block.
+fn context_boundary(body: [u8], start: u64, budget: u64) -> u64 {
+    if body.len() - start <= budget { return body.len() }
+    let last = start
+    let at = start
+    let fence: u8 = 0
+    let width: u64 = 0
+    while at < start + budget {
+        let end = at
+        while end < body.len() && body[end] != 10 { end += 1 }
+        let next = if end < body.len() { end + 1 } else { end }
+        if next > start + budget { break }
+        let first = at
+        while first < end && (body[first] == 32 || body[first] == 9) { first += 1 }
+        if first < end && (body[first] == 96 || body[first] == 126) {
+            let run = first
+            while run < end && body[run] == body[first] { run += 1 }
+            if run - first >= 3 {
+                if fence == 0 { fence = body[first]; width = run - first }
+                else if fence == body[first] && run - first >= width { fence = 0 }
+            }
+        }
+        if fence == 0 {
+            if first < end && body[first] == 35 { last = at }
+            while first < end && (body[first] == 13 || body[first] == 32 || body[first] == 9) { first += 1 }
+            if first == end { last = next }
+        }
+        at = next
+    }
+    last
+}
+
+fn add_context_chunks(mut parts: ContextParts, page: boris.core.Page, body: str, hash: str, cap: u64) -> bool {
+    let max_number = body.len() + 1
+    let reserve = context_page(page, "", hash, max_number, max_number).len()
+    if reserve > cap { return false }
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    if body.is_empty() { ends.push(0) }
+    while at < body.len() {
+        let end = context_boundary(body, at, cap - reserve)
+        if end == at { return false }
+        ends.push(end)
+        at = end
+    }
+    at = 0
+    let n: u64 = 0
+    for end in ends.view_of() {
+        n += 1
+        let doc = context_page(page, body[at..end], hash, n, ends.len())
+        if PART_HEADER.len() + doc.len() > cap { return false }
+        if parts.current.len() + doc.len() > cap { finish_part(mut parts) }
+        if parts.chunks.is_empty() { parts.current.push_str(PART_HEADER) }
+        parts.current.push_str(doc)
+        parts.count += 1
+        parts.chunks.push("{\"entity_id\":${boris.core.watch_quote(page.id)},\"source_path\":${boris.core.watch_quote(page.source_path)},\"source_sha256\":\"${hash}\",\"part\":${n},\"part_count\":${ends.len()},\"continuation\":\"${continuation(n, ends.len())}\"}")
+        at = end
+    }
+    true
+}
+
+fn context_record(path: str, doc: str) -> str {
+    "    {\"path\":${boris.core.watch_quote(path)},\"sha256\":\"${sha256_hex(doc)}\"}"
+}
+
+fn context_manifest(config: CliConfig, total: u64, selected: u64, relations: u64, selected_relations: u64,
+    schema: str, files: Vec<ContextFile>, parts: ContextParts) -> str {
+    let compiler = if relations > 0 { boris.core.SEMANTIC_COMPILER_ID } else { COMPILER_ID }
+    let size = if config.split_size == 0 { "null" } else { "${config.split_size}" }
+    let records: Vec<str> = []
+    for file in files.view_of() { records.push(context_record(file.path, file.doc)) }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\n  \"format\": \"boris-context\",\n  \"schema_version\": 1,\n")
+    b.push_str("  \"compiler\": \"${compiler}\",\n  \"ir_schema_version\": \"${schema}\",\n")
+    b.push_str("  \"content_root\": ${boris.core.watch_quote(config.input)},\n  \"scope\": ${boris.core.watch_quote(config.scope)},\n")
+    b.push_str("  \"scope_closure\": \"parents+semantic-relations\",\n  \"graph_scope\": \"full\",\n")
+    b.push_str("  \"graph_page_count\": ${total},\n  \"page_count\": ${selected},\n  \"selected_page_count\": ${selected},\n")
+    b.push_str("  \"graph_relation_count\": ${relations},\n  \"selected_relation_count\": ${selected_relations},\n  \"relation_count\": ${selected_relations},\n")
+    b.push_str("  \"split_size\": ${size},\n  \"part_count\": ${parts.files.len()},\n  \"chunk_count\": ${parts.count},\n")
+    b.push_str("  \"parts\": [${std.text.join(parts.records, ",")}],\n  \"artifacts\": [\n")
+    b.push_str(std.text.join(records, ",\n"))
+    b.push_str("\n  ]\n}\n")
+    finish(mut b)
+}
+
+fn publish_context(out: str, files: Vec<ContextFile>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stage = "${out}.boris-context-stage"
+    let backup = "${out}.boris-context-prev"
+    if std.sys.Fs.exists(stage)? || std.sys.Fs.exists(backup)? { return false }
+    let parent = route_parent(stage)
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    std.sys.Fs.create_dir(stage)?
+    defer { let _ = try std.sys.Fs.remove_tree(stage) }
+    std.sys.Fs.create_dir("${stage}/pages")?
+    for file in files.view_of() {
+        let path = std.path.join(stage, file.path)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage.clone())?
+        // Never replace a staged artifact on a case-insensitive or normalizing host.
+        if std.sys.Fs.exists(path)? { return false }
+        std.sys.write_text(path, file.doc)?
+    }
+    let existing = std.sys.Fs.exists(out)?
+    if existing { std.sys.Fs.rename(out, backup)? }
+    try { std.sys.Fs.rename(stage, out)? } catch {
+        std.sys.IoError { .. } => {
+            if existing { std.sys.Fs.rename(backup, out)? }
+            return false
+        }
+    }
+    if existing { std.sys.Fs.remove_tree(backup)? }
+    true
+}
+
+fn run_context(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let selected = context_selection(compiled.pages, config.scope)
+    if selected.is_empty() && !config.scope.is_empty() {
+        std.sys.Stdio.eprintln("error: export projection failed: InvalidScope")
+        return 1
+    }
+    let sources = Map.new<str, str>()
+    for input in compiled.sources.view_of() {
+        if input.text is .Some(text) {
+            sources.insert(boris.core.relative_source_path(input.path, input.root), text.clone())
+        }
+    }
+    let relations: u64 = 0
+    for page in compiled.pages.view_of() { relations += page.relations.len() }
+    let schema = if relations > 0 { boris.core.SEMANTIC_SCHEMA_VERSION } else { boris.core.BASE_SCHEMA_VERSION }
+    let selected_relations: u64 = 0
+    for index in selected.view_of() { selected_relations += compiled.pages[index].relations.len() }
+    let bundle = std.bytes.Bytes.new()
+    bundle.push_str("---\nformat: boris-context\nschema_version: 1\ncontent_root: ${context_yaml(config.input)}\nir_schema_version: \"${schema}\"\n")
+    bundle.push_str("page_count: ${selected.len()}\nrelation_count: ${selected_relations}\n---\n\n# Boris AI context bundle\n\n")
+    bundle.push_str("This bundle contains validated Boris pages in canonical entity-id order.\nUse each source hash and relative source path as provenance.\n\n## Contents\n\n")
+    let parts = ContextParts { current: std.bytes.Bytes.new() }
+    let files: Vec<ContextFile> = [
+        ContextFile { path: "bundle.md", doc: "" },
+        ContextFile { path: "graph.json", doc: boris.core.graph_json(compiled.pages, compiled.edges) },
+    ]
+    for index in selected.view_of() {
+        let page = compiled.pages[index]
+        let title = context_text(page.title ?? page.id.clone(), .Contents)
+        bundle.push_str("- `${page.id}` — ${title} (`${page.source_path}`)\n")
+        let source = match sources.lookup(page.source_path) {
+            .Some(raw) => raw,
+            .None => {
+                std.sys.Stdio.eprintln("error: I/O or system failure: MissingSource")
+                return 3
+            }
+        }
+        let hash = sha256_hex(source)
+        files.push(ContextFile { path: "pages/${page.id}.md", doc: context_page(page, source, hash, 0, 0) })
+        if config.split_size > 0 && !add_context_chunks(mut parts, page, source[page.body_offset..source.len()], hash, config.split_size) {
+            std.sys.Stdio.eprintln("error: export projection failed: OversizedBlock")
+            return 1
+        }
+    }
+    finish_part(mut parts)
+    bundle.push_byte(10)
+    let i: u64 = 2
+    while i < files.len() {
+        bundle.push_str("\n---\n\n")
+        bundle.push_str(files[i].doc)
+        i += 1
+    }
+    files[0].doc = finish(mut bundle)
+    let manifest = context_manifest(config, compiled.pages.len(), selected.len(), relations, selected_relations, schema, files, parts)
+    files.push(ContextFile { path: "manifest.json", doc: manifest })
+    for part in parts.files.view_of() { files.push(part.clone()) }
+    if !publish_context(std.path.normalize(config.out_dir), files)? {
+        std.sys.Stdio.eprintln("error: I/O or system failure: ContextPublishFailed")
+        return 3
+    }
+    progress(!config.quiet, "context export complete: ${config.out_dir} (${selected.len()} selected page(s))\n")?
+    if !config.quiet { print_pipeline_diagnostics(compiled, false)? }
+    progress(!config.quiet, "ok: wrote context bundle under ${config.out_dir} (${compiled.pages.len()} graph page(s))\n")?
+    0
+}
