@@ -1,0 +1,110 @@
+namespace boris
+
+fn doctor_string(mut out: std.bytes.Bytes, value: str) {
+    out.push_u32_le(value.len().to_u32())
+    out.push_str(value)
+}
+
+fn doctor_location(mut out: std.bytes.Bytes, offset: u64, line: u64, col: u64, owner: str) {
+    out.push_u64_le(offset)
+    out.push_u32_le(line.to_u32())
+    out.push_u32_le(col.to_u32())
+    out.push_byte(match owner {
+        "content" => 0, "theme" => 1, "publication" => 2, "configuration" => 3, _ => 4,
+    })
+}
+
+fn doctor_entry(mut out: std.bytes.Bytes, scan: ScannedPage, doc: Option<SearchDocument>) {
+    let flags: u8 = if scan.root.is_some() { 1 } else { 0 }
+    if doc is .Some(document) {
+        flags += 2
+        if document.title_is_path { flags += 8 }
+    } else { flags += 4 }
+    out.push_byte(flags)
+    if scan.root is .Some((start, end)) {
+        out.push_u64_le(start)
+        out.push_u64_le(end)
+    }
+    out.push_u32_le(scan.ids.len().to_u32())
+    for id in scan.ids.view_of() {
+        doctor_string(mut out, id.value)
+        doctor_location(mut out, id.offset, id.line, id.col, id.owner)
+    }
+    out.push_u32_le(scan.references.len().to_u32())
+    for ref in scan.references.view_of() {
+        doctor_string(mut out, ref.target)
+        doctor_string(mut out, ref.attribute)
+        doctor_location(mut out, ref.offset, ref.line, ref.col, ref.owner)
+    }
+    if doc is .Some(document) {
+        doctor_string(mut out, if document.title_is_path { "" } else { document.title })
+        out.push_u32_le(document.sections.len().to_u32())
+        for section in document.sections.view_of() {
+            out.push_byte(section.level.to_u8())
+            doctor_string(mut out, section.heading)
+            doctor_string(mut out, section.fragment)
+            doctor_string(mut out, section.text)
+            doctor_string(mut out, section.code)
+        }
+    }
+}
+
+struct DoctorKey {
+    digest: str
+    index: u64
+}
+
+fn doctor_cache(pages: Vec<HtmlPage>, scans: Vec<ScannedPage>, records: Vec<ArtifactRecord>,
+    documents: Vec<SearchDocument>) -> Option<std.bytes.Bytes> {
+    let digests = Map.new<str, str>()
+    for record in records.view_of() {
+        if record.kind == "html-page" { digests.insert(record.path.clone(), record.sha256.clone()) }
+    }
+    let indexed = Map.new<str, u64>()
+    for i in 0..documents.len() { indexed.insert(documents[i].path.clone(), i) }
+    let keys: Vec<DoctorKey> = []
+    let seen = Set.new<str>()
+    for i in 0..scans.len() {
+        if !scans[i].valid { continue }
+        let digest = digests.lookup(scans[i].route) ?? ""
+        if digest.len() != 64 || seen.contains(digest) { continue }
+        seen.insert(digest.clone())
+        keys.push(DoctorKey { digest: digest, index: i })
+    }
+    keys.sort_by(|a: DoctorKey, b: DoctorKey| -> Ordering { boris.core.cmp_str(a.digest, b.digest) })
+    let out = std.bytes.Bytes.new()
+    out.push_str("BORISDA1")
+    out.push_u64_le(0)
+    doctor_string(mut out, COMPILER_ID)
+    out.push_u32_le(keys.len().to_u32())
+    for key in keys.view_of() {
+        let i = key.index
+        let route = scans[i].route
+        out.push_str(key.digest)
+        // Doctor indexes drafts and pages omitted from the public search index too.
+        let doc: Option<SearchDocument> = match indexed.lookup(route) {
+            .Some(j) => .Some(documents[j].clone()),
+            .None => match index_document(route, pages[i].html) {
+                .Ok(found) => .Some(found),
+                .Err(_) => .None,
+            },
+        }
+        doctor_entry(mut out, scans[i], doc)
+        if out.len() > 128 * 1024 * 1024 { return .None }
+    }
+    let checksum = doctor_checksum(out.view_range(16, out.len()))
+    out.put_u64_le(8, checksum)
+    .Some(out)
+}
+
+fn stage_doctor_cache(stage: str, target: str, pages: Vec<HtmlPage>, scans: Vec<ScannedPage>,
+    records: Vec<ArtifactRecord>, documents: Vec<SearchDocument>) needs { std.sys.Fs } {
+    if !valid_watch_target_name(target) { return }
+    if doctor_cache(pages, scans, records, documents) is .Some(bytes) {
+        let dir = std.path.join(stage, ".boris-cache/doctor-analysis")
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic(std.path.join(dir, "${target}.bin"), bytes.view_of())?
+        } catch { std.sys.IoError { .. } => return }
+    }
+}

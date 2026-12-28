@@ -4,6 +4,7 @@ namespace boris
 
 struct PageId {
     value: str
+    offset: u64
     line: u64
     col: u64
     owner: str
@@ -12,6 +13,7 @@ struct PageId {
 struct PageReference {
     target: str
     attribute: str
+    offset: u64
     line: u64
     col: u64
     owner: str
@@ -22,6 +24,7 @@ pub struct ScannedPage {
     /// False when the markup is unterminated somewhere, so nothing else about
     /// the page is known.
     pub valid: bool
+    root: Option<(u64, u64)>
     ids: Vec<PageId>
     references: Vec<PageReference>
 }
@@ -112,8 +115,8 @@ fn owner_at(content: Option<(u64, u64)>, offset: u64) -> str {
 }
 
 fn scan_page(route: str, html: [u8]) -> ScannedPage {
-    let page: ScannedPage = ScannedPage { route: route.clone(), valid: true, ids: [], references: [] }
     let content: Option<(u64, u64)> = content_range(html)
+    let page = ScannedPage { route: route.clone(), valid: true, root: content, ids: [], references: [] }
     let cursor: SourceCursor = SourceCursor.new()
     let at: u64 = next_open_angle(html, 0)
     while at < html.len() {
@@ -131,12 +134,13 @@ fn scan_page(route: str, html: [u8]) -> ScannedPage {
                     let owner: str = owner_at(content, at)
                     if is_reference {
                         page.references.push(PageReference {
-                            target: value, attribute: attribute.name.clone(),
-                            line: cursor.line, col: cursor.col, owner: owner,
+                            target: value,
+                            attribute: std.text.from_utf8_lossy(html[attribute.name_start..attribute.name_start + attribute.name.len()]),
+                            offset: at, line: cursor.line, col: cursor.col, owner: owner,
                         })
                     } else if !decoded_attribute(value).is_empty() {
                         page.ids.push(PageId {
-                            value: decoded_attribute(value), line: cursor.line, col: cursor.col, owner: owner,
+                            value: decoded_attribute(value), offset: at, line: cursor.line, col: cursor.col, owner: owner,
                         })
                     }
                 }
@@ -277,7 +281,7 @@ pub fn check_pages(pages: Vec<HtmlPage>, records: Vec<ArtifactRecord>) -> PageCh
                 findings.push(page_finding("HTML_MALFORMED", page.route, "unknown", line, col,
                     "${malformed.kind} at byte offset ${malformed.offset}", "bounded rendered HTML structures", [],
                     "Correct the rendered source or layout structure, then regenerate."))
-                scanned.push(ScannedPage { route: page.route.clone(), valid: false, ids: [], references: [] })
+                scanned.push(ScannedPage { route: page.route.clone(), valid: false, root: .None, ids: [], references: [] })
             }
             .None => {
                 let scan: ScannedPage = scan_page(page.route, html)

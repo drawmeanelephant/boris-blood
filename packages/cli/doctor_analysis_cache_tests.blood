@@ -1,0 +1,50 @@
+namespace boris
+
+test "Doctor checksum matches seed-zero XXH3 at stripe and block boundaries" {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..2050 { bytes.push_byte((i % 256).to_u8()) }
+    let data = bytes.view_of()
+    assert doctor_checksum(data[0..23]) == 0x4249dc231e848632
+    assert doctor_checksum(data[0..128]) == 0x85c6174c7ff4c46b
+    assert doctor_checksum(data[0..129]) == 0xec7642b431ba3e5a
+    assert doctor_checksum(data[0..240]) == 0x375a384d957fe865
+    assert doctor_checksum(data[0..241]) == 0x02e8cd95421c6d02
+    assert doctor_checksum(data[0..1024]) == 0xa870f92984398d22
+    assert doctor_checksum(data[0..1025]) == 0x78c86e91ee939852
+    assert doctor_checksum(data) == 0x088ae7306ea8696b
+}
+
+test "Doctor entries preserve tag positions, attribute spelling and owner" {
+    let html = "<main data-boris-search-root>\n<a id='x' HREF='#x'>x</a></main>"
+    let scan = scan_page("a.html", html)
+    let out = std.bytes.Bytes.new()
+    doctor_entry(mut out, scan, .Some(indexed("a.html", html)))
+    let data = out.view_of()
+    assert data[0] == 11
+    assert std.bytes.load_u64_le(data, 1) == 29
+    assert std.bytes.load_u32_le(data, 17) == 1
+    assert std.bytes.load_u64_le(data, 26) == 30
+    assert std.bytes.load_u32_le(data, 34) == 2
+    assert std.bytes.load_u32_le(data, 38) == 1
+    assert data[42] == 0
+    assert std.bytes.load_u32_le(data, 43) == 1
+    assert scan.references[0].attribute == "HREF"
+    assert std.bytes.load_u32_le(data, 78) == 0
+    assert !indexed("a.html", "<title>a.html</title>").title_is_path
+}
+
+test "Doctor cache deduplicates identical pages and skips malformed markup" {
+    let pages: Vec<HtmlPage> = []
+    for route in ["a.html", "b.html", "c.html"] {
+        let html = if route == "c.html" { "<p id='" } else { "<p>Hello</p>" }
+        pages.push(HtmlPage { source_path: "", route: route.clone(), html: html, body_html: "", draft: true })
+    }
+    let records = build_inventory(pages, [], [], [], "")
+    let checks = check_pages(pages, records)
+    let out = doctor_cache(pages, checks.pages, records, []) ?? std.bytes.Bytes.new()
+    let data = out.view_of()
+    let count = 20 + COMPILER_ID.len()
+    assert std.bytes.load_u32_le(data, count) == 1
+    assert data[count + 68] == 10
+    assert std.bytes.load_u64_le(data, 8) == doctor_checksum(data[16..data.len()])
+}

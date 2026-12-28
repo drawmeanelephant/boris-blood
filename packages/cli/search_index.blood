@@ -14,6 +14,7 @@ pub struct SearchSection {
 
 pub struct SearchDocument {
     pub path: str
+    pub title_is_path: bool
     pub title: str
     pub sections: Vec<SearchSection>
 }
@@ -263,8 +264,8 @@ fn find_search_root(html: [u8]) -> Result<SearchRoot, str> {
     }
 }
 
-/// The text of the page's `<title>`, or its path when it has none.
-fn document_title(html: str, path: str) -> str {
+/// Keep a missing title distinct from a literal title equal to the route.
+fn document_title(html: str) -> Option<str> {
     let bs: [u8] = html
     let at: u64 = next_open_angle(bs, 0)
     while at < bs.len() {
@@ -275,13 +276,13 @@ fn document_title(html: str, path: str) -> str {
                 if element_content(bs, at, "title") is .Some((start, end)) {
                     let text: std.bytes.Bytes = std.bytes.Bytes.new()
                     append_decoded(mut text, html[start..end])
-                    return normalize_str(finish(mut text))
+                    return .Some(normalize_str(finish(mut text)))
                 }
             }
         }
         at = next_open_angle(bs, next)
     }
-    path.clone()
+    .None
 }
 
 /// Indexes one assembled page. The error names why the page has no usable
@@ -395,10 +396,7 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
         level: cur_level, heading: finish(mut heading_buf), fragment: finish(mut fragment_buf),
         prose: finish(mut prose_buf), code: finish(mut code_buf),
     })
-    let final_title: str = match title.clone() {
-        .Some(t) => t,
-        .None => document_title(html, path),
-    }
+    if title.is_none() { title = document_title(html) }
     let drop_first: bool = raws.len() > 1 && raws[0].heading.is_empty()
         && whitespace_only(raws[0].prose) && whitespace_only(raws[0].code)
     let sections: Vec<SearchSection> = []
@@ -410,7 +408,7 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
             fragment: r.fragment, text: normalize_str(r.prose), code: normalize_str(r.code),
         })
     }
-    .Ok(SearchDocument { path: path.clone(), title: final_title, sections: sections })
+    .Ok(SearchDocument { path: path.clone(), title_is_path: title.is_none(), title: title ?? path.clone(), sections: sections })
 }
 
 fn w_json_str(mut b: std.bytes.Bytes, s: str) {

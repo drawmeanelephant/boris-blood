@@ -2086,7 +2086,10 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     if config.incremental && !stage_manifest(stage, config, compiled.sources, preflight, pages, theme_assets)? {
         return target_failure("MissingManifestSource")
     }
-    if config.incremental { stage_evidence_state(stage, config.target, artifacts, outcome)? }
+    if config.incremental {
+        stage_evidence_state(stage, config.target, artifacts, outcome)?
+        stage_doctor_cache(stage, config.target, pages, outcome.scans, records, search.documents)
+    }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {

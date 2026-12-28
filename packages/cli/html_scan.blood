@@ -96,6 +96,7 @@ pub fn SourceCursor.advance(mut cursor: SourceCursor, bytes: [u8], to: u64) {
 }
 
 pub struct HtmlAttribute {
+    name_start: u64
     pub name: str
     /// `None` for a valueless attribute such as `hidden`.
     pub value: Option<str>
@@ -123,7 +124,7 @@ pub fn tag_attributes(html: [u8], start: u64, tag: HtmlTag) -> Vec<HtmlAttribute
         let next: u64 = at
         while next < end && is_html_space(html[next]) { next += 1 }
         if next >= end || html[next] != 61 {
-            attributes.push(HtmlAttribute { name: name, value: .None })
+            attributes.push(HtmlAttribute { name_start: name_start, name: name, value: .None })
             continue
         }
         next += 1
@@ -135,7 +136,7 @@ pub fn tag_attributes(html: [u8], start: u64, tag: HtmlTag) -> Vec<HtmlAttribute
         at = value_start
         while at < end && (if quoted { html[at] != quote } else { !is_html_space(html[at]) }) { at += 1 }
         attributes.push(HtmlAttribute {
-            name: name, value: .Some(std.text.from_utf8_lossy(html[value_start..at])),
+            name_start: name_start, name: name, value: .Some(std.text.from_utf8_lossy(html[value_start..at])),
         })
         if quoted { at += 1 }
     }
