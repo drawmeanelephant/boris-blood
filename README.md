@@ -63,7 +63,7 @@ test. Run `blood test` while editing and `sh scripts/ci.sh` before opening
 a pull request. Include the task number and evidence for its acceptance
 criteria. Never include real credentials or private sites in fixtures.
 
-CI tests the spike on standard Linux and macOS runners. Parity self-tests
+CI tests the spike on standard Linux runners for pull requests; hosted macOS runners run on pushes to main, and local arm64 Mac runs cover pull-request changes. Parity self-tests
 are required, and a separate required probe proves that the retained spike
 rendering entry point treats `validate` as a filename (exit 2) while oracle
 validation succeeds. The unrestricted report shows that mismatch explicitly

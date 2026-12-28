@@ -14,20 +14,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Hosted macOS runners starve PR jobs for scarce capacity; local arm64 Mac
+  # runs cover PRs and pushes to main keep macOS CI coverage.
+  verify-matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          ubuntu='{"include":[{"os":"ubuntu-24.04","platform":"linux-x86_64","sha256":"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"}]}'
+          both='{"include":[{"os":"ubuntu-24.04","platform":"linux-x86_64","sha256":"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"},{"os":"macos-15","platform":"macos-arm64","sha256":"d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566"}]}'
+          if [ "$EVENT_NAME" = "pull_request" ]; then echo "matrix=$ubuntu" >> "$GITHUB_OUTPUT"; else echo "matrix=$both" >> "$GITHUB_OUTPUT"; fi
+
+  parity-matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          ubuntu='{"include":[{"os":"ubuntu-24.04","platform":"linux-x86_64","sha256":"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84","zig_asset":"zig-x86_64-linux-0.17.1.tar.xz","zig_sha256":"3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"}]}'
+          both='{"include":[{"os":"ubuntu-24.04","platform":"linux-x86_64","sha256":"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84","zig_asset":"zig-x86_64-linux-0.17.1.tar.xz","zig_sha256":"3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"},{"os":"macos-15","platform":"macos-arm64","sha256":"d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566","zig_asset":"zig-aarch64-macos-0.17.1.tar.xz","zig_sha256":"75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"}]}'
+          if [ "$EVENT_NAME" = "pull_request" ]; then echo "matrix=$ubuntu" >> "$GITHUB_OUTPUT"; else echo "matrix=$both" >> "$GITHUB_OUTPUT"; fi
+
   verify:
+    needs: verify-matrix
     name: Blood (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
-          - os: macos-15
-            platform: macos-arm64
-            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+      matrix: ${{ fromJSON(needs.verify-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -49,23 +71,13 @@ jobs:
         run: git diff --exit-code -- package.lock
 
   parity:
+    needs: parity-matrix
     name: Parity (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
-            zig_asset: zig-x86_64-linux-0.17.1.tar.xz
-            zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-          - os: macos-15
-            platform: macos-arm64
-            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
-            zig_asset: zig-aarch64-macos-0.17.1.tar.xz
-            zig_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+      matrix: ${{ fromJSON(needs.parity-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -207,7 +219,7 @@ jobs:
           python3 scripts/parity.py --skip-cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/full.txt"
       - name: Upload parity reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-${{ matrix.os }}
           path: ${{ runner.temp }}/reports
