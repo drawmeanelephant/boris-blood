@@ -61,6 +61,10 @@ struct CliConfig {
     check_max_age: Option<i64>
     site: Option<boris.core.PlanSite> = .None
     head_url: Option<str> = .None
+    pages_base_url: str = ""
+    pages_origin: str = ""
+    pages_base_path: str = ""
+    pages_kind: str = ""
     rss: Option<boris.core.PlanRssProj> = .None
     sitemap: Option<boris.core.PlanPathProj> = .None
     layout_label: str = ""
@@ -325,6 +329,11 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let rss_limit: i64 = 20
     let rss_path = "rss.xml"
     let sitemap_path = "sitemap.xml"
+    let pages_base_url = ""
+    let pages_origin = ""
+    let pages_base_path = ""
+    let pages_kind = ""
+    let pages_flags: Vec<str> = []
     let site: Option<boris.core.PlanSite> = .None
     let rss: Option<boris.core.PlanRssProj> = .None
     let sitemap: Option<boris.core.PlanPathProj> = .None
@@ -368,6 +377,23 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             continue(if word == flag { i + 2 } else { i + 1 })
         }
         let html_command = command == "ir" || command == "build" || command == "validate"
+        if flag == "--pages-base-url" || flag == "--pages-origin" || flag == "--pages-base-path" {
+            if pages_flags.contains(flag) {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            pages_flags.push(flag.clone())
+            if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if value.is_empty() && flag != "--pages-base-path" {
+                oracle_usage_error("empty value for ${blame}")
+                return .None
+            }
+            if flag == "--pages-base-url" { pages_base_url = value.clone() }
+            if flag == "--pages-origin" { pages_origin = value.clone() }
+            if flag == "--pages-base-path" { pages_base_path = value.clone() }
+            continue(if word == flag { i + 2 } else { i + 1 })
+        }
         if publication_flag(flag) && (word == flag || (flag != "--rss" && flag != "--sitemap")) {
             if publication.contains(flag) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
@@ -1067,6 +1093,26 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             .None => { oracle_usage_error("invalid value for --site-url (expected an http(s) deployment URL)"); return .None },
         }
     }
+    if !pages_flags.is_empty() {
+        if pages_flags.len() != 3 {
+            std.sys.Stdio.eprintln("error: --pages-base-url, --pages-origin, and --pages-base-path are required together (try --help)")
+            std.sys.Stdio.eprintln("usage: boris <command> [options] (run boris --help for the full option list)")
+            return .None
+        }
+        if command == "ir" || no_rag || out_set || projection_flags.contains("--rag") || projection_flags.contains("--rag-dir") || projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        match boris.core.parse_pages_location(pages_base_url, pages_origin, pages_base_path) {
+            .Some(location) => {
+                pages_base_url = location.base_url
+                pages_origin = location.origin
+                pages_base_path = location.base_path
+                pages_kind = location.site_kind
+            }
+            .None => { oracle_usage_error("invalid value for ${blame}"); return .None }
+        }
+    }
     // Proof checks and Doctor analysis always run from scratch in run_build_target.
     // Refresh therefore affects option validation without changing incremental output.
     if jobs_set || refresh_evidence {
@@ -1376,6 +1422,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         bloodmark_args: [],
         bloodmark_input: "",
         bloodmark_out: "",
+        pages_base_url: pages_base_url,
+        pages_origin: pages_origin,
+        pages_base_path: pages_base_path,
+        pages_kind: pages_kind,
     }))
 }
 
