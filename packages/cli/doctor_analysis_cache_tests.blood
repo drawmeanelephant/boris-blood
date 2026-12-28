@@ -37,7 +37,7 @@ test "Doctor cache deduplicates identical pages and skips malformed markup" {
     let pages: Vec<HtmlPage> = []
     for route in ["a.html", "b.html", "c.html"] {
         let html = if route == "c.html" { "<p id='" } else { "<p>Hello</p>" }
-        pages.push(HtmlPage { source_path: "", route: route.clone(), html: html, body_html: "", draft: true })
+        pages.push(HtmlPage { source_path: "", route: route.clone(), html: html, draft: true })
     }
     let records = build_inventory(pages, [], [], [], "")
     let checks = check_pages(pages, records)
