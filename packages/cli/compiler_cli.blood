@@ -328,7 +328,9 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if flag == "--port" || (watch_requested && (flag == "--theme" || flag == "--report")) || ((command == "ir" || command == "build" || command == "validate") && flag == "--target") {
+        if flag == "--port" || (watch_requested && flag == "--theme") ||
+            ((watch_requested || command == "validate" || command == "build") && flag == "--report") ||
+            ((command == "ir" || command == "build" || command == "validate") && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
             let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
@@ -341,6 +343,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             } else if flag == "--theme" {
                 theme = value
             } else if flag == "--report" {
+                if !report.is_empty() { oracle_usage_error("duplicate option: ${blame}"); return .None }
                 report = value
             } else {
                 let eq = try { value.find("=")? } catch {
@@ -848,7 +851,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
         (watch && command == "validate" && (html_dir_set || !target_dir.is_empty() || serve || port.is_some() || incremental)) ||
-        (command != "validate" && !report.is_empty()) {
+        (!report.is_empty() && command != "validate" && (watch || command != "build")) {
         oracle_usage_error("conflicting options (try --help)")
         return .None
     }
@@ -885,6 +888,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set) {
+            if !report.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
             command = "ir"
             if !out_set { out_dir = ".boris" }
         } else {
@@ -1226,6 +1230,7 @@ fn layout_error_hint(error: LayoutError) -> str {
 }
 
 struct BuildStats {
+    checks: Vec<boris.core.ReportCheck> = []
     changed_sources: Set<str> = Set.new<str>()
     diagnostics: Vec<boris.core.Diagnostic> = []
     pages_written: u64 = 0
@@ -1328,6 +1333,7 @@ fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<Layou
             .Err(error) => return .Err(report_layout_error(config, error, mut stats)),
         },
     }
+    layout.path = config.html_layout.clone()
     .Ok(layout)
 }
 
@@ -1882,7 +1888,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return 3
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, false)
-    if config.watch { stats.diagnostics = boris.core.diagnostic_records(compiled) }
+    if config.watch || !config.report.is_empty() { stats.diagnostics = boris.core.diagnostic_records(compiled) }
     print_html_warnings(compiled.warnings)
     if compiled.invalid_path.is_some() {
         stats.failure = "InvalidPath"
@@ -1987,6 +1993,9 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
+    if config.incremental && !stage_manifest(stage, config, compiled.sources, preflight, pages, theme_assets)? {
+        return target_failure("MissingManifestSource")
+    }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {
@@ -2010,6 +2019,8 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     scrub_stale_outputs(config, records, prior_static)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
     if !outcome.warnings.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(outcome.warnings) }
+    // Only a committed single target can supply proof for the report.
+    if !config.report.is_empty() && !config.multi_target { stats.checks = outcome.checks.clone() }
     stats.verdict = outcome.verdict.clone()
     if !config.quiet && !config.watch && !config.multi_target {
         std.sys.Stdio.eprintln("ok: wrote HTML for 1 target(s):")
@@ -2039,7 +2050,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         let ts = BuildStats {}
         let code: u8 = run_build_target(tc, mut ts)?
         if config.command == "validate" && code == 1 {
-            if config.watch {
+            if config.watch || !config.report.is_empty() {
                 stats.failure = ts.failure.clone()
                 for d in ts.diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
             }
@@ -2048,7 +2059,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
         if code > failures { failures = code }
         if code >= 3 { io_failed = true }
         if code != 0 {
-            if config.watch {
+            if config.watch || !config.report.is_empty() {
                 for d in ts.diagnostics.view_of() {
                     let seen: bool = false
                     for existing in stats.diagnostics.view_of() {
@@ -2388,6 +2399,15 @@ fn report_html_target(config: CliConfig) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
 }
 
+fn write_html_report(config: CliConfig, code: u8, stats: BuildStats) needs { std.sys.Fs, std.sys.Stdio } {
+    let report = boris.core.html_report(config.input, config.html_dir, code == 0, stats.diagnostics, stats.checks)
+    try { std.sys.Fs.write_atomic(config.report, report)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !config.watch_json { std.sys.Stdio.eprintln("error: failed to write report ${config.report}: ${kind}") }
+        }
+    }
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     if config.watch {
         try { return run_watch(config)? } catch {
@@ -2426,12 +2446,22 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         } else {
             std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
             std.sys.Stdio.eprintln("remediation: create the content directory or pass --input=DIR")
+            if !config.report.is_empty() {
+                let diagnostic = boris.core.make_diag("", "EIO", 0, 0, "ContentDirMissing",
+                    "Check that the input and output paths exist and are accessible")
+                write_html_report(config, 3, BuildStats { diagnostics: [diagnostic] })
+            }
         }
         return 3
     }
     if config.command == "build" || config.command == "validate" {
         let stats = BuildStats {}
-        return run_build(config, mut stats)?
+        let code = run_build(config, mut stats)?
+        if !config.report.is_empty() {
+            stats.diagnostics.sort_by(|a, b| boris.core.diag_cmp(a, b))
+            write_html_report(config, code, stats)
+        }
+        return code
     }
 
     let show_progress: bool = !config.quiet && config.command == "ir"

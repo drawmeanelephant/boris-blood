@@ -116,6 +116,13 @@ jobs:
         run: |
           blood pkg fetch
           blood build boris.main -o "$RUNNER_TEMP/boris-blood"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.24.0
+      - name: Exercise the pinned editor client and host against Blood
+        run: |
+          (cd oracle-src && zig build --build-file editor/build.zig)
+          node tests/editor_integration.mjs "$RUNNER_TEMP/boris-blood" oracle-src
       - name: Verify Blood Worker Wasm exports against pinned Zig
         shell: bash
         env:

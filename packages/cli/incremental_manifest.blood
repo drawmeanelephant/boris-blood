@@ -1,0 +1,149 @@
+namespace boris
+
+const CACHE_VERSION: str = "boris-cache-v7-doclink-resolution"
+
+/// Zig cache.zig frames variable-length fields with little-endian u64 sizes.
+fn cache_field(mut buf: std.bytes.Bytes, data: [u8]) {
+    let size = data.len()
+    for _ in 0..8 {
+        buf.push_byte((size % 256).to_u8())
+        size = size / 256
+    }
+    buf.push_bytes(data)
+}
+
+fn cache_digest(mut buf: std.bytes.Bytes, domain: str, data: [u8]) {
+    buf.push_str(domain)
+    let digest = std.crypto.sha256(data)
+    cache_field(mut buf, digest)
+}
+
+fn cache_constant(mut buf: std.bytes.Bytes, domain: str, data: [u8]) {
+    let framed = std.bytes.Bytes.new()
+    framed.push_str(domain)
+    cache_field(mut framed, data)
+    cache_digest(mut buf, domain, framed.view_of())
+}
+
+fn cache_navigation(pages: Vec<boris.core.Page>) -> std.bytes.Bytes {
+    let nav = std.bytes.Bytes.new()
+    for page in pages.view_of() {
+        nav.push_str(page.id)
+        nav.push_byte(0)
+        nav.push_str(page.title.clone() ?? "")
+        nav.push_byte(0)
+        nav.push_str(page.parent.clone() ?? "")
+        nav.push_byte(0)
+        nav.push_str(if page.parent.is_some() { "satellite" } else { "trunk" })
+        nav.push_byte(0)
+        if page.status is .Some(value) { nav.push_str(boris.core.status_name(value)) }
+        nav.push_byte(10)
+    }
+    nav
+}
+
+fn cache_layout(layout: LayoutPlan, nav: std.bytes.Bytes, footer: str, assets: Vec<ThemeAsset>) -> std.bytes.Bytes {
+    let tail = std.bytes.Bytes.new()
+    cache_constant(mut tail, "boris-const:layout", layout.raw)
+    if plan_has(layout, .Nav) || plan_has(layout, .Breadcrumb) || plan_has(layout, .Title) ||
+        plan_has(layout, .Children) || plan_has(layout, .Parent) {
+        cache_digest(mut tail, "boris-const:nav", nav.view_of())
+    }
+    let theme = std.bytes.Bytes.new()
+    if plan_has(layout, .Footer) { cache_field(mut theme, footer) }
+    let paths: Vec<str> = []
+    for segment in layout.segments.view_of() {
+        if segment is .AssetUrl(path) {
+            if !paths.contains(path) { paths.push(path.clone()) }
+        }
+    }
+    paths.sort_by(|a, b| boris.core.cmp_str(a, b))
+    for path in paths.view_of() {
+        for asset in assets.view_of() {
+            if asset.rel_path == path {
+                cache_field(mut theme, path)
+                cache_field(mut theme, asset.bytes.view_of())
+                break
+            }
+        }
+    }
+    if theme.view_of().len() > 0 { cache_constant(mut tail, "boris-const:theme", theme.view_of()) }
+    tail
+}
+
+fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, layout: str,
+    tail: std.bytes.Bytes, output_digest: str, dependencies: bool) -> str {
+    let key = std.bytes.Bytes.new()
+    key.push_str(CACHE_VERSION)
+    cache_field(mut key, config.target)
+    cache_field(mut key, layout)
+    // Until the compiler exposes Zig's dependency materials, give these pages
+    // a distinct key derived from the actual source and rendered result.
+    if config.input_format != .Markdown || config.head_url.is_some() || dependencies {
+        key.push_str("blood-rendered-v1")
+        cache_field(mut key, page.id)
+        cache_field(mut key, source)
+        cache_field(mut key, output_digest)
+    } else {
+        let content = std.bytes.Bytes.new()
+        content.push_str("oliver@8ce7c34d4a57a67a8ebce6115dd26077f30e639b")
+        cache_field(mut content, page.id)
+        cache_field(mut content, source)
+        // No includes, wiki references or adapter identity.
+        for _ in 0..3 { cache_field(mut content, "") }
+        cache_digest(mut key, "boris-page:content", content.view_of())
+        // No relations, alternate profile or head metadata.
+        for _ in 0..3 { cache_field(mut key, "") }
+    }
+    key.push_bytes(tail.view_of())
+    sha256_hex(key.view_of())
+}
+
+fn stage_manifest(stage: str, config: CliConfig, inputs: Vec<boris.core.SourceInput>, preflight: HtmlPreflight,
+    pages: Vec<HtmlPage>, assets: Vec<ThemeAsset>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sources = Map.new<str, str>()
+    for input in inputs.view_of() {
+        if input.text is .Some(text) {
+            sources.insert(boris.core.relative_source_path(input.path, input.root), text.clone())
+        }
+    }
+    let nav = cache_navigation(preflight.pages)
+    let tails = Map.new<str, std.bytes.Bytes>()
+    let relations = false
+    for page in preflight.pages.view_of() {
+        if !page.relations.is_empty() { relations = true }
+    }
+    let rows: Vec<str> = []
+    for i in 0..pages.len() {
+        let output = pages[i]
+        let page = preflight.pages[preflight.rewritten[i].page]
+        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let tail = match tails.lookup(layout.path) {
+            .Some(value) => value,
+            .None => {
+                let value = cache_layout(layout, nav, preflight.footer, assets)
+                tails.insert(layout.path.clone(), value.clone())
+                value
+            }
+        }
+        let raw = match sources.lookup(output.source_path) {
+            .Some(text) => text,
+            .None => return false,
+        }
+        let digest = sha256_hex(output.html)
+        let dependencies = preflight.rewritten[i].text != page.body ||
+            (page.body.contains("](") && page.body.contains(".md")) ||
+            (relations && (plan_has(layout, .Relations) || plan_has(layout, .Backlinks)))
+        let fingerprint = cache_fingerprint(config, page, raw, layout.path, tail, digest, dependencies)
+        let id = boris.core.watch_quote(page.id)
+        let source = boris.core.watch_quote(output.source_path)
+        let route = boris.core.watch_quote(output.route)
+        let selected = boris.core.watch_quote(layout.path)
+        rows.push("    {\n      \"entity_id\": ${id},\n      \"source_path\": ${source},\n      \"fingerprint\": \"${fingerprint}\",\n      \"output_path\": ${route},\n      \"selected_layout\": ${selected},\n      \"output_size\": ${output.html.len()},\n      \"output_digest\": \"${digest}\"\n    }")
+    }
+    let entries = if rows.is_empty() { "" } else { "\n${std.text.join(rows, ",\n")}\n  " }
+    let json = "{\n  \"format_version\": \"${CACHE_VERSION}\",\n  \"entries\": [${entries}]\n}\n"
+    std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
+    std.sys.write_text(std.path.join(stage, ".boris-cache/manifest.json"), json)?
+    true
+}
