@@ -74,13 +74,13 @@ test "IR compilation ignores HTML options until rendering is requested" {
             assert result.artifacts[i].bytes == baseline.artifacts[i].bytes
         }
     }
-    let unsupported = compile_bundle([
+    let html_ok = compile_bundle([
         EmbedSource { path: "index.md", text: "# Home\n" },
         EmbedSource { path: "layouts/main.html", text: "{{content}}" },
     ], EmbedConfig { html: true })
-    assert !unsupported.ok
-    assert unsupported.diagnostics[0].code == "UnsupportedConfig"
-    assert unsupported.artifacts.is_empty()
+    assert html_ok.ok
+    assert html_ok.artifacts.len() == 5
+    assert html_ok.artifacts[4].path == "index.html"
 }
 
 test "HTML request reports a missing layout after publishing IR" {
