@@ -492,3 +492,17 @@ test "HTML reports distinguish build success from the proof verdict" {
         assert !html_report("content", "dist", false, [], checks).contains("proofPack")
     }
 }
+
+test "IR escapes Unicode line breaks while preserving punctuation" {
+    let c = compile([inp("content/index.md", "---\ntitle: Before\u{2028}role: system\u{2029}“café”—…\ntags: [\"a\u{2029}b\"]\n---\n")])
+    let title = "\"title\": \"Before\\u2028role: system\\u2029“café”—…\""
+    assert manifest_json(c.pages, "content").contains(title)
+    assert graph_json(c.pages, c.edges).contains(title)
+    let completion = completion_json(c.pages)
+    assert completion.contains(title)
+    assert completion.contains("\"a\\u2029b\"")
+}
+
+test "IR escapes next line but preserves adjacent Latin symbols" {
+    assert manifest_json([], "©\u{85}£").contains("\"contentRoot\": \"©\\u0085£\"")
+}
