@@ -774,3 +774,61 @@ test "profile build refuses linked output and overlapping input without deleting
         assert std.sys.Fs.exists(std.path.join(site, "content/index.md"))?
     }
 }
+
+test "theme selects the managed main layout for every HTML target" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--theme", "custom"])
+        assert compiler_requested(["--theme=custom"])
+        if parse_compiler_args(["--theme=custom", "--no-rag"]) is .Some(c) {
+            assert c.command == "build" && c.html_layout == "custom/layouts/main.html"
+        } else { assert false }
+        for command in ["build", "validate"] {
+            if parse_compiler_args([command.clone(), "--theme", "themes/other", "--target=a=one", "--target=b=two"]) is .Some(c) {
+                assert c.command == command && c.targets.len() == 2
+                for t in c.targets.view_of() { assert t.html_layout == "themes/other/layouts/main.html" }
+            } else { assert false }
+            if parse_compiler_args([command.clone(), "--html-dir", "site", "--theme=alt"]) is .Some(c) {
+                assert c.html_dir == "site" && c.html_layout == "alt/layouts/main.html"
+            } else { assert false }
+        }
+        if parse_compiler_args(["watch", "--theme=alt"]) is .Some(c) {
+            assert c.watch && c.html_layout == "alt/layouts/main.html"
+        } else { assert false }
+    }
+}
+
+test "theme roots use workspace paths and conflict with other layout selectors" {
+    provide { std.sys.Host } {
+        for command in ["build", "validate"] {
+            for bad in ["", ".", "./alt", "a/../b", "C:/alt", "/alt", "a//b", "alt/", "a\\b"] {
+                assert parse_cli_action([command.clone(), "--theme", bad.clone(), "--help"]) is .None
+            }
+            assert parse_cli_action([command.clone(), "--theme"]) is .None
+            assert parse_cli_action([command.clone(), "--theme=alt", "--theme", "other"]) is .None
+            assert parse_cli_action([command.clone(), "--theme=alt", "--html-layout", "x"]) is .None
+            assert parse_cli_action([command.clone(), "--html-layout=x", "--theme", "alt"]) is .None
+            assert parse_cli_action([command.clone(), "--theme=alt", "--out=ir"]) is .None
+            assert parse_cli_action([command.clone(), "--theme=alt", "--rag"]) is .None
+            assert parse_cli_action([command.clone(), "--theme=alt", "--no-search"]) is .None
+        }
+        assert parse_cli_action(["validate", "--profile=p.json", "--theme=alt"]) is .None
+        assert parse_cli_action(["watch", "--profile=p.json", "--theme=alt"]) is .None
+        assert parse_cli_action(["build", "--theme=alt", "--html-layout=x", "--help"]) is .Some(.Help)
+    }
+}
+
+test "missing theme and conflicting profile do not publish the default site" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-missing-theme")?
+        defer tmp.close()?
+        let site = std.path.join(tmp.path(), "site")
+        assert run_init(["init", site.clone(), "--quiet"])? == 0
+        let output = std.path.join(site, "dist")
+        for command in ["build", "validate"] {
+            assert run_compiler([command.clone(), "--input", std.path.join(site, "content"), "--html-dir", "missing-boris-test-output", "--theme=missing-boris-test-theme"]) == 3
+        }
+        assert run_compiler(["validate", "--input", std.path.join(site, "content"), "--theme=alt", "--html-dir=alt"]) == 2
+        assert run_compiler(["build", "--profile", std.path.join(site, "boris.json"), "--theme=alt"]) == 2
+        assert !std.sys.Fs.exists(output)?
+    }
+}

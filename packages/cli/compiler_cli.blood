@@ -52,6 +52,7 @@ struct CliConfig {
     rss: Option<boris.core.PlanRssProj> = .None
     sitemap: Option<boris.core.PlanPathProj> = .None
     layout_label: str = ""
+    explicit_theme: bool = false
     layout_rules: Vec<boris.core.PlanLayoutRule> = []
     plan_profile: str
     proof_html_dir: str
@@ -80,6 +81,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
+        if word == "--theme" || word.starts_with("--theme=") { return true }
         if word.starts_with("--jobs") || word.starts_with("-j") || word.starts_with("-V") || word.starts_with("--version") || word.starts_with("--build-info") { return true }
         if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") ||
@@ -308,9 +310,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             jobs_set = true
             continue(if word == flag { i + 2 } else { i + 1 })
         }
+        let html_command = command == "ir" || command == "build" || command == "validate"
         // Recognize projection selectors for query precedence and job
         // conflicts without ever dispatching an unsupported projection.
-        if (command == "ir" || command == "build") && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir") {
+        if html_command && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir") {
             if projection_flags.contains(flag) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
                 return .None
@@ -328,9 +331,13 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if flag == "--port" || (watch_requested && flag == "--theme") ||
+        if flag == "--theme" && !theme.is_empty() {
+            oracle_usage_error("duplicate option: ${blame}")
+            return .None
+        }
+        if flag == "--port" || (html_command && flag == "--theme") ||
             ((watch_requested || command == "validate" || command == "build") && flag == "--report") ||
-            ((command == "ir" || command == "build" || command == "validate") && flag == "--target") {
+            (html_command && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
             let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
@@ -341,6 +348,11 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 if n > 65535 { oracle_usage_error("invalid value for ${blame}"); return .None }
                 port = .Some(n.to_u16())
             } else if flag == "--theme" {
+                let bytes: [u8] = value
+                if !boris.core.valid_plan_path(value) || (bytes.len() >= 2 && bytes[1] == 58) {
+                    oracle_usage_error("invalid value for --theme (layout/theme paths are workspace-relative: no leading '/', drive prefix, '..' segments, or trailing separator)")
+                    return .None
+                }
                 theme = value
             } else if flag == "--report" {
                 if !report.is_empty() { oracle_usage_error("duplicate option: ${blame}"); return .None }
@@ -821,6 +833,15 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if !scale_args.input.is_empty() { input = scale_args.input }
         quiet = scale_args.quiet
     }
+    // --no-search is a legacy Blood extension outside the theme CLI.
+    if !theme.is_empty() && no_search && !watch {
+        oracle_usage_error("unknown option: ${blame} (try --help)")
+        return .None
+    }
+    if !theme.is_empty() && html_layout_set {
+        oracle_usage_error("--theme conflicts with --html-layout (try --help)")
+        return .None
+    }
     if jobs_set {
         if command == "proof" {
             oracle_usage_error("proof verify conflicts with --jobs (try --help)")
@@ -833,7 +854,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
     }
     if scan || !projection_flags.is_empty() {
-        if watch { oracle_usage_error("conflicting options (try --help)") }
+        if watch || command == "validate" || !theme.is_empty() { oracle_usage_error("conflicting options (try --help)") }
         else { usage_error(if scan { "unsupported command: scan" } else { "unsupported projection" }) }
         return .None
     }
@@ -842,11 +863,17 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if plan_profile_set && command != "plan" {
-        if out_set || explicit_html || html_layout_set || html_dir_set || __static_dir_set || no_rag {
+        let profile_driven = theme.is_empty() || command == "validate" || watch
+        let other_selector = explicit_html || html_layout_set || html_dir_set || __static_dir_set || (!theme.is_empty() && !targets.is_empty())
+        if out_set || no_rag || (profile_driven && other_selector) {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if input_set { plan_input_override = .Some(input.clone()) }
+        if (command == "validate" || watch) && !theme.is_empty() {
+            oracle_usage_error("--profile conflicts with --theme (try --help)")
+            return .None
+        }
+        if input_set && theme.is_empty() { plan_input_override = .Some(input.clone()) }
     }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
@@ -856,7 +883,6 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if !theme.is_empty() {
-        if html_layout_set { oracle_usage_error("--theme conflicts with --html-layout (try --help)"); return .None }
         html_layout = std.path.join(theme, "layouts/main.html")
         html_layout_set = true
     }
@@ -865,21 +891,19 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         html_dir = target_dir.clone()
         html_dir_set = true
     }
-    if watch && html_layout_set {
-        let path = if theme.is_empty() { html_layout.clone() } else { theme.clone() }
-        if path.starts_with("/") || path.ends_with("/") || path.contains(":") || path.split("/").contains("..") {
-            let selector = if theme.is_empty() { "--html-layout" } else { "--theme" }
-            oracle_usage_error("invalid value for ${selector} (layout/theme paths are workspace-relative: no leading '/', drive prefix, '..' segments, or trailing separator)")
+    if watch && theme.is_empty() && html_layout_set {
+        if html_layout.starts_with("/") || html_layout.ends_with("/") || html_layout.contains(":") || html_layout.split("/").contains("..") {
+            oracle_usage_error("invalid value for --html-layout (layout/theme paths are workspace-relative: no leading '/', drive prefix, '..' segments, or trailing separator)")
             return .None
         }
     }
-    if command == "validate" && (out_set || no_rag) {
+    if command == "validate" && (out_set || no_rag || incremental) {
         oracle_usage_error("conflicting options (try --help)")
         return .None
     }
     if command == "ir" || command == "build" {
         if out_set && (explicit_html || html_dir_set || html_layout_set) {
-            let selector: str = if explicit_html { "--html" } else if html_dir_set { "--html-dir" } else { "--html-layout" }
+            let selector: str = if explicit_html { "--html" } else if html_dir_set { "--html-dir" } else if !theme.is_empty() { "--theme" } else { "--html-layout" }
             oracle_usage_error("${selector} conflicts with --out (try --help)")
             return .None
         }
@@ -944,7 +968,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 usage_error("--fail-on-* policies are only valid with check")
                 return .None
             }
-            if !watch && !plan_profile_set && paths_collide(input, html_dir) {
+            if !watch && !plan_profile_set && theme.is_empty() && paths_collide(input, html_dir) {
                 std.sys.Stdio.eprintln("error: invalid configuration for target 'default': TargetOutputCollision")
                 std.sys.Stdio.eprintln("configured targets (canonical order):")
                 std.sys.Stdio.eprintln("  target default: out=${html_dir} layout=${html_layout} rules=0")
@@ -977,6 +1001,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         out_dir: out_dir,
         html_dir: html_dir.clone(),
         html_layout: html_layout.clone(),
+        explicit_theme: !theme.is_empty(),
         static_dir: static_dir,
         jobs: jobs,
         incremental: incremental || watch,
@@ -1248,7 +1273,7 @@ fn report_layout_error(config: CliConfig, error: LayoutError, mut stats: BuildSt
     stats.failure = "MultiTargetCompilationFailed"
     stats.diagnostics.push(boris.core.make_diag(config.html_layout, code, 0, 0,
         "failed to load layout ${config.html_layout}: ${layout_error_code(error)}", layout_error_hint(error)))
-    std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${layout_error_code(error)} [${layout_error_hint(error)}]")
+    std.sys.Stdio.eprintln("error: target '${config.target}' failed to load layout ${config.html_layout}: ${layout_error_code(error)} [${layout_error_hint(error)}]")
     1
 }
 
@@ -1316,8 +1341,8 @@ fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<Layou
             stats.failure = if config.watch { "MultiTargetIoFailed" } else { code.clone() }
             stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
                 "failed to load layout ${config.html_layout}: ${code}", hint))
-            std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${code} [${hint}]")
-            if !config.watch { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
+            std.sys.Stdio.eprintln("error: target '${config.target}' failed to load layout ${config.html_layout}: ${code} [${hint}]")
+            if !config.watch && !config.multi_target { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
             return .Err(3)
         }
     }
@@ -1443,7 +1468,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         .Ok(loaded) => loaded,
         .Err(code) => return .Err(code),
     }
-    if (config.watch || config.command == "build") && !config.static_dir.is_empty() {
+    if !config.static_dir.is_empty() {
         let dir = config.static_dir
         if !std.sys.Fs.exists(dir)? {
             return .Err(watch_static_error(config, mut stats, "StaticDirMissing", "Create the static directory \"${dir}\" or drop --static-dir"))
@@ -2069,7 +2094,7 @@ fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs,
                 }
             }
             if !config.watch {
-                if code >= 3 {
+                if code >= 3 && !ts.diagnostics.any(|d| d.code == "ELAYOUT") {
                     std.sys.Stdio.eprintln("error: target '${t.name}' compilation failed: ${ts.failure}")
                 }
             }
@@ -2315,7 +2340,52 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     0
 }
 
-fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+// Explicit HTML selection leaves the profile as a metadata request. Never
+// silently publish the profile's theme or output in place of the CLI selection.
+fn check_theme_profile(config: CliConfig, plan: boris.core.PublicationPlan, root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let field: str = ""
+    let name: str = ""
+    if std.sys.Fs.resolve(config.input)? != std.path.join(root, plan.input) { field = "input" }
+    else if plan.input_format != boris.core.input_format_name(config.input_format) { field = "input_format" }
+    else if plan.targets.len() != 1 || config.targets.len() != 1 { field = "targets" }
+    else {
+        let target = plan.targets[0].clone()
+        name = target.name.clone()
+        let layout = target.layout.clone() ?? std.path.join(target.theme.clone() ?? "themes/boris", "layouts/main.html")
+        if name != config.target { field = "name" }
+        else if std.sys.Fs.resolve(config.html_dir)? != std.path.join(root, target.output) { field = "output" }
+        else if std.sys.Fs.resolve(config.html_layout)? != std.path.join(root, layout) {
+            field = if target.theme.is_some() { "theme" } else { "layout" }
+        } else if !target.layout_rules.is_empty() { field = "layout_rules" }
+        else if target.static_dir.is_some() != !config.static_dir.is_empty() ||
+            (target.static_dir.is_some() && std.sys.Fs.resolve(config.static_dir)? != std.path.join(root, target.static_dir.clone() ?? "")) { field = "static" }
+        else if target.sitemap.is_some() { field = "sitemap" }
+        else if target.rss.is_some() { field = "rss" }
+        else if target.head_url.is_some() { field = "head (requires profile-driven HTML)" }
+        else if boris.core.has_verification_metadata(plan) {
+            return usage_error("unsupported profile verification metadata")
+        } else {
+            name = ""
+            field = "Standard.site or enabled Nostr metadata"
+        }
+    }
+    if name.is_empty() {
+        std.sys.Stdio.eprintln("error: --profile conflicts with the selected configuration on ${field}. Explicit HTML selectors control this build.")
+    } else {
+        std.sys.Stdio.eprintln("error: --profile HTML target '${name}' declares ${field} that conflicts with the selected configuration. Explicit HTML selectors control this build.")
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("  Try: ")
+    let executable = std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()
+    init_shell_word(mut out, executable.view_of(), true)
+    out.push_str(" build --profile ")
+    init_shell_word(mut out, config.plan_profile, false)
+    out.push_str("\n")
+    std.sys.Stdio.write_err_bytes(out.view_of())?
+    2
+}
+
+fn run_profile(config: CliConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     let read_code: Result<Vec<u8>, u8> = try {
         .Ok(std.sys.Fs.read(config.plan_profile)?)
     } catch {
@@ -2328,7 +2398,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         .Ok(v) => v,
         .Err(code) => return code,
     }
-    let mode: Option<boris.core.InputFormat> = if config.input_format == .Markdown { .None } else { .Some(config.input_format) }
+    let mode: Option<boris.core.InputFormat> = if config.explicit_theme || config.input_format == .Markdown { .None } else { .Some(config.input_format) }
     let plan = match boris.core.publication_plan(bytes, config.plan_input_override, config.plan_html_dir_override, mode) {
         .Ok(value) => value,
         .Err(message) => {
@@ -2340,9 +2410,10 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         std.sys.Stdio.write_out(boris.core.render_plan(plan))?
         return 0
     }
+    let root: str = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
+    if config.explicit_theme { return check_theme_profile(config, plan, root)? }
     if plan.targets.len() != 1 { return oracle_usage_error("expected one HTML target") }
     let target = plan.targets[0].clone()
-    let root: str = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
     // Watch checks workspace containment and polls using workspace-relative paths.
     if config.watch { root = std.path.relative(std.sys.Fs.resolve(".")?, root) }
     let resolved = config.clone()
@@ -2408,6 +2479,32 @@ fn write_html_report(config: CliConfig, code: u8, stats: BuildStats) needs { std
     }
 }
 
+fn target_path_linked(path: str) -> bool needs { std.sys.Fs } {
+    let prefix: str = if path.starts_with("/") { "/" } else { "" }
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        prefix = std.path.join(prefix, part)
+        let linked: bool = try { std.sys.Fs.lstat(prefix)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+        if linked { return true }
+    }
+    false
+}
+
+fn theme_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cwd = std.sys.Fs.resolve(".")?
+    let out = std.path.relative(cwd, std.sys.Fs.resolve(t.html_dir)?)
+    if out == ".." || out.starts_with("../") { return "WorkspaceEscape" }
+    if target_path_linked(t.html_layout) { return "TargetOutputSymlink" }
+    let selected = target_config(config, t)
+    selected.input = std.path.relative(cwd, std.sys.Fs.resolve(config.input)?)
+    let stage = "${out}.boris-stage"
+    if watch_collision(selected, config.targets, out) || watch_collision(selected, config.targets, stage) {
+        return "TargetOutputCollision"
+    }
+    if target_path_linked(stage) { return "TargetOutputSymlink" }
+    ""
+}
+
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     if config.watch {
         try { return run_watch(config)? } catch {
@@ -2421,19 +2518,15 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     if config.command == "proof" { return run_proof_verify(config.proof_html_dir.clone(), config.proof_max_errors, config.proof_max_warnings, config.proof_block_code.clone(), config.quiet)? }
     if config.command == "build" || config.command == "validate" {
         for t in config.targets.view_of() {
-            let prefix: str = if t.html_dir.starts_with("/") { "/" } else { "" }
-            for part in t.html_dir.split("/") {
-                if part.is_empty() { continue }
-                prefix = std.path.join(prefix, part)
-                let linked: bool = try { std.sys.Fs.lstat(prefix)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
-                if linked {
-                    std.sys.Stdio.eprintln("error: invalid configuration for target '${t.name}': TargetOutputSymlink")
-                    std.sys.Stdio.eprintln("configured targets (canonical order):")
-                    for item in config.targets.view_of() {
-                        std.sys.Stdio.eprintln("  target ${item.name}: out=${item.html_dir} layout=${item.html_layout} rules=0")
-                    }
-                    return 2
+            let failure = if config.explicit_theme { theme_target_error(config, t)? } else { "" }
+            if failure.is_empty() && target_path_linked(t.html_dir) { failure = "TargetOutputSymlink" }
+            if !failure.is_empty() {
+                std.sys.Stdio.eprintln("error: invalid configuration for target '${t.name}': ${failure}")
+                std.sys.Stdio.eprintln("configured targets (canonical order):")
+                for item in config.targets.view_of() {
+                    std.sys.Stdio.eprintln("  target ${item.name}: out=${item.html_dir} layout=${item.html_layout} rules=0")
                 }
+                return 2
             }
         }
     }
@@ -2576,7 +2669,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     0
 }
 
-fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     let config: CliConfig = match parse_cli_action(args) {
         .Some(.Help) => { std.sys.Stdio.eprintln(ORACLE_HELP); return 0 }
         .Some(.Version) => { std.sys.Stdio.write_out("${COMPILER_ID}\n")?; return 0 }
@@ -2588,7 +2681,7 @@ fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
     run_config(config)?
 }
 
-pub fn run_compiler(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } {
+pub fn run_compiler(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } {
     try {
         run_compiler_inner(args)?
     } catch {

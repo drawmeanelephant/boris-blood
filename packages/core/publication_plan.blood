@@ -94,6 +94,12 @@ pub struct PublicationPlan {
     nostr: Option<PlanNostr>
 }
 
+pub fn has_verification_metadata(plan: PublicationPlan) -> bool {
+    if plan.standard_site.is_some() { return true }
+    if plan.nostr is .Some(n) { return n.enabled }
+    false
+}
+
 fn plan_bad() -> str { "InvalidJson" }
 
 fn cur_kind(c: std.json.Cursor) -> Result<std.json.Kind, str> {
