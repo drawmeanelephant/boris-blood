@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **87 matches and 30 gaps** on
-macOS arm64, Blood 0.0.25 at revision `3c689f0`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **88 matches and 29 gaps** on
+macOS arm64, Blood 0.0.25 at revision `1276385`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -79,14 +79,15 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
 
 ## Release blockers in priority order
 
-1. **Match incremental build output.** Both binaries exit 0 for
-   `build --incremental`. The valid and theme fixtures match for the manifest,
-   heading harvest and evidence state after cold builds, warm builds and edits.
-   Blood still omits `doctor-analysis/default.bin`. The wiki fragment test checks
-   heading harvest and evidence state only. Wiki and include fingerprints still
-   use the rendered-output fallback. Cache digests use Blood’s pre-alpha,
+1. **Reuse incremental analysis.** The valid and theme fixture output files
+   match Zig across cold, warm and edited builds, including the Doctor binary.
+   Blood writes that cache but still recomputes the analysis. Warm runs can
+   report `unchanged` where Zig reports `cached`. The fragment test excludes
+   the manifest because wiki and include fingerprints retain the rendered
+   fallback. A separate starter site using the experimental theme still
+   differs in three manifest fingerprints. Cache digests use Blood’s pre-alpha,
    unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
-   to repeat the JSON comparisons.
+   to repeat the file comparisons.
 2. **Restore the automation interface.** Pages, target layouts and profiles, strict
    output, scan, RAG and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and

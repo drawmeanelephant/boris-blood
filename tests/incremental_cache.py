@@ -1,13 +1,17 @@
-"""Compare incremental JSON caches with the pinned Zig build on cold and warm runs.
+"""Compare incremental output trees and Doctor caches with the pinned Zig build on cold and warm runs.
 
 Usage: python3 tests/incremental_cache.py <candidate> <oracle-root>
-The CLI inventory independently checks whole trees including doctor-analysis.
+The CLI inventory independently compares full output trees.
 """
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def snapshot(base):
+    return {p.relative_to(base): p.read_bytes() for p in base.rglob("*") if p.is_file()}
 
 
 def compare(candidate, root, case):
@@ -34,15 +38,15 @@ def compare(candidate, root, case):
                     page.write("\n## More\n")
             for binary, out in ((root / "zig-out/bin/boris", "zig"), (candidate, "blood")):
                 subprocess.run([binary, *args, "--html-dir", out], cwd=site, check=True, timeout=15)
-            paths = ["heading-harvest.json", "evidence-state/default.json"]
-            # Wiki source fingerprints still use Blood's rendered-output fallback.
-            if case != "fragment":
-                paths.append("manifest.json")
-            for name in paths:
-                path = Path(".boris-cache") / name
-                if (site / "zig" / path).read_bytes() != (site / "blood" / path).read_bytes():
+            zig, blood = snapshot(site / "zig"), snapshot(site / "blood")
+            paths = zig.keys() | blood.keys()
+            if case == "fragment":
+                # Wiki source fingerprints still use Blood's rendered-output fallback.
+                paths.discard(Path(".boris-cache/manifest.json"))
+            for path in sorted(paths):
+                if zig.get(path) != blood.get(path):
                     raise AssertionError(f"{case} {step}: {path}")
-        print(f"{case}: cold, warm and edited JSON caches match")
+        print(f"{case}: cold, warm and edited cache artifacts match")
 
 
 if __name__ == "__main__":
