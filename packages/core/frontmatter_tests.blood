@@ -139,6 +139,22 @@ test "CRLF frontmatter parses" {
     assert diag_or_body("s.md", src) == "Body\r\n"
 }
 
+test "source size bound matches oracle boundary" {
+    let at_limit = std.text.repeat("a", MAX_SOURCE_BYTES)
+    let under_limit = std.text.repeat("a", MAX_SOURCE_BYTES - 1)
+    assert diag_or_body("big.md", at_limit) == at_limit
+    assert diag_or_body("big.md", under_limit) == under_limit
+    let over_limit = std.text.repeat("a", MAX_SOURCE_BYTES + 1)
+    assert diag_or_body("big.md", over_limit) == "error: EFRONTMATTER: big.md:1:1: source exceeds maximum accepted size [Reduce the file below the maximum source size]"
+}
+
+test "source size bound precedes frontmatter and utf8 checks" {
+    let src = std.text.repeat("a", MAX_SOURCE_BYTES + 1)
+    let with_fm = "---\ntitle: x\n---\n"
+    let combined = "${with_fm}${src}"
+    assert diag_or_body("big.md", combined) == "error: EFRONTMATTER: big.md:1:1: source exceeds maximum accepted size [Reduce the file below the maximum source size]"
+}
+
 test "entity id validation mirrors oracle cases" {
     assert validate_entity_id("home")
     assert validate_entity_id("nested/deep/page")

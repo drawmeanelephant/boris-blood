@@ -1,0 +1,233 @@
+namespace boris.core
+
+test "memory bundle emits IR with a shared include" {
+    let home = "---\ntitle: Home\nstatus: published\n---\n# Home\n\n{{include includes/tip.md}}\n"
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: home },
+        EmbedSource { path: "includes/tip.md", text: "a tip\n" },
+    ], EmbedConfig {})
+    assert result.ok
+    assert result.diagnostics.is_empty()
+    assert result.artifacts.len() == 4
+    assert result.artifacts[0].path == "manifest.json"
+    assert result.artifacts[0].bytes == result.manifest_json
+    assert result.manifest_json.contains("index.md")
+    assert result.artifacts[1].path == "graph.json"
+    assert result.artifacts[3].path == "build-report.json"
+    assert result.artifacts[3].bytes.contains("\"ok\": true")
+    assert result.artifacts[2].path == "completion.json"
+}
+
+fn check_embed_failure(field: str, code: str) {
+    let text = "---\ntitle: Orphan\n${field}: missing\n---\n# Orphan\n"
+    let result = compile_bundle([EmbedSource { path: "orphan.md", text: text }], EmbedConfig {})
+    assert !result.ok
+    assert result.diagnostics[0].code == code
+    assert result.manifest_json.is_empty()
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
+    assert result.artifacts[0].bytes.contains("\"ok\": false")
+    assert result.artifacts[0].bytes.contains(code)
+}
+
+test "validation publishes only the failure report" {
+    check_embed_failure("parentEntry", "EFRONTMATTER")
+    check_embed_failure("parent_entry", "EFRONTMATTER")
+    check_embed_failure("parent", "EPARENTMISSING")
+}
+
+test "memory provider validates every path before discovery" {
+    for path in ["", "../escape.md", "/x", "C:\\x", "x//y", "x/./y", "x/"] {
+        let result = compile_bundle([EmbedSource { path: path.clone(), text: "" }], EmbedConfig {})
+        assert !result.ok
+        assert result.diagnostics[0].code == "InvalidPath"
+        assert result.artifacts.is_empty()
+    }
+    match memory_source_provider(["./includes/a.md", "includes\\a.md"], ["a", "b"]) {
+        .Err(d) => { assert d.code == "DuplicatePath" },
+        .Ok(_) => { assert false },
+    }
+    match memory_source_provider(["x"], []) {
+        .Err(d) => { assert d.code == "LengthMismatch" },
+        .Ok(_) => { assert false },
+    }
+}
+
+test "memory compilation honors input format" {
+    let files: Vec<EmbedSource> = [EmbedSource { path: "index.textile", text: "---\ntitle: Home\n---\nh1. Home\n" }]
+    let mismatch = compile_bundle(files, EmbedConfig {})
+    check_scan_failure(mismatch, "ETEXTILE", TEXTILE_REPORT)
+    let result = compile_bundle(files, EmbedConfig { input_format: .Textile })
+    assert result.ok
+    assert result.manifest_json.contains("index.textile")
+}
+
+test "IR only embed rejects rendering options" {
+    for config in [EmbedConfig { html: true }, EmbedConfig { evidence: true }, EmbedConfig { layout_path: "other" }] {
+        let result = compile_bundle([], config)
+        assert !result.ok
+        assert result.diagnostics[0].code == "UnsupportedConfig"
+        assert result.artifacts.is_empty()
+    }
+}
+
+fn check_embed_versions(result: EmbedResult, compiler: str, schema: str) {
+    assert result.ok
+    assert result.compiler_id == compiler
+    assert result.schema_version == schema
+    assert result.artifacts.len() == 4
+    for artifact in result.artifacts.view_of() {
+        if artifact.path != "graph.json" { assert artifact.bytes.contains(result.compiler_id) }
+        if artifact.path != "completion.json" {
+            assert artifact.bytes.contains(result.schema_version)
+        }
+    }
+}
+
+test "semantic bundle metadata matches published IR" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "---\ntitle: Home\nrelations: [relates_to=guide]\n---\n" },
+        EmbedSource { path: "guide.md", text: "---\ntitle: Guide\n---\n" },
+    ], EmbedConfig {})
+    check_embed_versions(result, SEMANTIC_COMPILER_ID, SEMANTIC_SCHEMA_VERSION)
+}
+
+test "recipe metadata and nonfatal warnings match published IR" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.cook", text: "---\ntitle: Soup\n---\nAdd @water{1%cup}.\nAdd @salt{1\n" },
+    ], EmbedConfig { input_format: .Cook })
+    check_embed_versions(result, RECIPE_COMPILER_ID, RECIPE_SCHEMA_VERSION)
+    assert result.diagnostics.len() == 1
+    let warning = result.diagnostics[0]
+    assert warning.is_warning
+    assert warning.code == "ECOOKLANG"
+    assert warning.message.contains("unclosed-braces")
+    assert result.artifacts[3].bytes.contains(warning.code)
+    assert result.artifacts[3].bytes.contains(warning.message)
+}
+
+fn check_scan_failure(result: EmbedResult, code: str, report: str) {
+    assert !result.ok
+    assert result.diagnostics.len() == 1
+    assert result.diagnostics[0].code == code
+    assert result.manifest_json.is_empty()
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
+    assert result.artifacts[0].bytes == report
+}
+
+test "memory scan failures preserve supplied path order" {
+    let valid = "---\ntitle: Home\n---\n# Home\n"
+    assert TEXTILE_REPORT.len() == 545
+    assert BAD_PAGE_REPORT.len() == 488
+    assert BAD_PAGE_REPORT.replace("bad name.md", "C:/test.md").len() == 487
+    let forward = compile_bundle([
+        EmbedSource { path: "a.textile", text: valid.clone() },
+        EmbedSource { path: "./C:/test.md", text: valid.clone() },
+    ], EmbedConfig {})
+    check_scan_failure(forward, "ETEXTILE", TEXTILE_REPORT)
+
+    let reverse = compile_bundle([
+        EmbedSource { path: "./C:/test.md", text: valid.clone() },
+        EmbedSource { path: "a.textile", text: valid.clone() },
+    ], EmbedConfig {})
+    check_scan_failure(reverse, "EINVALIDPATH", BAD_PAGE_REPORT.replace("bad name.md", "C:/test.md"))
+}
+
+test "memory compilation rejects source over the parser byte bound" {
+    let over = std.text.repeat("a", MAX_SOURCE_BYTES + 1)
+    let result = compile_bundle([EmbedSource { path: "index.md", text: over }], EmbedConfig {})
+    assert !result.ok
+    assert result.diagnostics.len() == 1
+    assert result.diagnostics[0].code == "EFRONTMATTER"
+    assert result.diagnostics[0].message == "source exceeds maximum accepted size"
+    assert result.diagnostics[0].hint == "Reduce the file below the maximum source size"
+    assert result.manifest_json.is_empty()
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
+    assert result.artifacts[0].bytes == OVER_SOURCE_REPORT
+}
+
+test "accepted bundle paths with invalid page IDs publish a failed report" {
+    for path in ["bad name.md", "./C:/test.md"] {
+        let result = compile_bundle([EmbedSource { path: path.clone(), text: "Hello" }], EmbedConfig {})
+        let expected = if path == "bad name.md" { BAD_PAGE_REPORT } else { BAD_PAGE_REPORT.replace("bad name.md", "C:/test.md") }
+        check_scan_failure(result, "EINVALIDPATH", expected)
+    }
+}
+
+// Blood strips the newline before closing triple quotes. Keep one blank line
+// so each pinned Zig report ends with exactly one LF.
+const TEXTILE_REPORT: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "ok": false,
+  "contentRoot": "",
+  "outDir": "",
+  "pageCount": 0,
+  "errorCount": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "code": "ETEXTILE",
+      "message": "content root mixes Markdown and Textile page extensions, or uses the wrong explicit input mode",
+      "remediation": "Use Markdown-only input by default, or pass --textile for a .textile-only tree",
+      "sourcePath": null,
+      "line": null,
+      "column": null,
+      "id": null
+    }
+  ]
+}
+
+"""
+const OVER_SOURCE_REPORT: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "ok": false,
+  "contentRoot": "",
+  "outDir": "",
+  "pageCount": 0,
+  "errorCount": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "code": "EFRONTMATTER",
+      "message": "source exceeds maximum accepted size",
+      "remediation": "Reduce the file below the maximum source size",
+      "sourcePath": "index.md",
+      "line": 1,
+      "column": 1,
+      "id": null
+    }
+  ]
+}
+
+"""
+
+const BAD_PAGE_REPORT: str = """
+{
+  "schemaVersion": "0.2.0",
+  "compiler": "boris/2026.12.3",
+  "ok": false,
+  "contentRoot": "",
+  "outDir": "",
+  "pageCount": 0,
+  "errorCount": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "code": "EINVALIDPATH",
+      "message": "bad name.md: not a valid page path",
+      "remediation": "Rename the file; page paths cannot contain spaces, '..', or absolute segments",
+      "sourcePath": null,
+      "line": null,
+      "column": null,
+      "id": null
+    }
+  ]
+}
+
+"""

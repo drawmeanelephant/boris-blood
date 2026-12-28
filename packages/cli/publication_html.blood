@@ -1,0 +1,96 @@
+namespace boris
+
+fn publication_escape(text: str) -> str {
+    let b = std.bytes.Bytes.new()
+    w_esc(mut b, text)
+    finish(mut b)
+}
+
+fn publication_head(base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
+    let b = std.bytes.Bytes.new()
+    let url = publication_escape("${base}/${html_route(page.id)}")
+    let title = publication_escape(display_title(page))
+    let kind: str = if page.published_at.is_some() { "article" } else { "website" }
+    b.push_str("<link rel=\"canonical\" href=\"${url}\">\n")
+    if page.summary is .Some(text) { b.push_str("<meta name=\"description\" content=\"${publication_escape(text)}\">\n") }
+    b.push_str("<meta property=\"og:url\" content=\"${url}\">\n<meta property=\"og:title\" content=\"${title}\">\n<meta property=\"og:type\" content=\"${kind}\">\n")
+    if page.summary is .Some(text) { b.push_str("<meta property=\"og:description\" content=\"${publication_escape(text)}\">\n") }
+    if page.published_at is .Some(date) { b.push_str("<meta property=\"article:published_time\" content=\"${date}\">\n") }
+    b.push_str("<meta name=\"twitter:card\" content=\"summary\">\n<meta name=\"twitter:title\" content=\"${title}\">\n")
+    if page.summary is .Some(text) { b.push_str("<meta name=\"twitter:description\" content=\"${publication_escape(text)}\">\n") }
+    if rss is .Some(feed) {
+        b.push_str("<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${publication_escape(base)}/${publication_escape(feed.path)}\">\n")
+    }
+    finish(mut b)
+}
+
+fn rss_date(date: str) -> str {
+    let weekdays: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let days = boris.core.parse_ymd_days(date[0..10]) ?? 0
+    let bytes: [u8] = date
+    let month = (bytes[5] - 48).to_u64() * 10 + (bytes[6] - 48).to_u64()
+    let weekday = ((days % 7 + 11) % 7).to_u64()
+    "${weekdays[weekday]}, ${date[8..10]} ${months[month - 1]} ${date[0..4]} ${date[11..19]} GMT"
+}
+
+fn render_rss(site: boris.core.PlanSite, base: str, pages: Vec<boris.core.Page>, limit: i64) -> str {
+    let b = std.bytes.Bytes.new()
+    let title = publication_escape(site.title.clone() ?? "")
+    let description = publication_escape(site.description.clone() ?? "")
+    b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n  <channel>\n")
+    b.push_str("    <title>${title}</title>\n    <link>${publication_escape(base)}</link>\n    <description>${description}</description>\n    <generator>${COMPILER_ID}</generator>\n")
+    let posts: Vec<boris.core.Page> = []
+    for page in pages.view_of() {
+        if !is_draft(page) && page.published_at.is_some() { posts.push(page.clone()) }
+    }
+    posts.sort_by(|a, b| boris.core.cmp_str(b.published_at.clone() ?? "", a.published_at.clone() ?? ""))
+    for i in 0..posts.len() {
+        if i >= limit.to_u64() { break }
+        let page = posts[i].clone()
+        let url = publication_escape("${base}/${html_route(page.id)}")
+        let summary = publication_escape(page.summary.clone() ?? "")
+        b.push_str("    <item>\n      <title>${publication_escape(display_title(page))}</title>\n      <link>${url}</link>\n")
+        b.push_str("      <guid isPermaLink=\"true\">${url}</guid>\n      <description>${summary}</description>\n")
+        if page.published_at is .Some(date) { b.push_str("      <pubDate>${rss_date(date)}</pubDate>\n") }
+        for tag in page.tags.view_of() { b.push_str("      <category>${publication_escape(tag)}</category>\n") }
+        b.push_str("    </item>\n")
+    }
+    b.push_str("  </channel>\n</rss>\n")
+    finish(mut b)
+}
+
+fn stage_projection(stage: str, path: str, kind: str, version: str, text: str, mut records: Vec<ArtifactRecord>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dest = std.path.join(stage, path)
+    if std.sys.Fs.exists(dest)? || path.starts_with("_boris/") || path.starts_with(".boris-cache/") { return false }
+    std.sys.Fs.make_dir_all(std.path.parent(dest) ?? stage.clone())?
+    std.sys.write_text(dest, text.clone())?
+    records.push(ArtifactRecord {
+        path: path.clone(), kind: kind.clone(), producer: kind.clone(), bytes: text.len(),
+        sha256: sha256_hex(text), format_version: .Some(version.clone()), dims: .None, semantics: .None, advertised: .None,
+    })
+    true
+}
+
+fn stage_projections(config: CliConfig, stage: str, pages: Vec<boris.core.Page>, mut records: Vec<ArtifactRecord>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let site = match config.site { .Some(value) => value, .None => return false }
+    let base = match site.url { .Some(value) => value, .None => return false }
+    if config.rss is .Some(feed) {
+        if !stage_projection(stage, feed.path, "rss", "2.0", render_rss(site, base, pages, feed.limit), mut records)? { return false }
+    }
+    if config.sitemap is .Some(map) {
+        let b = std.bytes.Bytes.new()
+        b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+        for record in records.view_of() {
+            if record.advertised == .Some(true) {
+                b.push_str("  <url><loc>${publication_escape(base)}/${publication_escape(record.path)}</loc></url>\n")
+            }
+        }
+        b.push_str("</urlset>\n")
+        if !stage_projection(stage, map.path, "sitemap", "1", finish(mut b), mut records)? { return false }
+        std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
+        std.sys.write_text(std.path.join(stage, ".boris-cache/sitemap-output-path"), "${map.path}\n")?
+    }
+    records.sort_by(|a, b| boris.core.cmp_str(a.path, b.path))
+    true
+}

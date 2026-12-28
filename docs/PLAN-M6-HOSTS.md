@@ -10,7 +10,7 @@ Minimal contracts: `docs/REPLACEMENT.md:55-72` requires Blood match Zig
 via `scripts/parity.py` (isolated tmp sites, absolute binary paths,
 byte-identical `dist/`+IR+diagnostics). No network writes
 (`docs/REPLACEMENT.md:77,97`). `workspace.blood:2-4` pins toolchain
-`0.0.24`, members `core`+`cli`.
+`0.0.25`, members `core`, `cli` and `wasm`.
 
 ---
 
@@ -135,23 +135,33 @@ existing Worker against Blood `compileBundle` for success+malformed bundles.
   base64↔linear-memory, collect artifact manifest, upload to R2.
   `GET /health` limits-only. Node smoke: `node hosts/cloudflare-worker/test.mjs`.
 
-**Harness sketch (JS in CI)**
+**S4 feasibility scaffold**
 
-`js
-import { instantiate } from "./borrowed-worker-bridge.mjs";
-const mod = await instantiate("boris-embed-small.wasm"); // built from packages/core+cli wasm target
-// success bundle: valid fixture
-let h = mod.boris_compile(jsonReq({html:true, files: validFiles}));
-assert(mod.boris_last_status() === 0 && h !== 0);
-assert(readManifest(mod, h).artifacts.length > 0);
-// malformed bundle: bad parent key — embed surface reports ok=false + diags, not ABI -2/-3
-let h2 = mod.boris_compile(jsonReq({files: poisonedParentEntry}));
-assert(mod.boris_last_status() === 0); // ABI accepted frame
-assert(readResult(mod,h2).diagnostics.some(d=>d.code==="EFRONTMATTER"));
-`
+The native Blood entry point in `packages/core/embed.blood` accepts bundle-relative
+paths. Both source helpers return a Result. A bad path, canonical duplicate
+or unsupported configuration rejects the bundle without artifacts.
+HTML, evidence and custom layout paths return `UnsupportedConfig`. Format mismatches and invalid page IDs
+publish only a failed build report and leave the manifest string empty.
+Run `blood test` for the direct compiler cases.
 
-CI variant without a Wasm artifact present runs the JS harness against a stub
-module (0/ -2 returns) as the early feasibility probe.
+Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
+unchanged Worker adapter at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The
+probe builds a fresh freestanding Blood module, requires zero imports and
+exercises malformed requests, freed inputs, unsupported options, a valid
+IR build, two validation failures and recovery on the same instance.
+Supplying the optional Zig module also compares artifact bytes, paths,
+media types and diagnostics. Only a successful fresh build and run prints
+`BLOOD_WORKER_IR_VERIFIED`. Passing a module path alone tests that module
+independently. A missing default module reports `SKIPPED`.
+
+To keep the module, run
+`blood build boris.wasm --emit cdylib --target wasm32-unknown-unknown -o boris.wasm`.
+This target depends only on core. Blood owns the input buffers and one
+result slot per instance. The local C bridge stores the opaque state handle
+and returns linear memory offsets. Nonempty references must name entire
+live allocations. The next compile or result free invalidates output views.
+Malformed requests return -2, invalid source references or UTF-8 return -3,
+and rejected bundles return -4 via `boris_last_status`.
 
 ---
 
@@ -183,7 +193,7 @@ New Blood (`.blood` under `packages/*/ `, enumerate for parity proveability):
 - `packages/cli/init.blood` — deterministic archetype materializer + unsafe-overwrite guard; embeds archetype constants + `themes/boris/**` bytes (Zig `init_archetype_themes` pattern). Caps `[.Fs]`.
 - `packages/cli/watch_json.blood` — NDJSON renderers (`hello/build-started/succeeded/failed`) with stable key order via `structured_out.Sink` style. Counterpart Zig `src/watch_json.zig`.
 - `packages/cli/watch.blood` + `preview_server.blood` — coordinator + loopback server (Zig `watch.zig`+ `preview_server.zig`); caps `[.Fs,.Http]` or equivalent. Kept behind a `watch` feature flag so bulk of tests stay `Fs`-only.
-- `packages/cli/wasm_shim.blood` (`wasm32` target only) — `boris_alloc/free/version/compile` exports forwarding to `embed.blood`; uses `std.heap.wasm_allocator` (Zig `embed_wasm.zig:5-20`).
+- `packages/wasm/` — freestanding Worker exports for the IR profile.
 
 Host invoker (not `boris.core`, not on product build graph):
 
@@ -193,7 +203,7 @@ Host invoker (not `boris.core`, not on product build graph):
 CI probe / harness:
 
 - `scripts/m6_probe.py` (extends `scripts/parity.py` style) — drives S1 temp-dir trees + S2 NDJSON/SSE expectations; invoked from `.github/workflows/`.
-- `scripts/wasm_probe.mjs` — instantiates Wasm (real or stub), exercises success + malformed bundles, prints manifest hash for diff.
+- `scripts/wasm_probe.mjs` — runs Worker IR smoke cases on a supplied module or reports SKIPPED.
 
 Caps discipline: compiler owns parse/graph/validate/render/assemble
 (`AGENTS.md:8`). Watch/preview are CLI modes that invoke the pipeline; they
@@ -208,7 +218,7 @@ Weighing a 2 h budget:
 
 | Order | Slice | Scope | Checks | Risk |
 |---|---|---|---|---|
-| 1 | **Wasm ABI probe** (early feasibility per M6 md:51) | `embed.blood` + host `wasm_shim` | JIT-Nonexistent Wasm harness (`stub → bad fidelity but far more likely to be tried`), JIT-JIT diagnostic parity (current is JIT-Needs Wasm) | Benefits — decouples from watch + rest of system; yields the idea of user-owned libraries; isolates the assumption barrier; limits parallel work |
+| 1 | **Wasm ABI probe** | Native memory bundle + Worker smoke harness | Blood IR smoke and optional Zig comparison | Test compiler and adapter separately |
 | 2 | `init --type docs` minimal | One archetype + overwrite guard | `check test` groundness + user-facing CLI | Legal room |
 | 3 | `watch --watch-json` NDJSON core | `(watch_json + watch) with locking queue + ExpXS looping` | Valid→fail→recover + last-good, existing auth check | Concentrates risk |
 | 4 | Loopback preview | `preview_server` SSE/status + overlay wiring | Reload/stale status match + cache headers | Fine for bundling side-effects |
@@ -217,10 +227,8 @@ Weighing a 2 h budget:
 
 Check-count section: 6 exits (vs. 4-cut alternative that collapses 2+3 into a weekend sprint); each is independently GDL-able.
 
-**Recommended next PR (~2 h): Wasm probe + Memory adapters.**
+**Remaining S4 work**
 
-Why this beats watch NDJSON as a solo PR: it touches only `packages/core/`
-(identical, no caps growth), leverages the already-pure `embed.zig` seam
-(`embed.zig:35-60`), and proves diagnostics equivalence for malformed bundles
-— the central M6 risk. Watch requires scroll-to-error storm, status heart, new
-`Cli` domain changesback.
+Extend the IR-only profile to HTML, evidence and custom layouts. Verify
+larger bundles, memory limits and allocation failure behavior before
+deployment. The smoke test exercises the Worker ABI adapter in Node.
