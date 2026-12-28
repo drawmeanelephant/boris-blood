@@ -178,13 +178,33 @@ fn cache_content(id: str, source: str, sources: Map<str, str>, titles: Map<str, 
     content
 }
 
+fn relation_material(pages: Vec<boris.core.Page>, current: u64, layout: LayoutPlan) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for backlinks in [false, true] {
+        if !plan_has(layout, if backlinks { .Backlinks } else { .Relations }) { continue }
+        let views = if backlinks { backlinks_views(pages, current) } else { relations_views(pages, current) }
+        for view in views.view_of() {
+            let source = pages[view.source]
+            let target = pages[view.target]
+            out.push_byte(if backlinks { 105 } else { 111 })
+            let route = if backlinks { route_of(source) } else { route_of(target) }
+            for part in [source.id.clone(), target.id.clone(), view.kind.clone(), display_title(source), display_title(target), route] {
+                out.push_byte(0)
+                out.push_str(part)
+            }
+            out.push_byte(10)
+        }
+    }
+    out
+}
+
 fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, content: std.bytes.Bytes, layout: str,
-    tail: std.bytes.Bytes, output_digest: str, fallback: bool, doclinks: [u8]) -> str {
+    tail: std.bytes.Bytes, output_digest: str, fallback: bool, relations: [u8], doclinks: [u8]) -> str {
     let key = std.bytes.Bytes.new()
     key.push_str(CACHE_VERSION)
     cache_field(mut key, config.target)
     cache_field(mut key, layout)
-    // Adapter, head and relation material still require the rendered fallback.
+    // Adapter and head material still require the rendered fallback.
     if fallback {
         key.push_str("blood-rendered-v1")
         cache_field(mut key, page.id)
@@ -193,7 +213,7 @@ fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, cont
     } else {
         cache_digest(mut key, "boris-page:content", content.view_of())
         // Relation material, output profile, then head metadata.
-        cache_field(mut key, "")
+        cache_field(mut key, relations)
         cache_field(mut key, if config.html4 { "html4-strict" } else if config.xhtml { "xhtml" } else { "" })
         cache_field(mut key, "")
         if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
@@ -245,13 +265,13 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
         if !rewrite.heading_ids.is_empty() && config.input_format == .Markdown {
             cache.harvest.push(heading_cache_row(page.id, content, rewrite.doclinks.material.view_of(), rewrite.heading_ids))
         }
-        let fallback = config.input_format != .Markdown || config.head_url.is_some() ||
-            (relations && (plan_has(layout, .Relations) || plan_has(layout, .Backlinks)))
+        let fallback = config.input_format != .Markdown || config.head_url.is_some()
         let key = if fallback {
             cache.fallback.insert(page.id.clone(), RenderFallback { source: raw.clone(), tail: tail.clone() })
             ""
         } else {
-            cache_fingerprint(config, page, raw, content, layout.path, tail, "", false, rewrite.doclinks.material.view_of())
+            let material = if relations { relation_material(preflight.pages, rewrite.page, layout) } else { std.bytes.Bytes.new() }
+            cache_fingerprint(config, page, raw, content, layout.path, tail, "", false, material.view_of(), rewrite.doclinks.material.view_of())
         }
         cache.keys.push(key.clone())
         if !fallback && prior.lookup(page.id) is .Some(entry) {
@@ -317,7 +337,7 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
         let digest = sha256_hex(output.html)
         let fingerprint = cache.keys[i].clone()
         if cache.fallback.lookup(page.id) is .Some(input) {
-            fingerprint = cache_fingerprint(config, page, input.source, std.bytes.Bytes.new(), layout.path, input.tail, digest, true, [])
+            fingerprint = cache_fingerprint(config, page, input.source, std.bytes.Bytes.new(), layout.path, input.tail, digest, true, [], [])
         }
         let id = boris.core.watch_quote(page.id)
         let source = boris.core.watch_quote(output.source_path)
@@ -348,9 +368,16 @@ fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Ve
     integrity.push_str("boris-heading-harvest:ids")
     cache_field(mut integrity, id)
     cache_field(mut integrity, key)
-    cache_size(mut integrity, ids.len())
+    let seen = Set.new<str>()
+    let unique: Vec<str> = []
+    for id in ids.view_of() {
+        if seen.contains(id) { continue }
+        seen.insert(id.clone())
+        unique.push(id.clone())
+    }
+    cache_size(mut integrity, unique.len())
     let quoted: Vec<str> = []
-    for heading in ids.view_of() {
+    for heading in unique.view_of() {
         cache_field(mut integrity, heading)
         quoted.push(boris.core.watch_quote(heading))
     }
@@ -382,7 +409,7 @@ fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOut
 }
 
 // Compare the canonical state against the current inventory and every live
-// report. Recompute non-passing checks so warnings and verdicts stay visible.
+// report. Reused checks retain their verdict without re-emitting warnings.
 fn prior_evidence(config: CliConfig, artifacts: str) -> Option<ProofOutcome> needs { std.sys.Fs } {
     if !config.incremental || config.refresh_evidence || !valid_watch_target_name(config.target) { return .None }
     let root = config.html_dir
@@ -393,17 +420,28 @@ fn prior_evidence(config: CliConfig, artifacts: str) -> Option<ProofOutcome> nee
         touches_json: watch_read_output(root, "_boris/proof/touches.json")?,
         proof_pack_json: watch_read_output(root, "_boris/proof/proof-pack.json")?,
         index_html: watch_read_output(root, "_boris/proof/index.html")?,
-        scans: [], checks: [], warnings: "", verdict: "checks: 3/3 passed",
+        scans: [], checks: [], warnings: "", verdict: "",
     }
     if state != evidence_state(config.target, artifacts, proof) { return .None }
     let (lines, findings) = match parse_checks_report(proof.checks_json) {
         .Ok(value) => value,
         .Err(_) => return .None,
     }
-    if lines.len() != 3 || !findings.is_empty() { return .None }
+    if lines.len() != 3 { return .None }
+    let summary: Vec<VerdictCheck> = []
     for line in lines.view_of() {
-        if line.status != "passed" { return .None }
+        let check = VerdictCheck { id: line.id.clone(), status: line.status.clone() }
+        for i in line.finding_offset..(line.finding_offset + line.findings_count) {
+            match findings[i].severity {
+                "error" => { check.errors += 1 }
+                "warning" => { check.warnings += 1 }
+                "info" => { check.infos += 1 }
+                _ => return .None,
+            }
+        }
+        summary.push(check)
         proof.checks.push(boris.core.ReportCheck { id: line.id.clone(), status: line.status.clone() })
     }
+    proof.verdict = verdict_line(summary)
     .Some(proof)
 }

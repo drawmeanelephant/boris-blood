@@ -31,7 +31,9 @@ def compare(candidate, root, case):
         else:
             shutil.copytree(root / "themes", site / "themes")
             shutil.copytree(root / "static", site / "static")
-            if case == "valid":
+            if case in ("semantic-relations", "wiki-heading-fragments"):
+                shutil.copytree(root / "docs/contracts/fixtures" / case / "content", site / "content")
+            elif case == "valid":
                 shutil.copytree(root / "fixtures/content/valid", site / "content")
             else:
                 (site / "content").mkdir()
@@ -49,7 +51,8 @@ def compare(candidate, root, case):
             results = []
             if step == "edit":
                 source = {"valid": "satellite-child", "theme": "index", "starter": "index",
-                          "fragment": "target", "include": "includes/inner"}[case]
+                          "fragment": "target", "include": "includes/inner",
+                          "semantic-relations": "guides/cache-v1", "wiki-heading-fragments": "guides/target"}[case]
                 with (site / f"content/{source}.md").open("a") as page:
                     page.write("\n## More\n")
             for binary, out in ((root / "zig-out/bin/boris", "zig"), (candidate, "blood")):
@@ -61,7 +64,7 @@ def compare(candidate, root, case):
                         assert path.is_file(), path
                         path.write_bytes(b"stale")
                 if step in ("corrupt", "missing"):
-                    page = sorted((site / out).glob("*.html"))[0]
+                    page = sorted(p for p in (site / out).rglob("*.html") if "_boris" not in p.parts)[0]
                     if step == "corrupt":
                         page.write_bytes(b"!" + page.read_bytes()[1:])
                     else:
@@ -104,5 +107,5 @@ def compare(candidate, root, case):
 
 
 if __name__ == "__main__":
-    for fixture in ("valid", "theme", "starter", "fragment", "include"):
+    for fixture in ("valid", "theme", "starter", "fragment", "include", "semantic-relations", "wiki-heading-fragments"):
         compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), fixture)

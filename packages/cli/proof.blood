@@ -636,7 +636,12 @@ pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRec
     }
     let checks_text: str = checks_json(target_name, records, artifacts_text, lines, findings,
         integrity_coverage, all_digest, html_digest, search_digest, empty_d, records.len(), checked_count, html_count, search_count, pages.len(), integrity_count, search_offset, written_search, search_json)
-    let verdict: str = verdict_line(lines)
+    let summary: Vec<VerdictCheck> = []
+    for line in lines.view_of() {
+        summary.push(VerdictCheck { id: line.id.clone(), status: line.status.clone(),
+            errors: line.errors, warnings: line.warnings, infos: line.infos })
+    }
+    let verdict: str = verdict_line(summary)
     let claims_text: str = claims_json(target_name, records, artifacts_text, checks_text, lines, findings.len())
     let touches_text: str = touches_json(target_name, records, artifacts_text, checks_text, claims_text, lines, findings)
     let pack_text: str = proof_pack_json(target_name, records, artifacts_text, checks_text, claims_text, touches_text, lines, findings)
@@ -748,7 +753,15 @@ fn severity_words(errors: u64, warnings: u64, infos: u64) -> str {
     std.text.join(parts, ", ")
 }
 
-fn verdict_line(lines: Vec<CheckLine>) -> str {
+struct VerdictCheck {
+    id: str
+    status: str
+    errors: u64 = 0
+    warnings: u64 = 0
+    infos: u64 = 0
+}
+
+fn verdict_line(lines: Vec<VerdictCheck>) -> str {
     let passed: u64 = 0
     let errors: u64 = 0
     let failing: Vec<str> = []
