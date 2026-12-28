@@ -895,3 +895,20 @@ test "exact layout rules attach by target and reject malformed or duplicate decl
         assert parse_cli_action(["build", "--layout-rule", "default", "id:home", "a", "--layout-rule", "default", "id:home", "b"]) is .None
     }
 }
+
+test "evidence refresh preserves incremental mode and excludes unrelated outputs" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--refresh-evidence"])
+        if parse_compiler_args(["--refresh-evidence"]) is .Some(c) {
+            assert c.command == "build" && !c.incremental
+        } else { assert false }
+        if parse_compiler_args(["build", "--incremental", "--refresh-evidence"]) is .Some(c) {
+            assert c.incremental
+        } else { assert false }
+        for flag in ["--refresh-evidence", "--rag", "--context", "--no-rag"] {
+            assert parse_cli_action(["build", "--refresh-evidence", flag.clone()]) is .None
+        }
+        assert parse_cli_action(["build", "--out", "ir", "--refresh-evidence"]) is .None
+        assert parse_cli_action(["validate", "--refresh-evidence"]) is .None
+    }
+}

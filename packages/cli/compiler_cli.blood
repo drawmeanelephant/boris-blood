@@ -94,7 +94,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
         if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
         if word == "--target-layout" || word.starts_with("--target-layout=") { return true }
         if publication_flag(word.split("=")[0]) { return true }
-        if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
+        if word == "--refresh-evidence" || word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
         if word.split("=")[0] == "--llms" || word.split("=")[0] == "--llms-path" { return true }
         if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { return true }
         if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") ||
@@ -258,6 +258,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let __static_dir_set: bool = false
     let jobs: u64 = 1
     let incremental: bool = false
+    let refresh_evidence = false
     let watch: bool = command == "watch"
     if watch { command = "build" }
     let serve: bool = false
@@ -334,6 +335,11 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if word == "--help" || word == "-h" { return .Some(.Help) }
         if word == "--version" || word == "-V" { return .Some(.Version) }
         if word == "--build-info" { return .Some(.BuildInfo) }
+        if word == "--refresh-evidence" {
+            if refresh_evidence { oracle_usage_error("duplicate option: ${blame}"); return .None }
+            refresh_evidence = true
+            continue(i + 1)
+        }
         if word == "--allow-markdown-links" {
             allow_markdown_links = true
             continue(i + 1)
@@ -1029,7 +1035,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 oracle_usage_error("RSS mode requires --site-url, --rss-title, and --rss-description (try --help)")
                 return .None
             }
-            if watch || incremental || jobs_set || !report.is_empty() {
+            if watch || incremental || jobs_set || refresh_evidence || !report.is_empty() {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -1052,9 +1058,12 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             .None => { oracle_usage_error("invalid value for --site-url (expected an http(s) deployment URL)"); return .None },
         }
     }
-    if jobs_set {
+    // Proof checks and Doctor analysis always run from scratch in run_build_target.
+    // Refresh therefore affects option validation without changing incremental output.
+    if jobs_set || refresh_evidence {
         if command == "proof" {
-            oracle_usage_error("proof verify conflicts with --jobs (try --help)")
+            let option = if refresh_evidence { "--refresh-evidence" } else { "--jobs" }
+            oracle_usage_error("proof verify conflicts with ${option} (try --help)")
             return .None
         }
         if scan || (!wants_llms && !projection_flags.is_empty()) || command == "validate" || command == "check" || command == "graph" || command == "recipe-scale" ||
