@@ -62,6 +62,19 @@ def main():
                     raise SystemExit(f"{case['name']} {probe} differs in {diffs}")
                 count += 1
     print(f"{count} llms comparisons matched")
+    # Candidate-only safety checks. The pinned oracle crashes on a trailing slash.
+    with tempfile.TemporaryDirectory() as tmp:
+        site = Path(tmp)
+        (site / "content").mkdir()
+        (site / "content/page.md").write_text("# Page")
+        (site / "existing").mkdir()
+        (site / "existing/marker").write_text("keep")
+        before = parity.snapshot(site)
+        for dest, code in (("existing", 3), ("existing/", 2)):
+            result = inventory.run(args.candidate.resolve(), site, f"--llms-path {dest}")
+            if result["exit"] != code or result["tree"] != before:
+                raise SystemExit(f"unsafe directory handling for {dest}")
+    print("2 candidate-only directory preservation checks passed")
 
 
 if __name__ == "__main__":
