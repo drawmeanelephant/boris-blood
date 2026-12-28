@@ -447,6 +447,102 @@ fn parse_pub_base(c: std.json.Cursor, site_url: Option<str>) -> Result<PubBase, 
     .Ok(PubBase { base_url: base_url, origin: origin, base_path: base_path })
 }
 
+pub struct PagesLocation {
+    base_url: str
+    origin: str
+    base_path: str
+    site_kind: str
+}
+
+fn pages_origin_len(url: str) -> Option<u64> {
+    let https: bool = url.starts_with("https://")
+    let rest: str = if https {
+        url[8..url.len()].clone()
+    } else if url.starts_with("http://") {
+        url[7..url.len()].clone()
+    } else {
+        return .None
+    }
+    match find_byte(rest.clone(), "/") {
+        .Some(idx) => .Some((if https { 8 } else { 7 }) + idx),
+        .None => .Some(url.len()),
+    }
+}
+
+fn pages_host(origin: str) -> str {
+    let hostport: str = url_host(origin)
+    if hostport.starts_with("[") {
+        match find_byte(hostport.clone(), "]") {
+            .Some(idx) => return hostport[0..idx + 1].clone(),
+            .None => return hostport.clone(),
+        }
+    }
+    let bytes: [u8] = hostport
+    let cut: u64 = hostport.len()
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 58 { cut = i }
+        i = i + 1
+    }
+    hostport[0..cut].clone()
+}
+
+fn pages_lower(s: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let bytes: [u8] = s
+    for byte in bytes {
+        b.push_byte(if byte >= 65 && byte <= 90 { byte + 32 } else { byte })
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+fn pages_normalize_base_path(raw: str) -> Option<str> {
+    if raw.is_empty() { return .Some("") }
+    if raw.len() > 2048 || !raw.starts_with("/") { return .None }
+    let end: u64 = raw.len()
+    while end > 1 && raw[end - 1..end] == "/" { end = end - 1 }
+    let candidate: str = raw[0..end].clone()
+    if candidate.len() == 1 { return .Some("") }
+    if candidate.contains("//") || candidate.contains("\\") || candidate.contains("?") || candidate.contains("#") { return .None }
+    let segments: Vec<str> = candidate.split("/")
+    for i in 1..segments.len() {
+        let seg: str = segments[i].clone()
+        if seg.is_empty() || seg == "." || seg == ".." { return .None }
+    }
+    .Some(candidate)
+}
+
+pub fn parse_pages_location(raw_base_url: str, raw_origin: str, raw_base_path: str) -> Option<PagesLocation> {
+    let base_url: str = match normalize_url(raw_base_url) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let origin: str = match normalize_url(raw_origin) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let base_origin_len: u64 = match pages_origin_len(base_url) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let declared_origin_len: u64 = match pages_origin_len(origin) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if declared_origin_len != origin.len() { return .None }
+    if base_url[0..base_origin_len] != origin { return .None }
+    let base_path: str = match pages_normalize_base_path(raw_base_path) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if base_url[base_origin_len..base_url.len()] != base_path { return .None }
+    let host: str = pages_lower(pages_host(origin))
+    let default_domain: bool = host.len() > 10 && host.ends_with(".github.io")
+    if !default_domain && !base_path.is_empty() { return .None }
+    let kind: str = if !default_domain { "custom-domain" } else if !base_path.is_empty() { "project-site" } else { "root-site" }
+    .Some(PagesLocation { base_url: base_url, origin: origin, base_path: base_path, site_kind: kind })
+}
+
 fn parse_path_proj(c: std.json.Cursor, scope: str) -> Result<PlanPathProj, str> {
     let keys: Vec<str> = match scan_object_keys(c, wrong_type_field(scope.clone(), scope.clone()), scope.clone()) {
         .Ok(k) => k,

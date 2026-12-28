@@ -926,3 +926,27 @@ test "target profiles bind by name after sorting and default to HTML" {
         assert parse_cli_action(["build", "--target-profile", "default=xhtml", "--target-profile=default=html"]) is .None
     }
 }
+
+test "pages location flags parse, normalize and classify as one identity" {
+    provide { std.sys.Host } {
+        if parse_compiler_args(["build", "--pages-base-url", "https://owner.github.io/boris/", "--pages-origin", "https://owner.github.io/", "--pages-base-path", "/boris/"]) is .Some(c) {
+            assert c.pages_base_url == "https://owner.github.io/boris"
+            assert c.pages_origin == "https://owner.github.io"
+            assert c.pages_base_path == "/boris"
+            assert c.pages_kind == "project-site"
+        } else { assert false }
+        if parse_compiler_args(["build", "--pages-base-url=https://owner.github.io", "--pages-origin=https://owner.github.io", "--pages-base-path="]) is .Some(c) {
+            assert c.pages_base_path == "" && c.pages_kind == "root-site"
+        } else { assert false }
+        if parse_compiler_args(["validate", "--pages-base-url", "https://docs.example.com/", "--pages-origin", "https://docs.example.com", "--pages-base-path", ""]) is .Some(c) {
+            assert c.pages_kind == "custom-domain"
+        } else { assert false }
+        assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris/"]) is .None
+        assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://other.github.io", "--pages-base-path", "/boris"]) is .None
+        assert parse_cli_action(["build", "--pages-base-url", "https://docs.example.com/boris", "--pages-origin", "https://docs.example.com", "--pages-base-path", "/boris"]) is .None
+        assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://owner.github.io", "--pages-base-path", "/a/../boris"]) is .None
+        assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://owner.github.io/boris", "--pages-base-path", "/boris"]) is .None
+        assert parse_cli_action(["build", "--no-rag", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://owner.github.io", "--pages-base-path", "/boris"]) is .None
+        assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://owner.github.io/boris", "--pages-base-path", "/boris", "--pages-base-path", "/boris"]) is .None
+    }
+}
