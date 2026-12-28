@@ -1,0 +1,58 @@
+"""Regression checks for the CLI inventory, independent of either compiler."""
+import contextlib
+import io
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import cli_inventory as cli
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.probes = [probe for group in cli.PROBES.values() for probe in group]
+        commands = ["build", "validate", "watch", "check", "impact <ID>", "plan",
+                    "recipe-scale", "graph", "proof verify", "init [DIR]"]
+        commands.extend(f"{family} {sub}" for family, subs in cli.RETIRED.items() for sub in subs)
+        self.help = ("Modes:\n  " + "\n  ".join(commands)
+                     + "\n  (no command)\n  --rag\n  --quiet\nHTML artifacts").encode()
+
+    def test_missing_command_or_flag(self):
+        cli.verify_surface(self.help, self.probes, {"scan"})
+        for token in ("scan", "proof", "--rag", "--build-info", "--quiet"):
+            with self.subTest(token=token), self.assertRaises(cli.parity.InvalidRun):
+                cli.verify_surface(self.help, [p for p in self.probes if token not in p.split()], set())
+        with self.assertRaises(cli.parity.InvalidRun):
+            cli.verify_surface(self.help, [p for p in self.probes if p], set())
+
+    def test_retired_commands_never_run(self):
+        for family in cli.RETIRED:
+            with self.subTest(family=family), self.assertRaisesRegex(cli.parity.InvalidRun, "retired"):
+                cli.verify_surface(self.help, self.probes + [family + " publish"], set())
+
+    def test_new_help_entry_requires_review(self):
+        for addition in (b"  preview\n", b"  --new-option\n"):
+            anchor = b"  (no command)" if b"preview" in addition else b"HTML artifacts"
+            with self.assertRaises(cli.parity.InvalidRun):
+                cli.verify_surface(self.help.replace(anchor, addition + anchor), self.probes, set())
+
+    def test_release_only_command_requires_review(self):
+        with self.assertRaisesRegex(cli.parity.InvalidRun, "preview"):
+            cli.verify_surface(self.help, self.probes, {"preview"})
+
+    def test_reviewed_gaps_and_drift(self):
+        reviewed = cli.MATRIX.read_text()
+        argv = ["inventory", "--oracle", ".", "--candidate", ".", "--corpus", "."]
+        for mode, observed, status in (([], reviewed, 0), (["--strict"], reviewed, 1),
+                                       ([], reviewed.replace("match", "tree", 1), 1),
+                                       ([], reviewed.rsplit("\n", 2)[0], 1)):
+            with patch.object(sys, "argv", argv + mode), patch.object(
+                    cli, "inventory", return_value=(observed, 1)), contextlib.redirect_stdout(
+                    io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(), status)
+
+
+if __name__ == "__main__":
+    unittest.main()
