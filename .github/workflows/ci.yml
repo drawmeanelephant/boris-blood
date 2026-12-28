@@ -16,6 +16,9 @@ concurrency:
 jobs:
   verify:
     name: Blood (${{ matrix.os }})
+    # Hosted macOS runners starve PR jobs for scarce capacity; local arm64 Mac
+    # runs cover PRs and pushes to main keep macOS CI coverage.
+    if: github.event_name != 'pull_request' || matrix.os != 'macos-15'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -50,6 +53,7 @@ jobs:
 
   parity:
     name: Parity (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || matrix.os != 'macos-15'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
