@@ -3,6 +3,8 @@ import contextlib
 import io
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +43,30 @@ class InventoryTests(unittest.TestCase):
     def test_release_only_command_requires_review(self):
         with self.assertRaisesRegex(cli.parity.InvalidRun, "preview"):
             cli.verify_surface(self.help, self.probes, {"preview"})
+
+    def run_pair(self, oracle, candidate):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(oracle=root / "zig", candidate=root / "blood", corpus=root)
+            for path, body in ((args.oracle, oracle), (args.candidate, candidate)):
+                path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+                path.chmod(0o755)
+            case = dict(files=[("index.md", b"original")], omit_themes=True, omit_static=True)
+            return cli.compare_probe(args, case, "")
+
+    def test_same_path_fresh_site(self):
+        script = """pwd >&2
+test ! -e output
+test "$(cat content/index.md)" = original
+mv content/index.md output"""
+        zig, blood, fields = self.run_pair(script, script)
+        self.assertEqual((zig["exit"], blood["exit"]), (0, 0))
+        self.assertEqual(fields, [])
+
+    def test_stderr_byte_difference(self):
+        zig, blood, fields = self.run_pair('printf "%s" "$PWD" >&2', 'printf "%s " "$PWD" >&2')
+        self.assertEqual(blood["stderr"], zig["stderr"] + b" ")
+        self.assertEqual(fields, ["stderr"])
 
     def test_reviewed_gaps_and_drift(self):
         reviewed = cli.MATRIX.read_text()

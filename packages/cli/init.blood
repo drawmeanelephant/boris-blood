@@ -117,6 +117,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
     let seen_type = false
     let quiet = false
     let seen_quiet = false
+    let seen_jobs = false
     let i: u64 = 1
     while i < args.len() {
         let word: str = args[i].clone()
@@ -127,8 +128,12 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
             std.sys.Stdio.write_out("${boris.core.COMPILER_ID}\n")?
             return 0
         } else if word == "--build-info" {
-            std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${boris.core.COMPILER_ID}\", \"vcsRevision\": \"\"}\n")?
+            print_build_info()?
             return 0
+        } else if word == "-j" || word == "--jobs" || word.starts_with("-j=") || word.starts_with("--jobs=") {
+            if parse_jobs(args, i, "init", seen_jobs) is .None { return 2 }
+            seen_jobs = true
+            if word == "-j" || word == "--jobs" { i += 1 }
         } else if word == "--quiet" {
             if seen_quiet { return oracle_usage_error("duplicate option: init") }
             seen_quiet = true
@@ -151,6 +156,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
         }
         i += 1
     }
+    if seen_jobs { return oracle_usage_error("conflicting options (try --help)") }
     if kind != "docs" && kind != "garden" && kind != "cookbook" && kind != "blog" && kind != "textile" && kind != "photo-gallery" {
         std.sys.Stdio.eprintln("error: unknown init type \"${kind}\" (expected one of: docs, garden, cookbook, blog, textile, photo-gallery)")
         return 2

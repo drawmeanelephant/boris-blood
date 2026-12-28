@@ -1,6 +1,6 @@
 namespace boris
 
-const COMPILER_ID: str = "boris/2026.12.3"
+const COMPILER_ID: str = boris.core.COMPILER_ID
 const IR_FILES: [str; 4] = ["manifest.json", "graph.json", "build-report.json", "completion.json"]
 const USAGE: str = """
 usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
@@ -78,12 +78,13 @@ struct CliConfig {
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
-    if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "--version" { return true }
+    if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
+        if word.starts_with("--jobs") || word.starts_with("-j") || word.starts_with("-V") || word.starts_with("--version") || word.starts_with("--build-info") { return true }
         if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
-            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") || word == "--jobs" ||
+            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") ||
             word.starts_with("--input=") || word.starts_with("--out=") ||
-            word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
+            word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--fail-on-") {
             return true
         }
     }
@@ -102,7 +103,38 @@ fn oracle_usage_error(message: str) -> u8 needs { std.sys.Stdio } {
     2
 }
 
-fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
+enum CliAction {
+    Run(CliConfig)
+    Help
+    Version
+    BuildInfo
+}
+
+// No revision is injected into this Blood build. Never infer it from the
+// runtime working directory, which belongs to the site being compiled.
+fn print_build_info() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${COMPILER_ID}\", \"vcsRevision\": \"\"}\n")?
+}
+
+// The pinned CLI reports the first argument outside its skip list, even
+// when a later option failed or the argument was consumed as a value.
+fn diagnostic_arg(args: Vec<str>) -> str {
+    for word in args.view_of() {
+        match word {
+            "--help" | "-h" | "--version" | "-V" | "--build-info" |
+            "--quiet" | "--timings" | "--rag" | "--no-rag" | "--html" | "--textile" |
+            "--cooklang" | "--key-stdin" | "--incremental" | "--watch" |
+            "--fail-on-unreferenced" | "--fail-on-unlinked" | "--fail-on-flat-graph" |
+            "--fail-on-zero-includes" | "--fail-on-zero-relations" | "--fail-on-draft" |
+            "--fail-on-stale" | "--context" | "--bundles-only" | "--complete" |
+            "--llms" | "--rss" | "--sitemap" | "--allow-markdown-links" | "--static-dir" => continue,
+            _ => return word.clone(),
+        }
+    }
+    ""
+}
+
+fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
     if !args.is_empty() && (args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "bloodmark" || args[0] == "recipe-scale") {
@@ -117,6 +149,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         start += 1
     }
     if command == "bloodmark" {
+        if args.contains("--help") || args.contains("-h") { return .Some(.Help) }
         if start >= args.len() {
             oracle_usage_error("missing bloodmark subcommand (available: inspect, syntax, build)")
             return .None
@@ -151,9 +184,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 }
             }
             if !seen_in || !seen_out { oracle_usage_error("missing value for bloodmark"); return .None }
-            return .Some(CliConfig {
+            return .Some(.Run(CliConfig {
                 command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: [], bloodmark_input: b_in, bloodmark_out: b_out,
-            })
+            }))
         }
         // inspect / syntax: support optional --input DIR and explicit argv list (mutually exclusive)
         let b_in: str = ""
@@ -184,9 +217,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             if bargs.is_empty() && !seen_in { oracle_usage_error("missing value for bloodmark"); } else { oracle_usage_error("unexpected argument: bloodmark (try --help)"); }
             return .None
         }
-        return .Some(CliConfig {
+        return .Some(.Run(CliConfig {
             command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: bargs, bloodmark_input: b_in, bloodmark_out: "",
-        })
+        }))
     }
 
     let input_format: boris.core.InputFormat = .Markdown
@@ -244,14 +277,18 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let proof_max_warnings: Option<i64> = .None
     let proof_block_code: Option<str> = .None
 
-    let blame: str = if start == 0 { "" } else { args[0].clone() }
+    let blame = diagnostic_arg(args)
+    let projection_flags: Vec<str> = []
+    let scan = !args.is_empty() && args[0] == "scan"
+    if scan { start = 1 }
     loop (i: u64 = start) {
         if i >= args.len() { break }
         let word: str = args[i].clone()
-        if blame.is_empty() && word != "--watch" && word != "--watch-json" && word != "--serve" && word != "--cooklang" && word != "--textile" && word != "--quiet" &&
-            word != "--no-rag" && word != "--html" && word != "--incremental" && word != "--static-dir" {
-            blame = word.clone()
-        }
+        // Only unconsumed tokens can short-circuit. Later errors and mode
+        // conflicts do not override an earlier query.
+        if word == "--help" || word == "-h" { return .Some(.Help) }
+        if word == "--version" || word == "-V" { return .Some(.Version) }
+        if word == "--build-info" { return .Some(.BuildInfo) }
         if word == "--watch" || word == "--watch-json" || word == "--serve" {
             if (word == "--watch" && watch) || (word == "--watch-json" && watch_json) || (word == "--serve" && serve) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
@@ -263,13 +300,37 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             continue(i + 1)
         }
         let flag = word.split("=")[0]
-        if watch_requested && (flag == "--rag" || flag == "--rag-dir" || flag == "--context" || flag == "--context-dir" || flag == "--format" || flag == "--rss") {
+        if flag == "-j" || flag == "--jobs" {
+            match parse_jobs(args, i, blame, jobs_set) {
+                .Some(n) => jobs = n,
+                .None => return .None,
+            }
+            jobs_set = true
+            continue(if word == flag { i + 2 } else { i + 1 })
+        }
+        // Recognize projection selectors for query precedence and job
+        // conflicts without ever dispatching an unsupported projection.
+        if (command == "ir" || command == "build") && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir") {
+            if projection_flags.contains(flag) {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            projection_flags.push(flag.clone())
+            if word == "--rag" || word == "--context" { continue(i + 1) }
+            if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            if (word == flag && args[i + 1].is_empty()) || word.len() == flag.len() + 1 {
+                oracle_usage_error("empty value for ${blame}")
+                return .None
+            }
+            continue(if word == flag { i + 2 } else { i + 1 })
+        }
+        if watch_requested && (flag == "--format" || flag == "--rss") {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
         if flag == "--port" || (watch_requested && flag == "--theme") ||
             ((watch_requested || command == "validate") && flag == "--report") ||
-            ((command == "build" || command == "validate") && flag == "--target") {
+            ((command == "ir" || command == "build" || command == "validate") && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
             let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
@@ -286,15 +347,14 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             } else {
                 let eq = try { value.find("=")? } catch {
                     std.NotFound { .. } => {
-                        oracle_usage_error("invalid value for --target")
+                        oracle_usage_error("invalid value for ${blame}")
                         return .None
                     }
                 }
                 let name = value[0..eq].clone()
                 let dir = value[eq + 1..value.len()].clone()
                 if name.is_empty() || dir.is_empty() || !valid_watch_target_name(name) {
-                    if watch { oracle_usage_error("invalid value for ${blame}") }
-                    else { oracle_usage_error("invalid value for --target") }
+                    oracle_usage_error("invalid value for ${blame}")
                     return .None
                 }
                 for previous in targets.view_of() {
@@ -328,7 +388,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             }
         }
         if command == "graph" {
-            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
+            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -378,7 +438,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 oracle_usage_error("impact conflicts with ${impact_conflict} (try --help)")
                 return .None
             }
-            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
+            if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -429,7 +489,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 oracle_usage_error("check conflicts with ${check_conflict} (try --help)")
                 return .None
             }
-            if word == "--jobs" || word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--jobs=") || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") {
+            if word == "--incremental" || word == "--no-rag" || word == "--out" || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--out=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") {
                 oracle_usage_error("conflicting options (try --help)")
                 return .None
             }
@@ -554,15 +614,14 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             let plan_is_profile: bool = word == "--profile" || word.starts_with("--profile=")
             let plan_is_input: bool = word == "--input" || word.starts_with("--input=")
             let plan_is_html_dir: bool = word == "--html-dir" || word.starts_with("--html-dir=")
-            let plan_is_jobs: bool = word == "--jobs" || word.starts_with("--jobs=")
-            if plan_is_profile || plan_is_input || plan_is_html_dir || plan_is_jobs {
-                let plan_seen: bool = if plan_is_profile { plan_profile_set } else if plan_is_input { plan_input_override.is_some() } else if plan_is_html_dir { plan_html_dir_override.is_some() } else { jobs != 1 }
+            if plan_is_profile || plan_is_input || plan_is_html_dir {
+                let plan_seen: bool = if plan_is_profile { plan_profile_set } else if plan_is_input { plan_input_override.is_some() } else { plan_html_dir_override.is_some() }
                 if plan_seen { oracle_usage_error("duplicate option: plan"); return .None }
-                let plan_value: str = if word == "--profile" || word == "--input" || word == "--html-dir" || word == "--jobs" {
+                let plan_value: str = if word == "--profile" || word == "--input" || word == "--html-dir" {
                     if i + 1 >= args.len() { oracle_usage_error("missing value for plan"); return .None }
                     args[i + 1].clone()
-                } else if plan_is_profile { word[10..word.len()].clone() } else if plan_is_input { word[8..word.len()].clone() } else if plan_is_html_dir { word[11..word.len()].clone() } else { word[7..word.len()].clone() }
-                let plan_step: u64 = if word == "--profile" || word == "--input" || word == "--html-dir" || word == "--jobs" { 2 } else { 1 }
+                } else if plan_is_profile { word[10..word.len()].clone() } else if plan_is_input { word[8..word.len()].clone() } else { word[11..word.len()].clone() }
+                let plan_step: u64 = if word == "--profile" || word == "--input" || word == "--html-dir" { 2 } else { 1 }
                 if plan_value.is_empty() { oracle_usage_error("empty value for plan"); return .None }
                 if plan_is_profile {
                     plan_profile = plan_value
@@ -570,17 +629,9 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 } else if plan_is_input {
                     input = plan_value.clone()
                     plan_input_override = .Some(plan_value)
-                } else if plan_is_html_dir {
+                } else {
                     html_dir = plan_value.clone()
                     plan_html_dir_override = .Some(plan_value)
-                } else {
-                    match parse_job_count(plan_value.clone()) {
-                        .Some(v) => {
-                            if v < 1 || v > 64 { oracle_usage_error("invalid value for plan"); return .None }
-                            jobs = v
-                        }
-                        .None => { oracle_usage_error("invalid value for plan"); return .None },
-                    }
                 }
                 continue(i + plan_step)
             }
@@ -592,7 +643,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             return .None
         }
         if command == "proof" {
-            let proof_conflict: str = if word == "--dist" || word.starts_with("--dist=") { "--dist" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--input" || word.starts_with("--input=") { "--input" } else if word == "--jobs" || word.starts_with("--jobs=") { "--jobs" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--html" { "--html" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { "--rag" } else if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") { "--context" } else if word == "--incremental" { "--incremental" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "" }
+            let proof_conflict: str = if word == "--dist" || word.starts_with("--dist=") { "--dist" } else if word == "--format" || word.starts_with("--format=") { "--format" } else if word == "--out" || word.starts_with("--out=") { "--out" } else if word == "--input" || word.starts_with("--input=") { "--input" } else if word == "--target" || word.starts_with("--target=") { "--target" } else if word == "--html" { "--html" } else if word == "--html-layout" || word.starts_with("--html-layout=") { "--html-layout" } else if word == "--static-dir" || word.starts_with("--static-dir=") { "--static-dir" } else if word == "--sitemap" || word.starts_with("--sitemap-path=") { "--sitemap" } else if word == "--llms" || word.starts_with("--llms-path=") { "--llms" } else if word == "--rss" || word.starts_with("--rss-path=") { "--rss" } else if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { "--rag" } else if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") { "--context" } else if word == "--incremental" { "--incremental" } else if word == "--no-rag" { "--no-rag" } else if word == "--as-of" || word.starts_with("--as-of=") { "--as-of" } else if word == "--max-age-days" || word.starts_with("--max-age-days=") { "--max-age-days" } else if word == "--fail-on-unreferenced" || word == "--fail-on-unlinked" || word == "--fail-on-flat-graph" || word == "--fail-on-zero-includes" || word == "--fail-on-zero-relations" || word == "--fail-on-draft" || word == "--fail-on-stale" { word.clone() } else { "" }
             if !proof_conflict.is_empty() {
                 oracle_usage_error("proof verify conflicts with ${proof_conflict} (try --help)")
                 return .None
@@ -652,6 +703,11 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             plan_profile_set = true
             continue(i + if word == "--profile" { 2 } else { 1 })
         }
+        if (word == "--html" && explicit_html) || (word == "--no-rag" && no_rag) ||
+            (word == "--incremental" && incremental) || (word == "--quiet" && quiet) {
+            oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+            return .None
+        }
         if word == "--html" {
             explicit_html = true
             continue(i + 1)
@@ -677,35 +733,24 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             }
             continue(if separate { i + 2 } else { i + 1 })
         }
-        if word == "--html-dir" {
-            if i + 1 >= args.len() { usage_error("--html-dir requires a directory"); return .None }
-            html_dir = args[i + 1].clone()
-            html_dir_set = true
-            continue(i + 2)
-        }
-        if word.starts_with("--html-dir=") {
-            html_dir = word[11..word.len()].clone()
-            html_dir_set = true
-            continue(i + 1)
-        }
-        if word == "--html-layout" {
-            if i + 1 >= args.len() {
-                if watch_requested { oracle_usage_error("missing value for ${blame}") }
-                else { usage_error("--html-layout requires a file") }
+        if flag == "--html-dir" || flag == "--html-layout" {
+            let dir = flag == "--html-dir"
+            if (dir && html_dir_set) || (!dir && html_layout_set) {
+                oracle_usage_error("duplicate option: ${blame}")
                 return .None
             }
-            html_layout = args[i + 1].clone()
-            html_layout_set = true
-            continue(i + 2)
-        }
-        if word.starts_with("--html-layout=") {
-            html_layout = word[14..word.len()].clone()
-            html_layout_set = true
-            if watch_requested && html_layout.is_empty() {
-                oracle_usage_error("empty value for ${blame}")
-                return .None
+            let separate = word == flag
+            if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+            if dir {
+                html_dir = value
+                html_dir_set = true
+            } else {
+                html_layout = value
+                html_layout_set = true
             }
-            continue(i + 1)
+            continue(if separate { i + 2 } else { i + 1 })
         }
         if word == "--static-dir" {
             if i + 1 >= args.len() { usage_error("--static-dir requires a directory"); return .None }
@@ -720,26 +765,6 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if word == "--quiet" {
             quiet = true
-            continue(i + 1)
-        }
-        if word == "--jobs" {
-            jobs_set = true
-            if i + 1 >= args.len() { usage_error("--jobs requires a count"); return .None }
-            match parse_job_count(args[i + 1]) {
-                .Some(v) => jobs = v,
-                .None => { usage_error("--jobs requires a numeric count"); return .None },
-            }
-            if jobs == 0 { usage_error("--jobs requires a count >= 1"); return .None }
-            continue(i + 2)
-        }
-        if word.starts_with("--jobs=") {
-            jobs_set = true
-            let raw: str = word[7..word.len()].clone()
-            match parse_job_count(raw) {
-                .Some(v) => jobs = v,
-                .None => { usage_error("--jobs requires a numeric count"); return .None },
-            }
-            if jobs == 0 { usage_error("--jobs requires a count >= 1"); return .None }
             continue(i + 1)
         }
         if word == "--incremental" {
@@ -782,11 +807,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             policy.fail_on_stale = true
             continue(i + 1)
         }
-        if watch_requested {
-            oracle_usage_error(if word.starts_with("-") { "unknown option: ${blame} (try --help)" } else { "unexpected argument: ${blame} (try --help)" })
-            return .None
-        }
-        usage_error("unknown argument: ${word}")
+        oracle_usage_error(if word.starts_with("-") { "unknown option: ${blame} (try --help)" } else { "unexpected argument: ${blame} (try --help)" })
         return .None
     }
 
@@ -798,6 +819,22 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if !scale_args.input.is_empty() { input = scale_args.input }
         quiet = scale_args.quiet
+    }
+    if jobs_set {
+        if command == "proof" {
+            oracle_usage_error("proof verify conflicts with --jobs (try --help)")
+            return .None
+        }
+        if scan || !projection_flags.is_empty() || command == "validate" || command == "check" || command == "graph" || command == "recipe-scale" ||
+            (command == "impact" && impact_target_set) || out_set || no_rag {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+    }
+    if scan || !projection_flags.is_empty() {
+        if watch { oracle_usage_error("conflicting options (try --help)") }
+        else { usage_error(if scan { "unsupported command: scan" } else { "unsupported projection" }) }
+        return .None
     }
     if command == "proof" && input_format != .Markdown {
         oracle_usage_error("proof verify conflicts with --textile (try --help)")
@@ -812,7 +849,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
-        (watch && command == "validate" && (html_dir_set || !target_dir.is_empty() || serve || port.is_some() || jobs_set || incremental)) ||
+        (watch && command == "validate" && (html_dir_set || !target_dir.is_empty() || serve || port.is_some() || incremental)) ||
         (command != "validate" && !report.is_empty()) {
         oracle_usage_error("conflicting options (try --help)")
         return .None
@@ -930,7 +967,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         return .None
     }
 
-    .Some(CliConfig {
+    .Some(.Run(CliConfig {
         command: command,
         input_format: input_format,
         scale: scale,
@@ -969,7 +1006,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         bloodmark_args: [],
         bloodmark_input: "",
         bloodmark_out: "",
-    })
+    }))
 }
 
 
@@ -986,14 +1023,33 @@ fn parse_nonneg_i64(s: str) -> Option<i64> {
     .Some(out)
 }
 
+fn parse_jobs(args: Vec<str>, i: u64, blame: str, seen: bool) -> Option<u64> needs { std.sys.Stdio } {
+    if seen { oracle_usage_error("duplicate option: ${blame}"); return .None }
+    let word = args[i]
+    let separate = word == "--jobs" || word == "-j"
+    if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+    let raw = if separate { args[i + 1].clone() } else if word.starts_with("-j=") { word[3..word.len()].clone() } else { word[7..word.len()].clone() }
+    if raw.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+    if parse_job_count(raw) is .Some(n) { return .Some(n) }
+    oracle_usage_error("invalid value for ${blame}")
+    .None
+}
+
+// Zig's decimal parseInt accepts a leading plus and separators between digits.
 fn parse_job_count(s: str) -> Option<u64> {
     let bytes: [u8] = s
-    if bytes.len == 0 { return .None }
     let out: u64 = 0
-    for b in bytes {
+    let start: u64 = if s.starts_with("+") { 1 } else { 0 }
+    let i = start
+    while i < bytes.len() {
+        let b = bytes[i]
+        i += 1
+        if b == 95 && i > start + 1 && i < bytes.len() { continue }
         if b < 48 || b > 57 { return .None }
         out = out * 10 + (b - 48).to_u64()
+        if out > 64 { return .None }
     }
+    if out == 0 { return .None }
     .Some(out)
 }
 
@@ -2507,16 +2563,11 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
 }
 
 fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
-    if args.contains("--help") || args.contains("-h") {
-        std.sys.Stdio.eprintln(ORACLE_HELP)
-        return 0
-    }
-    if args.len() == 1 && args[0] == "--version" {
-        std.sys.Stdio.write_out("${COMPILER_ID}\n")?
-        return 0
-    }
-    let config: CliConfig = match parse_compiler_args(args) {
-        .Some(config) => config
+    let config: CliConfig = match parse_cli_action(args) {
+        .Some(.Help) => { std.sys.Stdio.eprintln(ORACLE_HELP); return 0 }
+        .Some(.Version) => { std.sys.Stdio.write_out("${COMPILER_ID}\n")?; return 0 }
+        .Some(.BuildInfo) => { print_build_info()?; return 0 }
+        .Some(.Run(config)) => config
         .None => return 2
     }
     if !config.plan_profile.is_empty() { return run_profile(config)? }
