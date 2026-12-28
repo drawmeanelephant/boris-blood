@@ -489,7 +489,7 @@ fn find_by_id(pages: Vec<boris.core.Page>, id: str) -> Option<u64> {
     .None
 }
 
-pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
+fn relations_views(pages: Vec<boris.core.Page>, current: u64) -> Vec<RelView> {
     let views: Vec<RelView> = []
     for r in pages[current].relations.view_of() {
         match find_by_id(pages, r.target) {
@@ -502,10 +502,14 @@ pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: st
         if c1 is .Less || c1 is .Greater { return c1 }
         boris.core.cmp_str(pages[a.target].id, pages[b.target].id)
     })
-    render_view_list(pages, views, cur_route, false, strict)
+    views
 }
 
-pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
+pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
+    render_view_list(pages, relations_views(pages, current), cur_route, false, strict)
+}
+
+fn backlinks_views(pages: Vec<boris.core.Page>, current: u64) -> Vec<RelView> {
     let views: Vec<RelView> = []
     let current_id: str = pages[current].id.clone()
     for si in 0..pages.len() {
@@ -520,7 +524,11 @@ pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: st
         if c1 is .Less || c1 is .Greater { return c1 }
         boris.core.cmp_str(a.kind, b.kind)
     })
-    render_view_list(pages, views, cur_route, true, strict)
+    views
+}
+
+pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
+    render_view_list(pages, backlinks_views(pages, current), cur_route, true, strict)
 }
 
 pub fn build_slot_values(pages: Vec<boris.core.Page>, current: u64, body_html: str, footer: str, plan: LayoutPlan, strict: bool) -> SlotValues {

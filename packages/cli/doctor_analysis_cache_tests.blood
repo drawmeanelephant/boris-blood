@@ -37,7 +37,7 @@ test "Doctor cache deduplicates identical pages and skips malformed markup" {
     let pages: Vec<HtmlPage> = []
     for route in ["a.html", "b.html", "c.html"] {
         let html = if route == "c.html" { "<p id='" } else { "<p>Hello</p>" }
-        pages.push(HtmlPage { source_path: "", route: route.clone(), html: html, body_html: "", draft: true })
+        pages.push(HtmlPage { source_path: "", route: route.clone(), html: html, draft: true })
     }
     let records = build_inventory(pages, [], [], [], "")
     let checks = check_pages(pages, records)
@@ -47,4 +47,29 @@ test "Doctor cache deduplicates identical pages and skips malformed markup" {
     assert std.bytes.load_u32_le(data, count) == 1
     assert data[count + 68] == 10
     assert std.bytes.load_u64_le(data, 8) == doctor_checksum(data[16..data.len()])
+}
+
+test "Doctor restores shared HTML analysis with route-specific fallback titles and rejects damaged data" {
+    let html = "<main data-boris-search-root><h2 id='one'>One</h2><a href='#one'>Go</a></main>"
+    let page = HtmlPage { source_path: "a.md", route: "a.html", html: html.clone(), draft: false }
+    let pages: Vec<HtmlPage> = [page]
+    let records = build_inventory(pages, [], [], [], "")
+    let scans = check_pages(pages, records).pages
+    let bytes = doctor_cache(pages, scans, records, []) ?? std.bytes.Bytes.new()
+    let data = bytes.view_of()
+    let entries = decode_doctor(data) ?? Map.new<str, DoctorAnalysis>()
+    assert restore_doctor(entries, "a.html", "changed").is_none()
+    if restore_doctor(entries, "b.html", html) is .Some(entry) {
+        assert entry.scan.route == "b.html" && entry.scan.has_id("one")
+        assert entry.scan.references[0].target == "#one"
+        if entry.document is .Some(doc) {
+            assert doc.path == "b.html" && doc.title == "b.html"
+            assert doc.sections[0].heading == "One"
+        } else { assert false }
+    } else { assert false }
+    for n in 0..data.len() { assert decode_doctor(data[0..n]).is_none() }
+    bytes.push_byte(0)
+    let sum = doctor_checksum(bytes.view_range(16, bytes.len()))
+    bytes.put_u64_le(8, sum)
+    assert decode_doctor(bytes.view_of()).is_none()
 }

@@ -1,0 +1,133 @@
+namespace boris
+
+struct DoctorAnalysis {
+    scan: ScannedPage
+    document: Option<SearchDocument>
+}
+
+struct DoctorReader {
+    at: u64 = 0
+}
+
+fn DoctorReader.byte(mut r: DoctorReader, data: [u8]) -> Option<u8> {
+    if r.at >= data.len() { return .None }
+    r.at += 1
+    .Some(data[r.at - 1])
+}
+
+fn DoctorReader.small(mut r: DoctorReader, data: [u8]) -> Option<u64> {
+    if data.len() - r.at < 4 { return .None }
+    r.at += 4
+    .Some(std.bytes.load_u32_le(data, r.at - 4).to_u64())
+}
+
+fn DoctorReader.large(mut r: DoctorReader, data: [u8]) -> Option<u64> {
+    if data.len() - r.at < 8 { return .None }
+    r.at += 8
+    .Some(std.bytes.load_u64_le(data, r.at - 8))
+}
+
+fn DoctorReader.text(mut r: DoctorReader, data: [u8], size: u64) -> Option<str> {
+    if size > data.len() - r.at { return .None }
+    let start = r.at
+    r.at += size
+    try { .Some(std.text.from_utf8(data[start..r.at].to_vec())?) } catch { std.Malformed { .. } => .None }
+}
+
+fn DoctorReader.string(mut r: DoctorReader, data: [u8]) -> Option<str> {
+    let size = r.small(data)?
+    r.text(data, size)
+}
+
+fn DoctorReader.location(mut r: DoctorReader, data: [u8]) -> Option<(u64, u64, u64, str)> {
+    let offset = r.large(data)?
+    let line = r.small(data)?
+    let col = r.small(data)?
+    let owner = match r.byte(data)? {
+        0 => "content", 1 => "theme", 2 => "publication", 3 => "configuration", 4 => "unknown",
+        _ => return .None,
+    }
+    if line == 0 || col == 0 { return .None }
+    .Some((offset, line, col, owner))
+}
+
+fn DoctorReader.entry(mut r: DoctorReader, data: [u8]) -> Option<DoctorAnalysis> {
+    let flags = r.byte(data)?
+    if flags != 2 && flags != 3 && flags != 4 && flags != 5 && flags != 10 && flags != 11 { return .None }
+    let scan = ScannedPage { route: "", valid: true, root: .None, ids: [], references: [] }
+    if flags % 2 == 1 {
+        let start = r.large(data)?
+        let end = r.large(data)?
+        if start > end { return .None }
+        scan.root = .Some((start, end))
+    }
+    let ids = r.small(data)?
+    for _ in 0..ids {
+        let value = r.string(data)?
+        let (offset, line, col, owner) = r.location(data)?
+        scan.ids.push(PageId { value: value, offset: offset, line: line, col: col, owner: owner })
+    }
+    let refs = r.small(data)?
+    for _ in 0..refs {
+        let target = r.string(data)?
+        let attribute = r.string(data)?
+        let (offset, line, col, owner) = r.location(data)?
+        scan.references.push(PageReference { target: target, attribute: attribute, offset: offset,
+            line: line, col: col, owner: owner })
+    }
+    if flags == 4 || flags == 5 { return .Some(DoctorAnalysis { scan: scan, document: .None }) }
+    let title = r.string(data)?
+    let count = r.small(data)?
+    let sections: Vec<SearchSection> = []
+    for _ in 0..count {
+        let level = r.byte(data)?
+        if level > 6 { return .None }
+        sections.push(SearchSection { level: level.to_u64(), heading: r.string(data)?,
+            fragment: r.string(data)?, text: r.string(data)?, code: r.string(data)? })
+    }
+    let doc = SearchDocument { path: "", title_is_path: flags >= 10, title: title, sections: sections }
+    .Some(DoctorAnalysis { scan: scan, document: .Some(doc) })
+}
+
+fn decode_doctor(data: [u8]) -> Option<Map<str, DoctorAnalysis>> {
+    if data.len() <= 32 || data.len() > DOCTOR_LIMIT { return .None }
+    let r = DoctorReader {}
+    if r.text(data, 8)? != "BORISDA1" || r.large(data)? != doctor_checksum(data[16..data.len()]) { return .None }
+    if r.string(data)? != COMPILER_ID { return .None }
+    let count = r.small(data)?
+    let entries = Map.new<str, DoctorAnalysis>()
+    for _ in 0..count {
+        let digest = r.text(data, 64)?
+        if entries.lookup(digest).is_some() { return .None }
+        entries.insert(digest, r.entry(data)?)
+    }
+    if r.at != data.len() { return .None }
+    .Some(entries)
+}
+
+fn read_doctor(config: CliConfig) -> Option<Map<str, DoctorAnalysis>> needs { std.sys.Fs } {
+    if !config.incremental || config.refresh_evidence || !valid_watch_target_name(config.target) { return .None }
+    let path = regular_output(config.html_dir, ".boris-cache/doctor-analysis/${config.target}.bin")?
+    try {
+        if std.sys.Fs.lstat(path)?.len > DOCTOR_LIMIT { return .None }
+        let data = std.sys.Fs.read(path)?
+        decode_doctor(data.view_of())
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+// Entries are keyed by HTML bytes. A single entry can serve multiple routes.
+fn restore_doctor(entries: Map<str, DoctorAnalysis>, route: str, html: str) -> Option<DoctorAnalysis> {
+    if entries.is_empty() { return .None }
+    let entry = entries.lookup(sha256_hex(html))?.clone()
+    if entry.scan.root is .Some((_, end)) && end > html.len() { return .None }
+    for id in entry.scan.ids.view_of() { if id.offset >= html.len() { return .None } }
+    for ref in entry.scan.references.view_of() { if ref.offset >= html.len() { return .None } }
+    entry.scan.route = route.clone()
+    if entry.document is .Some(doc) {
+        let restored = doc.clone()
+        restored.path = route.clone()
+        if restored.title_is_path { restored.title = route.clone() }
+        entry.document = .Some(restored)
+    }
+    .Some(entry)
+}

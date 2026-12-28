@@ -1,5 +1,7 @@
 namespace boris
 
+const DOCTOR_LIMIT: u64 = 128 * 1024 * 1024
+
 fn doctor_string(mut out: std.bytes.Bytes, value: str) {
     out.push_u32_le(value.len().to_u32())
     out.push_str(value)
@@ -84,13 +86,17 @@ fn doctor_cache(pages: Vec<HtmlPage>, scans: Vec<ScannedPage>, records: Vec<Arti
         // Doctor indexes drafts and pages omitted from the public search index too.
         let doc: Option<SearchDocument> = match indexed.lookup(route) {
             .Some(j) => .Some(documents[j].clone()),
-            .None => match index_document(route, pages[i].html) {
-                .Ok(found) => .Some(found),
-                .Err(_) => .None,
+            .None => if pages[i].analysis is .Some(entry) {
+                entry.document.clone()
+            } else {
+                match index_document(route, pages[i].html) {
+                    .Ok(found) => .Some(found),
+                    .Err(_) => .None,
+                }
             },
         }
         doctor_entry(mut out, scans[i], doc)
-        if out.len() > 128 * 1024 * 1024 { return .None }
+        if out.len() > DOCTOR_LIMIT { return .None }
     }
     let checksum = doctor_checksum(out.view_range(16, out.len()))
     out.put_u64_le(8, checksum)

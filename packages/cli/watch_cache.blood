@@ -4,7 +4,7 @@ namespace boris
 // Only the matching published proof inventory can identify stale static files.
 const WATCH_CACHE: str = ".boris-cache/blood-watch-v1.json"
 
-fn watch_read_output(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
+fn regular_output(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
     try {
         let path = root.clone()
         for part in rel.split("/") {
@@ -12,6 +12,13 @@ fn watch_read_output(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
             path = std.path.join(path, part)
         }
         if !(std.sys.Fs.lstat(path)?.kind is .File) { return .None }
+        .Some(path)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+fn watch_read_output(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let path = regular_output(root, rel)?
+    try {
         .Some(std.sys.Fs.read_text(path)?)
     } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
 }
