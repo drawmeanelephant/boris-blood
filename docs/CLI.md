@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
 The [reviewed matrix](cli-matrix.md) records **117 matches and 0 gaps** on
-macOS arm64, Blood 0.0.25 at revision `2793fbd`, against [the pinned Zig export](ORACLE.md).
+macOS arm64, Blood 0.0.25 at revision `07f9cd0`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -64,10 +64,27 @@ U+2028 and U+2029 while preserving ordinary punctuation.
 
 ## Target profiles
 
-Use `--target-profile default=xhtml` for one target or assign `html` and
-`xhtml` to named targets separately. The profile suite compares footnote
-markup, raw HTML refusals, and incremental switches from HTML to XHTML and
-back. HTML4 Strict still requires its own serializer and document checks.
+Use `--target-profile default=xhtml` for one XHTML target. To build an
+HTML 4.01 Strict site, select a compatible layout and the Strict profile.
+
+```sh
+boris build --theme themes/html4-strict --target-profile default=html4-strict
+boris validate --theme themes/html4-strict --target-profile default=html4-strict
+```
+
+In a publication profile, set `"html_profile": "html4_strict"` on the target.
+With head metadata enabled, Strict omits optional OpenGraph and article
+properties and emits `WHEADOGP`. Requiring OpenGraph produces `EHEAD`.
+
+The compiler checks the assembled page, including the selected layout and
+generated slots, against Boris’s conservative Strict subset. An
+`EHTML4STRICT` refusal identifies the page and layout. Document errors
+include the line and byte column in the assembled HTML. Strict builds
+also check the generated proof page before publication.
+
+The 111 profile comparisons cover HTML, XHTML and Strict, including body
+refusals, layout errors, proof files, head metadata, and incremental switches
+between HTML and XHTML.
 
 ```sh
 python3 -B tests/target_profile_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
