@@ -190,6 +190,11 @@ jobs:
         run: |
           set -o pipefail
           python3 -B tests/publication_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/publication.txt"
+      - name: Offline llms.txt export parity
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/llms_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/llms.txt"
       - name: Full parity (required)
         shell: bash
         run: |

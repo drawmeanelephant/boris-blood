@@ -15,7 +15,8 @@ fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Std
             std.sys.Stdio.eprintln("error: invalid RSS configuration: AbsolutePath")
             return 2
         }
-        std.sys.Stdio.eprintln("error: I/O or system failure: AbsoluteContentRoot")
+        let error_name = if config.command == "llms" { "AbsolutePath" } else { "AbsoluteContentRoot" }
+        std.sys.Stdio.eprintln("error: I/O or system failure: ${error_name}")
         return 3
     }
     let cwd = std.sys.Fs.resolve(".")?
@@ -23,7 +24,7 @@ fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Std
     let out = std.path.normalize(config.out_dir)
     let kind = config.command
     let paths: Vec<str> = [out.clone(), "${out}.boris-stage"]
-    if kind != "rss" {
+    if kind == "rag" || kind == "context" {
         paths.push("${out}.boris-${kind}-stage")
         paths.push("${out}.boris-${kind}-prev")
     }
@@ -32,7 +33,7 @@ fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Std
         let rel = std.path.relative(cwd, absolute)
         let problem = if rel == ".." || rel.starts_with("../") { "WorkspaceEscape" }
             else if rel.is_empty() || rel == "." || watch_overlap(lower_str(root), lower_str(rel)) { "TargetOutputCollision" }
-            else if target_path_linked(path) { "TargetOutputSymlink" }
+            else if target_path_linked(path) || (kind == "llms" && path == out && target_path_linked(config.out_dir)) { "TargetOutputSymlink" }
             else { "" }
         if !problem.is_empty() {
             std.sys.Stdio.eprintln("error: invalid target configuration: ${problem}")
