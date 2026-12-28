@@ -1,0 +1,383 @@
+/// `boris scan`: canonical source-model JSON on stdout (port of Zig
+/// src/source_model.zig over the shared compiled model).
+namespace boris
+
+struct ScanKey {
+    key: Option<str>
+    normalized: Option<str>
+    recognized: bool
+    status: str
+    line: u64
+    column: u64
+}
+
+struct ScanFm {
+    present: bool
+    complete: bool
+    keys: Vec<ScanKey>
+}
+
+struct ScanEdge {
+    edge_type: str
+    from_type: str
+    from_value: str
+    to_type: str
+    to_value: str
+    relation: Option<str>
+}
+
+fn scan_find_byte(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { std.NotFound { .. } => .None }
+}
+
+fn scan_trim_cr(line: str) -> str {
+    if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+}
+
+fn scan_recognized(key: str) -> Option<str> {
+    let keys: [str; 11] = ["id", "title", "parent", "status", "tags", "relations", "published_at", "summary", "servings", "serves", "yield"]
+    for known in keys {
+        if key == known {
+            if key == "serves" || key == "yield" { return .Some("servings") }
+            return .Some(key.clone())
+        }
+    }
+    .None
+}
+
+fn scan_fm_info(text: str) -> ScanFm {
+    let lines: Vec<str> = text.split("\n")
+    if lines.is_empty() || scan_trim_cr(lines[0].clone()).trim() != "---" {
+        return ScanFm { present: false, complete: true, keys: [] }
+    }
+    let keys: Vec<ScanKey> = []
+    let complete: bool = false
+    for i in 1..lines.len() {
+        let line: str = scan_trim_cr(lines[i].clone())
+        let trimmed: str = line.trim()
+        if trimmed == "---" || trimmed == "..." {
+            complete = true
+            break
+        }
+        if trimmed.is_empty() { continue }
+        if line.starts_with(" ") || line.starts_with("\t") || line.starts_with("- ") { continue }
+        match scan_find_byte(line.clone(), ":") {
+            .None => {
+                keys.push(ScanKey { key: .None, normalized: .None, recognized: false, status: "malformed", line: i + 1, column: 1 })
+            }
+            .Some(idx) => {
+                let key: str = line[0..idx].trim()
+                if key.is_empty() {
+                    keys.push(ScanKey { key: .None, normalized: .None, recognized: false, status: "malformed", line: i + 1, column: 1 })
+                } else {
+                    match scan_recognized(key.clone()) {
+                        .Some(normalized) => {
+                            keys.push(ScanKey { key: .Some(key), normalized: .Some(normalized), recognized: true, status: "accepted", line: i + 1, column: 1 })
+                        }
+                        .None => {
+                            keys.push(ScanKey { key: .Some(key), normalized: .None, recognized: false, status: "unknown", line: i + 1, column: 1 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ScanFm { present: true, complete: complete, keys: keys }
+}
+
+fn scan_input_family(path: str) -> str {
+    if path.ends_with(".mdx") { return "mdx" }
+    if path.ends_with(".md") { return "md" }
+    if path.ends_with(".textile") { return "textile" }
+    if path.ends_with(".cooklang") { return "cook" }
+    "md"
+}
+
+fn scan_path_id(path: str) -> str {
+    let bytes: [u8] = path
+    let slash: u64 = 0
+    let dot: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 47 { slash = i + 1 }
+        if bytes[i] == 46 { dot = i }
+        i = i + 1
+    }
+    if dot > slash { path[0..dot].clone() } else { path.clone() }
+}
+
+fn sj_indent(mut b: std.bytes.Bytes, level: u64) {
+    let i: u64 = 0
+    while i < level {
+        b.push_str("  ")
+        i = i + 1
+    }
+}
+
+fn sj_opt(mut b: std.bytes.Bytes, value: Option<str>) {
+    match value {
+        .Some(v) => boris.core.w_q(mut b, v),
+        .None => b.push_str("null"),
+    }
+}
+
+fn sj_str_array(mut b: std.bytes.Bytes, values: Vec<str>) {
+    b.push_str("[")
+    let first: bool = true
+    for v in values.view_of() {
+        if !first { b.push_str(", ") }
+        first = false
+        boris.core.w_q(mut b, v.clone())
+    }
+    b.push_str("]")
+}
+
+fn sj_relations(mut b: std.bytes.Bytes, relations: Vec<boris.core.Relation>) {
+    b.push_str("[")
+    let first: bool = true
+    for r in relations.view_of() {
+        if !first { b.push_str(", ") }
+        first = false
+        b.push_str("{\"kind\": ")
+        boris.core.w_q(mut b, r.kind.clone())
+        b.push_str(", \"target\": ")
+        boris.core.w_q(mut b, r.target.clone())
+        b.push_str("}")
+    }
+    b.push_str("]")
+}
+
+fn scan_cmp_endpoint(at: str, av: str, bt: str, bv: str) -> Ordering {
+    let c1: Ordering = boris.core.cmp_str(at, bt)
+    if c1 is .Less || c1 is .Greater { return c1 }
+    boris.core.cmp_str(av, bv)
+}
+
+fn scan_edge_less(a: ScanEdge, b: ScanEdge) -> bool {
+    let ct: Ordering = boris.core.cmp_str(a.edge_type, b.edge_type)
+    if ct is .Less { return true }
+    if ct is .Greater { return false }
+    let cf: Ordering = scan_cmp_endpoint(a.from_type, a.from_value, b.from_type, b.from_value)
+    if cf is .Less { return true }
+    if cf is .Greater { return false }
+    let cto: Ordering = scan_cmp_endpoint(a.to_type, a.to_value, b.to_type, b.to_value)
+    if cto is .Less { return true }
+    if cto is .Greater { return false }
+    boris.core.cmp_str(a.relation ?? "", b.relation ?? "") is .Less
+}
+
+fn scan_edge_eql(a: ScanEdge, b: ScanEdge) -> bool {
+    a.edge_type == b.edge_type && a.from_type == b.from_type && a.from_value == b.from_value &&
+        a.to_type == b.to_type && a.to_value == b.to_value && (a.relation ?? "") == (b.relation ?? "")
+}
+
+fn scan_input_format_name(format: boris.core.InputFormat) -> str {
+    match format {
+        .Markdown => "markdown",
+        .Textile => "textile",
+        .Cook => "cook",
+    }
+}
+
+pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inputs: Vec<boris.core.SourceInput>) -> str {
+    let sorted_pages: Vec<boris.core.Page> = compiled.pages.clone()
+    sorted_pages.sort_by(|x: boris.core.Page, y: boris.core.Page| boris.core.cmp_str(x.source_path, y.source_path))
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let edges: Vec<ScanEdge> = []
+    for page in sorted_pages.view_of() {
+        match page.parent.clone() {
+            .Some(parent) => {
+                edges.push(ScanEdge { edge_type: "parent", from_type: "page", from_value: page.id.clone(), to_type: "page", to_value: parent, relation: .None })
+            }
+            .None => {}
+        }
+        for relation in page.relations.view_of() {
+            edges.push(ScanEdge { edge_type: "semantic", from_type: "page", from_value: page.id.clone(), to_type: "page", to_value: relation.target.clone(), relation: .Some(relation.kind.clone()) })
+        }
+    }
+    for edge in compiled.edges.view_of() {
+        if edge.kind == "parent" { continue }
+        edges.push(ScanEdge { edge_type: edge.kind.clone(), from_type: edge.from.type_name.clone(), from_value: edge.from.value.clone(), to_type: edge.to.type_name.clone(), to_value: edge.to.value.clone(), relation: .None })
+    }
+    edges.sort_by(|x: ScanEdge, y: ScanEdge| -> Ordering {
+        if scan_edge_less(x.clone(), y.clone()) { .Less } else if scan_edge_less(y.clone(), x.clone()) { .Greater } else { .Equal }
+    })
+    let deduped: Vec<ScanEdge> = []
+    for edge in edges.view_of() {
+        let dup: bool = false
+        if !deduped.is_empty() {
+            if scan_edge_eql(deduped[deduped.len() - 1].clone(), edge.clone()) { dup = true }
+        }
+        if !dup { deduped.push(edge.clone()) }
+    }
+    let error_count: u64 = 0
+    for d in compiled.diagnostics.view_of() {
+        if !d.is_warning { error_count = error_count + 1 }
+    }
+    for d in compiled.warnings.view_of() {
+        if !d.is_warning { error_count = error_count + 1 }
+    }
+    let version: str = match scan_find_byte(boris.core.COMPILER_ID.clone(), "/") {
+        .Some(idx) => boris.core.COMPILER_ID[idx + 1..boris.core.COMPILER_ID.len()].clone(),
+        .None => boris.core.COMPILER_ID.clone(),
+    }
+    b.push_str("{\n")
+    sj_indent(mut b, 1); b.push_str("\"format\": "); boris.core.w_q(mut b, "boris-source-model"); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"schemaVersion\": "); boris.core.w_q(mut b, "1.0.0"); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"borisVersion\": "); boris.core.w_q(mut b, version.clone()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"compiler\": "); boris.core.w_q(mut b, boris.core.COMPILER_ID.clone()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"vcsRevision\": "); boris.core.w_q(mut b, ""); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"contentRoot\": "); boris.core.w_q(mut b, config.input.clone()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"inputFormat\": "); boris.core.w_q(mut b, scan_input_format_name(config.input_format)); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"ok\": "); b.push_str(if error_count == 0 { "true" } else { "false" }); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"graphFrozen\": true,\n")
+    sj_indent(mut b, 1); b.push_str("\"pageCount\": "); b.push_u64(compiled.pages.len()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"errorCount\": "); b.push_u64(error_count); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"pages\": [\n")
+    for pi in 0..sorted_pages.len() {
+        let page: boris.core.Page = sorted_pages[pi]
+        let text: str = {
+            let found: str = ""
+            for input in inputs.view_of() {
+                if input.path == page.source_path || input.path.ends_with("/${page.source_path}") {
+                    match input.text.clone() {
+                        .Some(t) => { found = t }
+                        .None => {}
+                    }
+                }
+            }
+            found
+        }
+        let fm: boris.core.Frontmatter = match boris.core.parse_frontmatter(page.source_path.clone(), text.clone()) {
+            .Ok(value) => value,
+            .Err(_) => boris.core.empty_frontmatter(text.clone()),
+        }
+        let info: ScanFm = scan_fm_info(text.clone())
+        sj_indent(mut b, 2); b.push_str("{\n")
+        sj_indent(mut b, 3); b.push_str("\"id\": "); boris.core.w_q(mut b, page.id.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"pathId\": "); boris.core.w_q(mut b, scan_path_id(page.source_path.clone())); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"idSource\": "); boris.core.w_q(mut b, if fm.id.is_some() { "frontmatter" } else { "path" }); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"sourcePath\": "); boris.core.w_q(mut b, page.source_path.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"inputFamily\": "); boris.core.w_q(mut b, scan_input_family(page.source_path.clone())); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"parent\": "); sj_opt(mut b, page.parent.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"frontmatter\": {\n")
+        sj_indent(mut b, 4); b.push_str("\"present\": "); b.push_str(if info.present { "true" } else { "false" }); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"complete\": "); b.push_str(if info.complete { "true" } else { "false" }); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"keys\": [\n")
+        for ki in 0..info.keys.len() {
+            let key: ScanKey = info.keys[ki]
+            sj_indent(mut b, 5); b.push_str("{\n")
+            sj_indent(mut b, 6); b.push_str("\"key\": "); sj_opt(mut b, key.key.clone()); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"normalizedKey\": "); sj_opt(mut b, key.normalized.clone()); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"recognized\": "); b.push_str(if key.recognized { "true" } else { "false" }); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"status\": "); boris.core.w_q(mut b, key.status.clone()); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"line\": "); b.push_u64(key.line); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"column\": "); b.push_u64(key.column); b.push_str("\n")
+            sj_indent(mut b, 5); b.push_str("}")
+            if ki + 1 < info.keys.len() { b.push_str(",") }
+            b.push_str("\n")
+        }
+        sj_indent(mut b, 4); b.push_str("],\n")
+        sj_indent(mut b, 4); b.push_str("\"normalized\": {\n")
+        sj_indent(mut b, 5); b.push_str("\"id\": "); sj_opt(mut b, fm.id.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"title\": "); sj_opt(mut b, fm.title.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"parent\": "); sj_opt(mut b, fm.parent.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"status\": ")
+        match fm.status.clone() {
+            .Some(s) => boris.core.w_q(mut b, boris.core.status_name(s)),
+            .None => b.push_str("null"),
+        }
+        b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"tags\": "); sj_str_array(mut b, fm.tags.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"published_at\": "); sj_opt(mut b, fm.published_at.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"summary\": "); sj_opt(mut b, fm.summary.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"servings\": ")
+        match fm.servings_raw.clone() {
+            .Some(raw) => {
+                b.push_str("{\"count\": ")
+                b.push_u64(fm.servings_count)
+                b.push_str(", \"authored\": ")
+                boris.core.w_q(mut b, raw)
+                b.push_str("}")
+            }
+            .None => b.push_str("null"),
+        }
+        b.push_str("\n")
+        sj_indent(mut b, 4); b.push_str("}\n")
+        sj_indent(mut b, 3); b.push_str("}\n")
+        sj_indent(mut b, 2); b.push_str("}")
+        if pi + 1 < sorted_pages.len() { b.push_str(",") }
+        b.push_str("\n")
+    }
+    sj_indent(mut b, 1); b.push_str("],\n")
+    sj_indent(mut b, 1); b.push_str("\"edges\": [\n")
+    for ei in 0..deduped.len() {
+        let edge: ScanEdge = deduped[ei]
+        sj_indent(mut b, 2); b.push_str("{\n")
+        sj_indent(mut b, 3); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.edge_type.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"from\": {\n")
+        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.from_type.clone()); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.from_value.clone()); b.push_str("\n")
+        sj_indent(mut b, 3); b.push_str("},\n")
+        sj_indent(mut b, 3); b.push_str("\"to\": {\n")
+        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.to_type.clone()); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.to_value.clone()); b.push_str("\n")
+        sj_indent(mut b, 3); b.push_str("},\n")
+        sj_indent(mut b, 3); b.push_str("\"relation\": "); sj_opt(mut b, edge.relation.clone()); b.push_str("\n")
+        sj_indent(mut b, 2); b.push_str("}")
+        if ei + 1 < deduped.len() { b.push_str(",") }
+        b.push_str("\n")
+    }
+    sj_indent(mut b, 1); b.push_str("],\n")
+    sj_indent(mut b, 1); b.push_str("\"diagnostics\": ")
+    let all_diags: Vec<boris.core.Diagnostic> = compiled.diagnostics.clone()
+    for d in compiled.warnings.view_of() { all_diags.push(d.clone()) }
+    if all_diags.is_empty() {
+        b.push_str("[]\n")
+    } else {
+        b.push_str("[\n")
+        for di in 0..all_diags.len() {
+            let d: boris.core.Diagnostic = all_diags[di]
+            sj_indent(mut b, 2); b.push_str("{\n")
+            sj_indent(mut b, 3); b.push_str("\"severity\": "); boris.core.w_q(mut b, if d.is_warning { "warning" } else { "error" }); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"code\": "); boris.core.w_q(mut b, d.code.clone()); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"message\": "); boris.core.w_q(mut b, d.message.clone()); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"remediation\": "); boris.core.w_q(mut b, d.hint.clone()); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"sourcePath\": ")
+            if d.path.is_empty() { b.push_str("null") } else { boris.core.w_q(mut b, d.path.clone()) }
+            b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"line\": ")
+            if d.line == 0 { b.push_str("null") } else { b.push_u64(d.line) }
+            b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"column\": ")
+            if d.col == 0 { b.push_str("null") } else { b.push_u64(d.col) }
+            b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"id\": "); sj_opt(mut b, d.page_id.clone()); b.push_str("\n")
+            sj_indent(mut b, 2); b.push_str("}")
+            if di + 1 < all_diags.len() { b.push_str(",") }
+            b.push_str("\n")
+        }
+        sj_indent(mut b, 1); b.push_str("]\n")
+    }
+    b.push_str("}\n")
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+fn run_scan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !content_root_readable(config.input) {
+        std.sys.Stdio.eprintln("error: EIO: content root \"${config.input}\" not found or not a directory [Create the content directory, pass --input=DIR, or run boris init for a starter site]")
+        return 3
+    }
+    let discovery: Discovery = discover_inputs(config.input)?
+    let compiled: boris.core.Compiled = if discovery.symlink_rejected {
+        symlink_failure(config.input)
+    } else {
+        boris.core.compile_with_format(discovery.inputs.clone(), config.input_format, true)
+    }
+    let text: str = render_source_model(config, compiled.clone(), discovery.inputs.clone())
+    std.sys.Stdio.write_out(text)?
+    let failed: bool = !compiled.diagnostics.is_empty()
+    if failed { 1 } else { 0 }
+}

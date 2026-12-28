@@ -46,7 +46,7 @@ fn w_esc(mut b: std.bytes.Bytes, s: str) {
     }
 }
 
-fn w_q(mut b: std.bytes.Bytes, s: str) {
+pub fn w_q(mut b: std.bytes.Bytes, s: str) {
     b.push_byte(34)
     w_esc(mut b, s)
     b.push_byte(34)
