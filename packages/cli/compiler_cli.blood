@@ -39,6 +39,7 @@ struct TargetSpec {
 struct CliConfig {
     xhtml: bool = false
     html4: bool = false
+    timings: bool = false
     command: str
     input_format: boris.core.InputFormat = .Markdown
     scale: Option<ScaleRequest> = .None
@@ -268,6 +269,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let jobs: u64 = 1
     let incremental: bool = false
     let refresh_evidence = false
+    let timings: bool = false
     let watch: bool = command == "watch"
     if watch { command = "build" }
     let serve: bool = false
@@ -357,6 +359,11 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
         if word == "--allow-markdown-links" {
             allow_markdown_links = true
+            continue(i + 1)
+        }
+        if word == "--timings" {
+            if timings { oracle_usage_error("duplicate option: ${blame}"); return .None }
+            timings = true
             continue(i + 1)
         }
         if scan && (word == "--format" || word.starts_with("--format=")) {
@@ -1217,7 +1224,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             refresh_evidence || plan_profile_set || !scope.is_empty() || split_size > 0 || !projection_flags.is_empty() ||
             !report.is_empty() || policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
             policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale ||
-            check_as_of_days.is_some() || check_max_age.is_some() {
+            check_as_of_days.is_some() || check_max_age.is_some() || timings {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
@@ -1411,6 +1418,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         html_layout: html_layout.clone(),
         xhtml: !targets.is_empty() && targets[0].xhtml,
         html4: !targets.is_empty() && targets[0].html4,
+        timings: timings,
         explicit_layout_selector: !theme.is_empty() || has_target_selectors,
         layout_rules: if targets.is_empty() { [] } else { targets[0].rules.clone() },
         static_dir: static_dir,
@@ -2315,6 +2323,7 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
         command: base.command.clone(),
         xhtml: t.xhtml,
         html4: t.html4,
+        timings: base.timings,
         input_format: base.input_format,
         scale: base.scale.clone(),
         input: base.input.clone(),
@@ -2357,7 +2366,9 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
     }
 }
 
-fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let tm_start: u64 = std.sys.Clock.now()
+    let tm_prev: u64 = tm_start
     if config.command == "build" {
         let output_file: bool = try { !(std.sys.Fs.lstat(config.html_dir)?.kind is .Dir) } catch { std.sys.IoError { .. } => false }
         if output_file {
@@ -2370,12 +2381,16 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         }
     }
     let discovery: Discovery = discover_inputs(config.input)?
+    let tm_scan: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     if discovery.symlink_rejected {
         stats.failure = "SymlinkRejected"
         std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
         return 3
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, false)
+    let tm_parse: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     if config.watch || !config.report.is_empty() { stats.diagnostics = boris.core.diagnostic_records(compiled) }
     print_html_warnings(compiled.warnings)
     if compiled.invalid_path.is_some() {
@@ -2410,6 +2425,8 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         .Ok(value) => value,
         .Err(code) => return code,
     }
+    let tm_deps: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     if config.sitemap is .Some(map) {
         let path = lower_str(map.path)
         if watch_overlap(path, "_boris/proof") { return sitemap_collision(config) }
@@ -2439,14 +2456,24 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         .Ok(rendered) => rendered,
         .Err(code) => return code,
     }
+    let tm_render: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
+    let tm_link: u64 = 0
+    let tm_search: u64 = 0
     if config.command == "validate" {
-        if !audit_links(config, preflight, pages, mut stats)? { return target_failure("LinkAuditFailed") }
+        tm_prev = std.sys.Clock.now()
+        let validate_ok: bool = audit_links(config, preflight, pages, mut stats)?
+        tm_link = std.sys.Clock.now() - tm_prev
+        if !validate_ok { return target_failure("LinkAuditFailed") }
         if !config.quiet && !config.watch && !config.multi_target {
             if config.plan_profile.is_empty() { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
             else {
                 std.sys.Stdio.eprintln("ok: validation passed for 1 target(s):")
                 report_html_target(config)
             }
+        }
+        if config.timings {
+            std.sys.Stdio.write_out(render_timings(tm_start, tm_scan, tm_parse, tm_deps, 0, tm_render, 0, tm_search, tm_link, 0, 0, 0, 0, 0, 0, 0, TimingCounters { page_reads: compiled.pages.len(), include_reads: 0, hash_bytes: timing_hash_bytes(discovery.inputs.clone()), link_resolutions: compiled.edges.len(), fast_path_hits: compiled.edges.len(), dirty_pages: 0, cached_page_skips: 0, output_reads: 0, output_hashes: 0, committed_files: 0, staged_page_writes: 0, unchanged_page_reuses: 0, stage_renames: 0 }))?;
         }
         return 0
     }
@@ -2470,6 +2497,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let static_code: u8 = stage_static_assets(config, static_root, stage, pages, mut static_assets, mut stats)?
     if static_code != 0 { return static_code }
     let search: SearchIndex = SearchIndex { json: "", documents: [] }
+    tm_prev = std.sys.Clock.now()
     if !config.no_search {
         match build_search_index(pages) {
             .Ok(index) => { search = index }
@@ -2481,10 +2509,17 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         }
         stage_search_index(search.json, stage)?
     }
+    tm_search = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     stats.pages_written = stage_publication_pages(config, pages, stage, stats.changed_sources)?
-    if !audit_links(config, preflight, pages, mut stats)? {
+    let tm_fingerprint: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
+    let build_audit_ok: bool = audit_links(config, preflight, pages, mut stats)?
+    tm_link = std.sys.Clock.now() - tm_prev
+    if !build_audit_ok {
         return target_failure("LinkAuditFailed")
     }
+    tm_prev = std.sys.Clock.now()
     let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
     if config.rss.is_some() || config.sitemap.is_some() {
         if config.sitemap is .Some(map) {
@@ -2497,10 +2532,14 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         }
     }
     let artifacts: str = artifacts_json(config.target, records)
+    let tm_inventory: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
     std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
     let outcome: ProofOutcome = run_proof_checks(config.target, stage, records, pages, artifacts, search, config.html4)?
+    let tm_checks: u64 = std.sys.Clock.now() - tm_prev
+    tm_prev = std.sys.Clock.now()
     std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
@@ -2542,6 +2581,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return 3
     }
     commit_tree(stage, out, backup)?
+    let tm_stage_commit: u64 = std.sys.Clock.now() - tm_prev
     if obsolete is .Some(path) { std.sys.Fs.remove(std.path.join(out, path))? }
     scrub_stale_outputs(config, records, prior_static)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
@@ -2554,10 +2594,15 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         report_html_target(config)
         std.sys.Stdio.eprintln("  ${outcome.verdict}")
     }
+    if config.timings {
+        let committed: u64 = records.len() + 1
+        let unchanged: u64 = if pages.len() >= stats.pages_written { pages.len() - stats.pages_written } else { 0 }
+        std.sys.Stdio.write_out(render_timings(tm_start, tm_scan, tm_parse, tm_deps, tm_fingerprint, tm_render, 0, tm_search, tm_link, tm_inventory, tm_stage_commit, 0, tm_checks, 0, 0, 0, TimingCounters { page_reads: compiled.pages.len(), include_reads: 0, hash_bytes: timing_hash_bytes(discovery.inputs.clone()), link_resolutions: compiled.edges.len(), fast_path_hits: compiled.edges.len(), dirty_pages: pages.len(), cached_page_skips: 0, output_reads: 0, output_hashes: 0, committed_files: committed, staged_page_writes: stats.pages_written, unchanged_page_reuses: unchanged, stage_renames: 1 }))?;
+    }
     0
 }
 
-fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     // Reject the entire plan before any target can publish or scrub a live tree.
     if config.watch {
         for t in config.targets.view_of() {
@@ -3003,6 +3048,71 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
 fn report_html_target(config: CliConfig) needs { std.sys.Stdio } {
     let label: str = if config.layout_label.is_empty() { config.html_layout.clone() } else { config.layout_label.clone() }
     std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
+}
+
+struct TimingCounters {
+    page_reads: u64
+    include_reads: u64
+    hash_bytes: u64
+    link_resolutions: u64
+    fast_path_hits: u64
+    dirty_pages: u64
+    cached_page_skips: u64
+    output_reads: u64
+    output_hashes: u64
+    committed_files: u64
+    staged_page_writes: u64
+    unchanged_page_reuses: u64
+    stage_renames: u64
+}
+
+fn timing_hash_bytes(inputs: Vec<boris.core.SourceInput>) -> u64 {
+    let total: u64 = 0
+    for input in inputs.view_of() {
+        match input.text.clone() {
+            .Some(text) => { total = total + text.len() }
+            .None => {}
+        }
+    }
+    total
+}
+
+fn render_timings(start: u64, scan: u64, parse: u64, deps: u64, fingerprint: u64, render: u64, harvest: u64, search: u64, link_audit: u64, inventory: u64, stage_commit: u64, evidence_state: u64, checks: u64, claims: u64, touches: u64, proof_pack: u64, counters: TimingCounters) -> str needs { std.sys.Clock } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let total: u64 = std.sys.Clock.now() - start
+    b.push_str("{\n  \"format\": \"boris-timings\",\n  \"schemaVersion\": \"1\",\n  \"mode\": \"html\",\n  \"phases\": {\n")
+    b.push_str("    \"scan\": "); b.push_u64(scan); b.push_str(",\n")
+    b.push_str("    \"parse\": "); b.push_u64(parse); b.push_str(",\n")
+    b.push_str("    \"graph_validate\": 0,\n")
+    b.push_str("    \"dependency_resolve\": "); b.push_u64(deps); b.push_str(",\n")
+    b.push_str("    \"fingerprint\": "); b.push_u64(fingerprint); b.push_str(",\n")
+    b.push_str("    \"render\": "); b.push_u64(render); b.push_str(",\n")
+    b.push_str("    \"heading_harvest\": "); b.push_u64(harvest); b.push_str(",\n")
+    b.push_str("    \"search\": "); b.push_u64(search); b.push_str(",\n")
+    b.push_str("    \"link_audit\": "); b.push_u64(link_audit); b.push_str(",\n")
+    b.push_str("    \"inventory\": "); b.push_u64(inventory); b.push_str(",\n")
+    b.push_str("    \"stage_commit\": "); b.push_u64(stage_commit); b.push_str(",\n")
+    b.push_str("    \"evidence_state\": "); b.push_u64(evidence_state); b.push_str(",\n")
+    b.push_str("    \"checks\": "); b.push_u64(checks); b.push_str(",\n")
+    b.push_str("    \"claims\": "); b.push_u64(claims); b.push_str(",\n")
+    b.push_str("    \"touches\": "); b.push_u64(touches); b.push_str(",\n")
+    b.push_str("    \"proof_pack\": "); b.push_u64(proof_pack); b.push_str("\n")
+    b.push_str("  },\n  \"counters\": {\n")
+    b.push_str("    \"page_reads\": "); b.push_u64(counters.page_reads); b.push_str(",\n")
+    b.push_str("    \"include_reads\": "); b.push_u64(counters.include_reads); b.push_str(",\n")
+    b.push_str("    \"hash_bytes\": "); b.push_u64(counters.hash_bytes); b.push_str(",\n")
+    b.push_str("    \"link_resolutions\": "); b.push_u64(counters.link_resolutions); b.push_str(",\n")
+    b.push_str("    \"fast_path_hits\": "); b.push_u64(counters.fast_path_hits); b.push_str(",\n")
+    b.push_str("    \"dirty_pages\": "); b.push_u64(counters.dirty_pages); b.push_str(",\n")
+    b.push_str("    \"cached_page_skips\": "); b.push_u64(counters.cached_page_skips); b.push_str(",\n")
+    b.push_str("    \"output_reads\": "); b.push_u64(counters.output_reads); b.push_str(",\n")
+    b.push_str("    \"output_hashes\": "); b.push_u64(counters.output_hashes); b.push_str(",\n")
+    b.push_str("    \"committed_files\": "); b.push_u64(counters.committed_files); b.push_str(",\n")
+    b.push_str("    \"staged_page_writes\": "); b.push_u64(counters.staged_page_writes); b.push_str(",\n")
+    b.push_str("    \"unchanged_page_reuses\": "); b.push_u64(counters.unchanged_page_reuses); b.push_str(",\n")
+    b.push_str("    \"stage_renames\": "); b.push_u64(counters.stage_renames); b.push_str("\n")
+    b.push_str("  },\n  \"totalNs\": "); b.push_u64(total); b.push_str("\n}\n")
+    std.text.from_utf8_lossy(b.view_of())
 }
 
 fn write_html_report(config: CliConfig, code: u8, stats: BuildStats) needs { std.sys.Fs, std.sys.Stdio } {
