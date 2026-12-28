@@ -51,7 +51,6 @@ struct CliConfig {
     head_url: Option<str> = .None
     rss: Option<boris.core.PlanRssProj> = .None
     sitemap: Option<boris.core.PlanPathProj> = .None
-    target_name: str = "default"
     layout_label: str = ""
     layout_rules: Vec<boris.core.PlanLayoutRule> = []
     plan_profile: str
@@ -1922,11 +1921,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
             return target_failure("ProjectionFailed")
         }
     }
-    let artifacts: str = artifacts_json(config.target_name, records)
+    let artifacts: str = artifacts_json(config.target, records)
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
     std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
-    let outcome: ProofOutcome = run_proof_checks(config.target_name, stage, records, pages, artifacts, search)?
+    let outcome: ProofOutcome = run_proof_checks(config.target, stage, records, pages, artifacts, search)?
     std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
@@ -2277,11 +2276,13 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
     if plan.targets.len() != 1 { return oracle_usage_error("expected one HTML target") }
     let target = plan.targets[0].clone()
     let root: str = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
+    // Watch checks workspace containment and polls using workspace-relative paths.
+    if config.watch { root = std.path.relative(std.sys.Fs.resolve(".")?, root) }
     let resolved = config.clone()
     resolved.input_format = boris.core.parse_input_format(plan.input_format) ?? .Markdown
     resolved.input = std.path.join(root, plan.input)
     resolved.html_dir = std.path.join(root, target.output)
-    resolved.target_name = target.name.clone()
+    resolved.target = target.name.clone()
     resolved.site = plan.site.clone()
     resolved.head_url = target.head_url.clone()
     resolved.rss = target.rss.clone()
@@ -2289,6 +2290,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
     let theme: str = target.theme.clone() ?? "themes/boris"
     resolved.layout_label = target.layout.clone() ?? std.path.join(theme, "layouts/main.html")
     resolved.html_layout = std.path.join(root, resolved.layout_label)
+    resolved.targets = [TargetSpec { name: resolved.target.clone(), html_dir: resolved.html_dir.clone(), html_layout: resolved.html_layout.clone() }]
     if target.static_dir is .Some(dir) { resolved.static_dir = std.path.join(root, dir) }
     for rule in target.layout_rules.view_of() {
         if !rule.selector.starts_with("id:") { return oracle_usage_error("unsupported layout selector") }
@@ -2316,7 +2318,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
             }
         }
         if linked {
-            std.sys.Stdio.eprintln("error: invalid configuration for target '${resolved.target_name}': TargetOutputSymlink")
+            std.sys.Stdio.eprintln("error: invalid configuration for target '${resolved.target}': TargetOutputSymlink")
             std.sys.Stdio.eprintln("configured targets (canonical order):")
             report_html_target(resolved)
             return 2
@@ -2327,7 +2329,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
 
 fn report_html_target(config: CliConfig) needs { std.sys.Stdio } {
     let label: str = if config.layout_label.is_empty() { config.html_layout.clone() } else { config.layout_label.clone() }
-    std.sys.Stdio.eprintln("  target ${config.target_name}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
+    std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
 }
 
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {

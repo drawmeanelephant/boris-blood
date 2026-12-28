@@ -37,7 +37,8 @@ def event(proc, name, **fields):
 
 @contextmanager
 def watcher(binary, site, *args):
-    with subprocess.Popen([binary, *args, "--watch-json", "--theme", "theme"],
+    theme = [] if "--profile" in args else ["--theme", "theme"]
+    with subprocess.Popen([binary, *args, "--watch-json", *theme],
                           cwd=site, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as proc:
         try:
             event(proc, "hello", watch_events_schema=1, compiler="boris/2026.12.3")
@@ -399,7 +400,25 @@ def missing_image_diagnostics(binary):
                 stop(proc, signal.SIGTERM)
 
 
+def starter_profile(binary):
+    with tempfile.TemporaryDirectory(prefix="boris-watch-profile-") as root:
+        subprocess.run([binary, "init", "site", "--type", "blog", "--quiet"],
+                       cwd=root, check=True, timeout=30)
+        site = Path(root) / "site"
+        with watcher(binary, site, "watch", "--profile", "boris.json") as proc:
+            fields = dict(phase="initial", mode="html", targets=["public"])
+            event(proc, "build-started", **fields)
+            event(proc, "build-succeeded", **fields, pages_written=7)
+            event(proc, "watcher-started", mode="html", targets=["public"])
+            dist = site / "dist"
+            inventory = json.loads((dist / "_boris/proof/artifacts.json").read_bytes())
+            assert inventory["target"] == "public"
+            assert (dist / "feed.xml").is_file() and (dist / "sitemap.xml").is_file()
+            stop(proc, signal.SIGINT)
+
+
 def main(binary):
+    starter_profile(binary)
     with tempfile.TemporaryDirectory(prefix="boris-watch-") as root:
         site = Path(root)
         (site / "content").mkdir()
