@@ -18,8 +18,18 @@ fn w_num(mut b: std.bytes.Bytes, n: u64) {
 fn w_esc(mut b: std.bytes.Bytes, s: str) {
     let hex: str = "0123456789abcdef"
     let bs: [u8] = s
-    for byte in bs {
-        if byte == 34 { b.push_str("\\\"") }
+    let i: u64 = 0
+    while i < bs.len() {
+        let byte = bs[i]
+        i += 1
+        // Zig escapes NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR in JSON.
+        if byte == 0xC2 && i < bs.len() && bs[i] == 0x85 {
+            b.push_str("\\u0085")
+            i += 1
+        } else if byte == 0xE2 && i + 1 < bs.len() && bs[i] == 0x80 && (bs[i + 1] == 0xA8 || bs[i + 1] == 0xA9) {
+            b.push_str(if bs[i + 1] == 0xA8 { "\\u2028" } else { "\\u2029" })
+            i += 2
+        } else if byte == 34 { b.push_str("\\\"") }
         else if byte == 92 { b.push_str("\\\\") }
         else if byte == 10 { b.push_str("\\n") }
         else if byte == 13 { b.push_str("\\r") }

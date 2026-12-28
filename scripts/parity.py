@@ -100,6 +100,7 @@ def corpus_cases(corpus):
         cases.append({"name": name, "content": os.path.join(corpus, content_rel)})
     add("fixtures-valid", "fixtures/content/valid")
     add("unicode-smuggling", "fixtures/hostile-output/unicode-smuggling/content")
+    add("line-separator", "fixtures/hostile-output/line-separator/content")
     add("contract-valid", "docs/contracts/fixtures/valid/content")
     add("graph-native", "docs/contracts/fixtures/graph-native-dependencies/content")
     add("semantic", "docs/contracts/fixtures/semantic-relations/content")
