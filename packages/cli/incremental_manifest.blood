@@ -4,12 +4,16 @@ const CACHE_VERSION: str = "boris-cache-v7-doclink-resolution"
 
 /// Zig cache.zig frames variable-length fields with little-endian u64 sizes.
 fn cache_field(mut buf: std.bytes.Bytes, data: [u8]) {
-    let size = data.len()
+    cache_size(mut buf, data.len())
+    buf.push_bytes(data)
+}
+
+fn cache_size(mut buf: std.bytes.Bytes, length: u64) {
+    let size = length
     for _ in 0..8 {
         buf.push_byte((size % 256).to_u8())
         size = size / 256
     }
-    buf.push_bytes(data)
 }
 
 fn cache_digest(mut buf: std.bytes.Bytes, domain: str, data: [u8]) {
@@ -71,8 +75,20 @@ fn cache_layout(layout: LayoutPlan, nav: std.bytes.Bytes, footer: str, assets: V
     tail
 }
 
+const DOCLINK_DOMAIN: str = "boris-const:doclink-resolution"
+
+fn cache_content(id: str, source: str) -> std.bytes.Bytes {
+    let content = std.bytes.Bytes.new()
+    content.push_str("oliver@8ce7c34d4a57a67a8ebce6115dd26077f30e639b")
+    cache_field(mut content, id)
+    cache_field(mut content, source)
+    // No includes, wiki references or adapter identity.
+    for _ in 0..3 { cache_field(mut content, "") }
+    content
+}
+
 fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, layout: str,
-    tail: std.bytes.Bytes, output_digest: str, dependencies: bool) -> str {
+    tail: std.bytes.Bytes, output_digest: str, dependencies: bool, doclinks: [u8]) -> str {
     let key = std.bytes.Bytes.new()
     key.push_str(CACHE_VERSION)
     cache_field(mut key, config.target)
@@ -85,15 +101,11 @@ fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, layo
         cache_field(mut key, source)
         cache_field(mut key, output_digest)
     } else {
-        let content = std.bytes.Bytes.new()
-        content.push_str("oliver@8ce7c34d4a57a67a8ebce6115dd26077f30e639b")
-        cache_field(mut content, page.id)
-        cache_field(mut content, source)
-        // No includes, wiki references or adapter identity.
-        for _ in 0..3 { cache_field(mut content, "") }
+        let content = cache_content(page.id, source)
         cache_digest(mut key, "boris-page:content", content.view_of())
         // No relations, alternate profile or head metadata.
         for _ in 0..3 { cache_field(mut key, "") }
+        if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
     }
     key.push_bytes(tail.view_of())
     sha256_hex(key.view_of())
@@ -113,6 +125,7 @@ fn stage_manifest(stage: str, config: CliConfig, inputs: Vec<boris.core.SourceIn
     for page in preflight.pages.view_of() {
         if !page.relations.is_empty() { relations = true }
     }
+    let harvest: Vec<str> = []
     let rows: Vec<str> = []
     for i in 0..pages.len() {
         let output = pages[i]
@@ -131,10 +144,15 @@ fn stage_manifest(stage: str, config: CliConfig, inputs: Vec<boris.core.SourceIn
             .None => return false,
         }
         let digest = sha256_hex(output.html)
-        let dependencies = preflight.rewritten[i].text != page.body ||
-            (page.body.contains("](") && page.body.contains(".md")) ||
+        let rewrite = preflight.rewritten[i]
+        let dependencies = rewrite.has_dependencies ||
             (relations && (plan_has(layout, .Relations) || plan_has(layout, .Backlinks)))
-        let fingerprint = cache_fingerprint(config, page, raw, layout.path, tail, digest, dependencies)
+        let fingerprint = cache_fingerprint(config, page, raw, layout.path, tail, digest, dependencies, rewrite.doclinks.view_of())
+        // A successful fragment reference requires at least one matching id.
+        // Omit unsupported keys so a reader will reharvest those pages.
+        if !rewrite.heading_ids.is_empty() && !rewrite.has_dependencies && config.input_format == .Markdown {
+            harvest.push(heading_cache_row(page.id, raw, rewrite.doclinks.view_of(), rewrite.heading_ids))
+        }
         let id = boris.core.watch_quote(page.id)
         let source = boris.core.watch_quote(output.source_path)
         let route = boris.core.watch_quote(output.route)
@@ -145,5 +163,51 @@ fn stage_manifest(stage: str, config: CliConfig, inputs: Vec<boris.core.SourceIn
     let json = "{\n  \"format_version\": \"${CACHE_VERSION}\",\n  \"entries\": [${entries}]\n}\n"
     std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
     std.sys.write_text(std.path.join(stage, ".boris-cache/manifest.json"), json)?
+    let records = if harvest.is_empty() { "" } else { "${std.text.join(harvest, ",\n")}\n" }
+    let snapshot = "{\n  \"format\": \"boris-heading-harvest-v3\",\n  \"entries\": [\n${records}  ]\n}\n"
+    std.sys.write_text(std.path.join(stage, ".boris-cache/heading-harvest.json"), snapshot)?
     true
+}
+
+fn heading_cache_row(id: str, raw: str, doclinks: [u8], ids: Vec<str>) -> str {
+    let content = sha256_hex(cache_content(id, raw).view_of())
+    let key = if doclinks.len() == 0 {
+        "00${content}0000000000000000000000000000000000000000000000000000000000000000"
+    } else {
+        let framed = std.bytes.Bytes.new()
+        framed.push_str(DOCLINK_DOMAIN)
+        cache_field(mut framed, doclinks)
+        "01${content}${sha256_hex(framed.view_of())}"
+    }
+    let integrity = std.bytes.Bytes.new()
+    integrity.push_str("boris-heading-harvest:ids")
+    cache_field(mut integrity, id)
+    cache_field(mut integrity, key)
+    cache_size(mut integrity, ids.len())
+    let quoted: Vec<str> = []
+    for heading in ids.view_of() {
+        cache_field(mut integrity, heading)
+        quoted.push(boris.core.watch_quote(heading))
+    }
+    let digest = sha256_hex(integrity.view_of())
+    "    {\n      \"entity_id\": ${boris.core.watch_quote(id)},\n      \"harvest_key\": \"${key}\",\n      \"ids_digest\": \"${digest}\",\n      \"ids\": [${std.text.join(quoted, ", ")}]\n    }"
+}
+
+fn evidence_report(file: str, bytes: str) -> str {
+    "{\"path\":\"_boris/proof/${file}\",\"sha256\":\"${sha256_hex(bytes)}\"}"
+}
+
+fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOutcome) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !valid_watch_target_name(target) { return }
+    let reports: Vec<str> = [
+        evidence_report("checks.json", proof.checks_json),
+        evidence_report("claims.json", proof.claims_json),
+        evidence_report("touches.json", proof.touches_json),
+        evidence_report("proof-pack.json", proof.proof_pack_json),
+        evidence_report("index.html", proof.index_html),
+    ]
+    let state = "{\"format\":\"boris-evidence-state-v1\",\"compiler_id\":\"${COMPILER_ID}\",\"target\":${boris.core.watch_quote(target)},\"artifacts_sha256\":\"${sha256_hex(artifacts)}\",\"reports\":[${std.text.join(reports, ",")}]}\n"
+    let dir = std.path.join(stage, ".boris-cache/evidence-state")
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(std.path.join(dir, "${target}.json"), state)?
 }

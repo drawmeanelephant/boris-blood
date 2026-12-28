@@ -88,12 +88,20 @@ fn resolve_source_link(source_path: str, path: str) -> Option<str> {
     .Some(std.text.join(parts, "/"))
 }
 
-fn doc_link_href(destination: str, page: boris.core.Page, ids: Map<str, str>) -> Option<str> {
+fn doc_link_href(destination: str, page: boris.core.Page, ids: Map<str, str>, mut material: std.bytes.Bytes) -> Option<str> {
     let bytes: [u8] = destination
     let path_end: u64 = 0
     while path_end < bytes.len() && bytes[path_end] != 63 && bytes[path_end] != 35 { path_end += 1 }
     let source: str = resolve_source_link(page.source_path, destination[0..path_end].clone())?
-    let id: str = ids.lookup(source)?
+    // Record every candidate in encounter order, including unresolved paths.
+    if material.view_of().len() == 0 { material.push_str("boris-doclink-resolution-v1") }
+    cache_field(mut material, source)
+    let id = match ids.lookup(source) {
+        .Some(value) => value,
+        .None => { material.push_byte(0); return .None }
+    }
+    material.push_byte(1)
+    cache_field(mut material, html_route(id))
     let href: str = boris.core.relative_href(html_route(page.id), html_route(id))
     .Some("${href}${destination[path_end..destination.len()]}")
 }
@@ -121,6 +129,7 @@ fn plan_doc_link(
     ids: Map<str, str>,
     link: boris.core.ByteSpan,
     destination: boris.core.ByteSpan,
+    mut material: std.bytes.Bytes,
 ) -> Option<boris.core.TextEdit> {
     let bytes: [u8] = expanded.text
     let in_angles: bool = bytes[destination.start - 1] == 60
@@ -130,7 +139,7 @@ fn plan_doc_link(
         !is_page_text(expanded, link.end - 1, link.end) { return .None }
     let label: str = expanded.text[link.start + 1..label_end].clone()
     if label.contains("\n") || label.contains("\r") || boris.core.has_wiki_token(label) { return .None }
-    let href: str = doc_link_href(expanded.text[destination.start..destination.end].clone(), page, ids)?
+    let href: str = doc_link_href(expanded.text[destination.start..destination.end].clone(), page, ids, mut material)?
     let replacement: str = boris.core.format_destination(href, in_angles)?
     .Some(boris.core.TextEdit { span: destination, replacement: replacement })
 }
@@ -142,6 +151,7 @@ pub fn rewrite_doc_links(
     expanded: boris.core.ExpansionResult,
     page: boris.core.Page,
     ids: Map<str, str>,
+    mut material: std.bytes.Bytes,
 ) -> boris.core.ExpansionResult {
     if !expanded.text.contains("](") || !expanded.text.contains(".md") { return expanded.clone() }
     let edits: Vec<boris.core.TextEdit> = []
@@ -157,7 +167,7 @@ pub fn rewrite_doc_links(
                 start: whole.start + link.destination.start - link.span.start,
                 end: whole.start + link.destination.end - link.span.start,
             }
-            if plan_doc_link(expanded, page, ids, whole, destination) is .Some(edit) { edits.push(edit) }
+            if plan_doc_link(expanded, page, ids, whole, destination, mut material) is .Some(edit) { edits.push(edit) }
         }
     }
     edits.sort_by(|a, b| a.span.start.cmp(b.span.start))
