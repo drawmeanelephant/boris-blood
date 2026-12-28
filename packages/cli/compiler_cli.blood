@@ -1024,7 +1024,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         } else {
             if site_url.is_empty() { oracle_usage_error("--sitemap / --sitemap-path require --site-url (try --help)"); return .None }
-            if out_set || no_rag || !projection_flags.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
+            if targets.len() > 1 || out_set || no_rag || !projection_flags.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
             sitemap = .Some(boris.core.PlanPathProj { path: sitemap_path })
         }
         match deployment_url(site_url) {

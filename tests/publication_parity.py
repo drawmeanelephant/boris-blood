@@ -27,6 +27,8 @@ PROBES = [
     f"build --sitemap-path posts/first.html {URL}", f"validate --sitemap-path posts/first.html {URL}",
     "build --sitemap-path ../bad", "--sitemap-path /absolute", "--sitemap-path _boris/search/map",
     "--sitemap-path .boris-cache/map", "--sitemap-path a//b", "--sitemap",
+    "--rss --target-layout default=x", "--rss --layout-rule default id:home x",
+    f"build --sitemap {URL} --target a=one --target b=two",
     "build", f"--rss-path themes {META}", "build --profile p --rss",
     "--sitemap --site-url bad", "--sitemap --site-url https://example.test/a?b",
     f"build --sitemap {URL} --out ir", "check --sitemap", "proof verify --rss-path news.xml",
