@@ -97,7 +97,7 @@ struct CliConfig {
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
-    if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
+    if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "scan" { return true }
     for word in args.view_of() {
         if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
         if word == "--target-profile" || word.starts_with("--target-profile=") { return true }
@@ -358,6 +358,15 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if word == "--allow-markdown-links" {
             allow_markdown_links = true
             continue(i + 1)
+        }
+        if scan && (word == "--format" || word.starts_with("--format=")) {
+            if check_format_set { oracle_usage_error("duplicate option: ${blame}"); return .None }
+            if word == "--format" && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if word == "--format" { args[i + 1].clone() } else { word[9..word.len()].clone() }
+            if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+            check_format = value
+            check_format_set = true
+            continue(if word == "--format" { i + 2 } else { i + 1 })
         }
         if word == "--watch" || word == "--watch-json" || word == "--serve" {
             if (word == "--watch" && watch) || (word == "--watch-json" && watch_json) || (word == "--serve" && serve) {
@@ -1197,9 +1206,24 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
         command = "rag"
         out_dir = rag_dir
-    } else if scan || !projection_flags.is_empty() {
-        if watch || command == "validate" || !theme.is_empty() || !scope.is_empty() || split_size > 0 { oracle_usage_error("conflicting options (try --help)") }
-        else { usage_error(if scan { "unsupported command: scan" } else { "unsupported projection" }) }
+    } else if scan {
+        if check_format_set && check_format != "json" {
+            oracle_usage_error("invalid value for --format (scan supports only json)")
+            return .None
+        }
+        if watch || watch_json || serve || port.is_some() || explicit_html || html_dir_set || html_layout_set || !theme.is_empty() ||
+            !targets.is_empty() || !target_layouts.is_empty() || !pending_rules.is_empty() || !target_profiles.is_empty() ||
+            !publication.is_empty() || !pages_flags.is_empty() || __static_dir_set || out_set || no_rag || incremental || jobs_set ||
+            refresh_evidence || plan_profile_set || !scope.is_empty() || split_size > 0 || !projection_flags.is_empty() ||
+            !report.is_empty() || policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
+            policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale ||
+            check_as_of_days.is_some() || check_max_age.is_some() {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        command = "scan"
+    } else if !projection_flags.is_empty() {
+        usage_error("unsupported projection")
         return .None
     }
     if command == "proof" && input_format != .Markdown {
@@ -3027,6 +3051,7 @@ fn layout_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.
 
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     if config.command == "bloodmark" { return run_bloodmark(config) }
+    if config.command == "scan" { return run_scan(config)? }
     if config.command == "proof" { return run_proof_verify(config.proof_html_dir.clone(), config.proof_max_errors, config.proof_max_warnings, config.proof_block_code.clone(), config.quiet)? }
     if config.command == "build" || config.command == "validate" {
         for t in config.targets.view_of() {
