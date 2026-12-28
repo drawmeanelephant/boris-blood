@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **88 matches and 29 gaps** on
-macOS arm64, Blood 0.0.25 at revision `1276385`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **89 matches and 28 gaps** on
+macOS arm64, Blood 0.0.25 at revision `d9cd713`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -88,10 +88,10 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
    differs in three manifest fingerprints. Cache digests use Blood’s pre-alpha,
    unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
    to repeat the file comparisons.
-2. **Restore the automation interface.** Pages, target layouts and profiles, strict
+2. **Restore the automation interface.** Pages, target profiles, strict
    output, scan, RAG and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
-   explicit theme commands also match. Explicit theme builds with profile
+   explicit theme and target layout commands also match. Explicit theme builds with profile
    verification metadata remain unsupported.
 3. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. Unsupported
