@@ -62,13 +62,47 @@ test "memory compilation honors input format" {
     assert result.manifest_json.contains("index.textile")
 }
 
-test "IR only embed rejects rendering options" {
-    for config in [EmbedConfig { html: true }, EmbedConfig { evidence: true }, EmbedConfig { layout_path: "other" }] {
-        let result = compile_bundle([], config)
-        assert !result.ok
-        assert result.diagnostics[0].code == "UnsupportedConfig"
-        assert result.artifacts.is_empty()
+test "IR compilation ignores HTML options until rendering is requested" {
+    let files: Vec<EmbedSource> = [EmbedSource { path: "index.md", text: "# Home\n" }]
+    let baseline = compile_bundle(files, EmbedConfig {})
+    for config in [EmbedConfig { evidence: true }, EmbedConfig { layout_path: "other" }] {
+        let result = compile_bundle(files, config)
+        assert result.ok
+        assert result.artifacts.len() == baseline.artifacts.len()
+        for i in 0..baseline.artifacts.len() {
+            assert result.artifacts[i].path == baseline.artifacts[i].path
+            assert result.artifacts[i].bytes == baseline.artifacts[i].bytes
+        }
     }
+    let html_ok = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n" },
+        EmbedSource { path: "layouts/main.html", text: "{{content}}" },
+    ], EmbedConfig { html: true })
+    assert html_ok.ok
+    assert html_ok.artifacts.len() == 5
+    assert html_ok.artifacts[4].path == "index.html"
+}
+
+test "HTML request reports a missing layout after publishing IR" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n" },
+    ], EmbedConfig { html: true, evidence: true, layout_path: "custom.html" })
+    assert !result.ok
+    assert result.diagnostics[0].code == "ELAYOUT"
+    assert result.diagnostics[0].path == "custom.html"
+    assert result.artifacts.len() == 4
+    assert result.artifacts[3].path == "build-report.json"
+    assert result.artifacts[3].bytes.contains("\"ok\": true")
+}
+
+test "HTML request preserves graph validation failure" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "---\nparent: missing\n---\n# Home\n" },
+    ], EmbedConfig { html: true, evidence: true })
+    assert !result.ok
+    assert result.diagnostics[0].code == "EPARENTMISSING"
+    assert result.artifacts.len() == 1
+    assert result.artifacts[0].path == "build-report.json"
 }
 
 fn check_embed_versions(result: EmbedResult, compiler: str, schema: str) {
