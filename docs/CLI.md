@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
 The [reviewed matrix](cli-matrix.md) records **117 matches and 0 gaps** on
-macOS arm64, Blood 0.0.25 at revision `c47ccd0`, against [the pinned Zig export](ORACLE.md).
+macOS arm64, Blood 0.0.25 at revision `2793fbd`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -102,19 +102,33 @@ Portable Unicode ID collision detection remains incomplete. Two collision
 fixtures differ in diagnostics and exit status. Context and RAG provenance use
 Blood’s pre-alpha, unaudited SHA-256 implementation.
 
+## Incremental builds
+
+Blood verifies the manifest fingerprint, route, layout, size and SHA-256
+digest before skipping an HTML render. A change propagates through parents,
+wiki references, includes and Markdown links. A verified page reports
+`cached` when skipped and `unchanged` when a dependency triggers a render
+that produces identical bytes.
+
+Doctor scans and search sections are keyed by HTML digest. Proof reports
+can be reused when the compiler, target, artifact inventory and all five
+report digests match. In that case a damaged Doctor cache stays untouched
+until evidence needs regeneration. Use `--refresh-evidence` to force fresh
+analysis and reports. Cache verification uses Blood’s pre-alpha, unaudited
+SHA-256 implementation.
+
+Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"` to compare
+stderr, four render counters and every output file across 63 builds.
+The seven sites cover the valid fixture, two experimental-theme sites,
+wiki fragments, nested includes, semantic relations and duplicate headings.
+Each runs cold, warm, refreshed, edited, with corrupt and missing HTML,
+then with damage to the manifest, Doctor cache and proof reports.
+
 ## Release blockers in priority order
 
-1. **Reuse incremental analysis.** The valid and theme fixture output files
-   match Zig across cold, warm, refreshed and edited builds. After corrupting
-   the proof checks and Doctor cache, `--incremental --refresh-evidence`
-   restores the previous bytes in both compilers.
-   Blood writes that cache but still recomputes the analysis. Warm runs can
-   report `unchanged` where Zig reports `cached`. The fragment test excludes
-   the manifest because wiki and include fingerprints retain the rendered
-   fallback. A separate starter site using the experimental theme still
-   differs in three manifest fingerprints. Cache digests use Blood’s pre-alpha,
-   unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
-   to repeat the file comparisons.
+1. **Extend incremental reuse.** Adapter inputs and publication head metadata
+   still use rendered fingerprints. Fragment targets still render during
+   preflight to collect headings. The heading cache is written but not read.
 2. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI layout rules support
