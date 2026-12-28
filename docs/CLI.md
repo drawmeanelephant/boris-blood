@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **116 matches and 1 gap** on
-macOS arm64, Blood 0.0.25 at revision `ac65383`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **117 matches and 0 gaps** on
+macOS arm64, Blood 0.0.25 at revision `c47ccd0`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -115,7 +115,7 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
    differs in three manifest fingerprints. Cache digests use Blood’s pre-alpha,
    unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
    to repeat the file comparisons.
-2. **Restore the automation interface.** Timings remains a gap. The minimal profile now
+2. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI layout rules support
    exact page IDs. Glob and role selectors and CLI rule combinations with
@@ -125,8 +125,7 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
    validation, HTML, IR, working and complete RAG, and context. These probes
    compare bytes against Zig. Independent output checks remain open. Zig's deterministic
    parser, tokenizer, renderer and topology properties in `src/fuzz.zig`
-   still need Blood equivalents. Timing values vary per run and will need
-   a separate schema and counter check when supported. Run the full
+   still need Blood equivalents. Phase timings vary per run; the inventory compares the timings schema and deterministic counters instead of raw nanoseconds. Run the full
    `scripts/parity.py --skip-cases spike-validate` and
    `tests/adapter_parity.py` suites alongside this inventory on both Linux
    and macOS. Keep the intentional spike mismatch as a separate CI check.

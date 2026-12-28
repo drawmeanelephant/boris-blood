@@ -3,6 +3,7 @@
 import argparse
 import difflib
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -153,7 +154,36 @@ def compare_probe(args, case, probe):
         parity.assemble_site(str(site), case, str(args.corpus))
         blood = run(args.candidate, site, probe)
     fields = [k for k in zig if k != "root" and zig[k] != blood[k]]
+    if probe == "build --timings" and "stdout" in fields and timings_match(zig["stdout"], blood["stdout"]):
+        fields.remove("stdout")
     return zig, blood, fields
+
+
+TIMINGS_COUNTERS = {"page_reads", "include_reads", "dirty_pages", "cached_page_skips",
+                    "committed_files", "staged_page_writes", "unchanged_page_reuses"}
+
+
+def timings_match(zig_stdout, blood_stdout):
+    """Phase nanoseconds vary per run; compare schema, phase/counter shape and
+    the deterministic counters both compilers account identically."""
+    try:
+        zig = json.loads(zig_stdout)
+        blood = json.loads(blood_stdout)
+    except (TypeError, ValueError):
+        return False
+    if zig.get("format") != "boris-timings" or blood.get("format") != "boris-timings":
+        return False
+    if zig.get("schemaVersion") != blood.get("schemaVersion") or zig.get("mode") != blood.get("mode"):
+        return False
+    for section in ("phases", "counters"):
+        zsec, bsec = zig.get(section), blood.get(section)
+        if not isinstance(zsec, dict) or not isinstance(bsec, dict) or set(zsec) != set(bsec):
+            return False
+        if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in (*zsec.values(), *bsec.values())):
+            return False
+    if any(zig["counters"][k] != blood["counters"][k] for k in TIMINGS_COUNTERS):
+        return False
+    return all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (zig.get("totalNs"), blood.get("totalNs")))
 
 
 def inventory(args):
