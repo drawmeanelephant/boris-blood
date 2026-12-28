@@ -157,8 +157,10 @@ existing Worker against Blood `compileBundle` for success+malformed bundles.
 The native Blood entry point in `packages/core/embed.blood` accepts bundle-relative
 paths. Both source helpers return a Result. A bad path, canonical duplicate
 or unsupported configuration rejects the bundle without artifacts.
-HTML, evidence and custom layout paths return `UnsupportedConfig`. Format mismatches and invalid page IDs
-publish only a failed build report and leave the manifest string empty.
+Successful HTML requests return `UnsupportedConfig`. Evidence and layout options
+are ignored when HTML is disabled, as in Zig. Graph validation failures publish
+only a failed build report and leave the manifest string empty, even when HTML
+and evidence were requested.
 Run `blood test` for the direct compiler cases.
 
 Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
@@ -167,9 +169,19 @@ probe builds a fresh freestanding Blood module, requires zero imports and
 exercises malformed requests, freed inputs, unsupported options, a valid
 IR build, two validation failures and recovery on the same instance.
 Supplying the optional Zig module also compares artifact bytes, paths,
-media types and diagnostics. Only a successful fresh build and run prints
+media types and diagnostics. With that control, it also drives the unchanged
+Worker HTTP handler through successful and invalid IR compilations, malformed
+JSON, invalid and duplicate paths, and compares response fields and R2 upload
+bytes. Profile, feature and version fields differ intentionally for the IR-only
+scaffold. Only a successful fresh build and run prints
 `BLOOD_WORKER_IR_VERIFIED`. Passing a module path alone tests that module
 independently. A missing default module reports `SKIPPED`.
+
+**Issue #30 blocker:** the Worker fixture requesting HTML and evidence succeeds
+with the pinned Zig module, but Blood returns HTTP 500 / `ABI_FAILURE` (ABI
+status `-4`) and uploads nothing. The probe reports this separately from IR
+parity; it is not evidence of full Worker compatibility. Once supported, the
+same probe compares the resulting response and uploaded artifacts with Zig.
 
 To keep the module, run
 `blood build boris.wasm --emit cdylib --target wasm32-unknown-unknown -o boris.wasm`.

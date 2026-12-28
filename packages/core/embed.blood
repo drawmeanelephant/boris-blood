@@ -60,15 +60,22 @@ fn rejected_bundle(d: Diagnostic) -> EmbedResult {
 }
 
 pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResult {
-    if config.html || config.evidence || config.layout_path != "layouts/main.html" {
-        return rejected_bundle(make_diag("", "UnsupportedConfig", 1, 1, "memory compilation supports IR only", ""))
-    }
     let inputs = match embed_sources_of(files) {
         .Err(d) => return rejected_bundle(d),
         .Ok(v) => v,
     }
     let compiled = compile_sources(inputs, config.input_format, true, .Memory)
     let ok = compiled.diagnostics.is_empty()
+    let missing_layout: bool = false
+    if config.html && ok && memory_path(config.layout_path) is .Some(layout_path) {
+        missing_layout = true
+        for input in inputs.view_of() {
+            if input.path == layout_path { missing_layout = false }
+        }
+    }
+    if config.html && ok && !missing_layout {
+        return rejected_bundle(make_diag("", "UnsupportedConfig", 1, 1, "memory compilation supports IR only", ""))
+    }
     let manifest: str = if ok { manifest_json(compiled.pages, "") } else { "" }
     let artifacts: Vec<EmbedArtifact> = []
     if ok {
@@ -77,6 +84,14 @@ pub fn compile_bundle(files: Vec<EmbedSource>, config: EmbedConfig) -> EmbedResu
         artifacts.push(EmbedArtifact { path: "completion.json", media_type: "application/json", bytes: completion_json(compiled.pages) })
     }
     artifacts.push(EmbedArtifact { path: "build-report.json", media_type: "application/json", bytes: build_report_json(ok, "", "", compiled) })
+    if missing_layout {
+        let diagnostic = make_diag(config.layout_path, "ELAYOUT", 0, 0,
+            "failed to load layout ${config.layout_path}: SourceMissing", "Fix the layout template and retry the build")
+        return EmbedResult {
+            ok: false, diagnostics: [diagnostic], artifacts: artifacts, manifest_json: manifest,
+            compiler_id: compiler_id(compiled.pages), schema_version: schema_version(compiled.pages),
+        }
+    }
     EmbedResult {
         ok: ok, diagnostics: diagnostic_records(compiled), artifacts: artifacts, manifest_json: manifest,
         compiler_id: compiler_id(compiled.pages), schema_version: schema_version(compiled.pages),

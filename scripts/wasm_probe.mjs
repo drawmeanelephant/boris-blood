@@ -30,6 +30,7 @@ if (!artifact) {
   const oracle = process.env.BORIS_ZIG_ROOT ?? join(homedir(), "dev/boris");
   const adapter = resolve(oracle, "hosts/cloudflare-worker/src/abi.mjs");
   const { instantiate, compile } = await import(pathToFileURL(adapter));
+  const { handleRequest } = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/handler.mjs")));
   const abi = await instantiate(bytes);
   const control = blood && process.argv[3] ? await instantiate(readFileSync(process.argv[3])) : null;
   if (blood) {
@@ -44,9 +45,9 @@ if (!artifact) {
     e.boris_free(ptr, invalid.length);
     assert.equal(e.boris_compile(ptr, invalid.length), 0);
     assert.equal(e.boris_last_status(), -2);
-    for (const options of [{html: true}, {evidence: true}, {layout_path: "custom.html"}]) {
-      assert.throws(() => compile(abi, { files: [], ...options }), { code: "ABI_FAILURE", status: -4 });
-    }
+    assert.throws(() => compile(abi, { html: true, files: [
+      { path: "layouts/main.html", bytes: new TextEncoder().encode("{{content}}") },
+    ] }), { code: "ABI_FAILURE", status: -4 });
   }
   assert.equal(abi.exports.boris_compile(0, 0), 0);
   assert.equal(abi.exports.boris_last_status(), -2);
@@ -85,6 +86,73 @@ if (!artifact) {
   check("parentEntry: missing\n", "EFRONTMATTER");
   check("parent: missing\n", "EPARENTMISSING");
   check("");
+  if (control) {
+    async function request(instance, body) {
+      const stored = new Map();
+      const env = { ARTIFACTS: { async put(key, value, options) {
+        stored.set(key, { bytes: Array.from(value), options });
+      } } };
+      const response = await handleRequest(new Request("http://worker/compile", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }), env, { instantiateFrom: async () => instance });
+      return { status: response.status, body: await response.json(), stored };
+    }
+    const file = (path, text) => ({ path, bytes: Buffer.from(text).toString("base64") });
+    const cases = [
+      { body: { files: [file("index.md", "# Home\n")], r2_prefix: "test" }, status: 200 },
+      { body: { files: [file("index.md", "# Home\n")], evidence: true, r2_prefix: "test" }, status: 200 },
+      { body: { files: [file("index.md", "# Home\n")], layout_path: "custom.html", r2_prefix: "test" }, status: 200 },
+      { body: { files: [file("index.md", "---\nparent: missing\n---\n# Home\n")] }, status: 422 },
+      { body: { files: [file("index.md", "---\nparent: missing\n---\n# Home\n")], html: true, evidence: true }, status: 422 },
+      { body: { files: [file("index.md", "---\nparent: missing\n---\n# Home\n"), file("layouts/main.html", "{{content}}")], html: true, evidence: true }, status: 422 },
+      { body: { files: [file("index.md", "# Home\n")], html: true, evidence: true }, status: 422 },
+      { body: { files: [file("index.md", "# Home\n")], html: true, layout_path: "custom.html" }, status: 422 },
+      { body: "{", status: 400, error: "BAD_JSON" },
+      { body: { files: [{ path: "index.md" }] }, status: 400, error: "BAD_REQUEST" },
+      { body: { files: [file("../index.md", "# Home\n")] }, status: 400, error: "INVALID_PATH" },
+      { body: { files: [file("index.md", "a"), file("./index.md", "b")] }, status: 400, error: "DUPLICATE_PATH" },
+    ];
+    for (const item of cases) {
+      const actual = await request(abi, item.body);
+      const expected = await request(control, item.body);
+      assert.equal(actual.status, item.status);
+      assert.equal(expected.status, item.status);
+      if (item.error) assert.equal(actual.body.error.code, item.error);
+      assert.deepEqual(actual.stored, expected.stored);
+      if (item.status !== 200) assert.equal(actual.stored.size, 0);
+      if (item.status === 200 || item.status === 422) {
+        assert.equal(actual.body.profile, "embed-ir");
+        assert.equal(expected.body.profile, "embed-ir+html+evidence");
+        for (const field of ["ok", "status", "compiler_id", "diagnostics", "artifacts", "evidence", "r2", "limits", "worker_caps"]) {
+          assert.deepEqual(actual.body[field], expected.body[field], field);
+        }
+      } else {
+        assert.deepEqual(actual.body, expected.body);
+      }
+    }
+    const fixture = resolve(oracle, "hosts/cloudflare-worker/fixtures/valid");
+    const full = { html: true, evidence: true, files: ["index.md", "layouts/main.html"].map(path => ({
+      path, bytes: readFileSync(join(fixture, path)).toString("base64"),
+    })), r2_prefix: "test" };
+    const actualFull = await request(abi, full);
+    const expectedFull = await request(control, full);
+    assert.equal(expectedFull.status, 200);
+    assert.ok(expectedFull.stored.has("test/index.html"));
+    if (actualFull.status === 200) {
+      assert.deepEqual(actualFull.stored, expectedFull.stored);
+      for (const field of ["ok", "status", "compiler_id", "diagnostics", "artifacts", "evidence", "r2", "limits", "worker_caps"]) {
+        assert.deepEqual(actualFull.body[field], expectedFull.body[field], field);
+      }
+    } else {
+      assert.equal(actualFull.status, 500);
+      assert.equal(actualFull.body.error.code, "ABI_FAILURE");
+      assert.match(actualFull.body.error.message, /status=-4$/);
+      assert.equal(actualFull.stored.size, 0);
+      console.log("BLOCKER Worker HTML/evidence request succeeds with Zig but Blood rejects it (ABI status -4)");
+    }
+    console.log("Matched Worker HTTP responses and uploaded IR artifacts, including malformed bundles");
+  }
   if (control) console.log("Matched Zig artifact bytes and diagnostics", resolve(process.argv[3]));
   console.log(blood ? "BLOOD_WORKER_IR_VERIFIED" : "REAL_ABI_VERIFIED Worker IR smoke only", resolve(artifact));
 }
