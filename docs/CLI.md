@@ -138,8 +138,11 @@ then with damage to the manifest, Doctor cache and proof reports.
 3. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. These probes
    compare bytes against Zig. Independent output checks remain open. Zig's deterministic
-   parser, tokenizer, renderer and topology properties in `src/fuzz.zig`
-   still need Blood equivalents. Phase timings vary per run; the inventory compares the timings schema and deterministic counters instead of raw nanoseconds. Run the full
+   parser, tokenizer and renderer properties in `src/fuzz.zig` still need
+   Blood equivalents. `tests/graph_properties.py` independently checks all
+   125 three-page parent graphs, including missing parents, self-parenting,
+   cycles and combinations of those errors; duplicate IDs and larger graphs
+   remain outside that check. Phase timings vary per run; the inventory compares the timings schema and deterministic counters instead of raw nanoseconds. Run the full
    `scripts/parity.py --skip-cases spike-validate` and
    `tests/adapter_parity.py` suites alongside this inventory on both Linux
    and macOS. Keep the intentional spike mismatch as a separate CI check.
