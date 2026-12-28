@@ -1,7 +1,7 @@
 namespace boris
 
 fn rendered(body: str) -> str {
-    match render_boris_body(body, "page.md", 0, false, "page.html") {
+    match render_boris_body(body, "page.md", 0, false, false, "page.html") {
         .Ok(html) => html,
         .Err(_) => "component error",
     }
@@ -72,7 +72,7 @@ test "footnotes definitions and components render oracle bytes" {
 }
 
 test "component errors are located in the source file" {
-    match render_boris_body("text\n\n<Aside>\n</Details>\n</Aside>\n<Nope>\n", "page.md", 3, false, "page.html") {
+    match render_boris_body("text\n\n<Aside>\n</Details>\n</Aside>\n<Nope>\n", "page.md", 3, false, false, "page.html") {
         .Ok(_) => assert false,
         .Err(diagnostics) => {
             assert diagnostics.len() == 2
@@ -114,7 +114,7 @@ test "images must come from the page's own asset tree" {
 
 test "XHTML quotes footnote markers and refuses verbatim HTML only in Markdown" {
     let body = "One[^n].\n\n[^n]: Note\n\n<Aside>\n<em>nested</em>\n</Aside>\n"
-    match render_boris_body(body, "page.md", 0, true, "page.html") {
+    match render_boris_body(body, "page.md", 0, true, false, "page.html") {
         .Ok(html) => {
             assert html.contains("data-footnote-ref=\"\"")
             assert html.contains("data-footnotes=\"\"")
@@ -123,7 +123,7 @@ test "XHTML quotes footnote markers and refuses verbatim HTML only in Markdown" 
         }
         .Err(_) => assert false,
     }
-    match render_boris_body("A <em>raw</em> tag.", "page.md", 0, true, "page.html") {
+    match render_boris_body("A <em>raw</em> tag.", "page.md", 0, true, false, "page.html") {
         .Ok(_) => assert false,
         .Err(errors) => {
             assert errors[0].code == "EXHTML"

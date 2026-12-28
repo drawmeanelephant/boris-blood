@@ -173,7 +173,76 @@ fn node_count_of(records: Vec<ArtifactRecord>, findings: Vec<Finding>) -> u64 {
     1 + records.len() + 3 + findings.len() + 3 + 6
 }
 
-pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>) -> str {
+const STRICT_PROOF_CSS: str = "body { font: 1em/1.5 Arial, sans-serif; color: #222; background: #fff; margin: 1em auto; max-width: 70em; }\n.proof-header, .proof-main, .proof-footer { padding: 0.5em; }\n.proof-nav ul { list-style: none; padding: 0; }\n.proof-nav li { display: inline; margin-right: 1em; }\n.proof-details { border: 1px solid #ccc; padding: 0.5em; margin: 1em 0; }\n.proof-summary { font-weight: bold; }\ntable { border-collapse: collapse; width: 100%; }\nth, td { border: 1px solid #ccc; padding: 0.4em; text-align: left; }\n.table-wrap { overflow: auto; }\na { color: #174781; }\na:focus { outline: 2px solid #174781; }"
+
+fn strict_proof_html(html: str) -> str {
+    let bytes: [u8] = html
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] != 60 {
+            out.push_byte(bytes[i])
+            i = i + 1
+            continue
+        }
+        let end: u64 = i
+        while end < bytes.len() && bytes[end] != 62 { end = end + 1 }
+        if end >= bytes.len() {
+            out.push_bytes(bytes[i..bytes.len()])
+            break
+        }
+        let token: str = html[i..end + 1].clone()
+        if token == "<style>" {
+            match find_sub(bytes, end + 1, "</style>") {
+                .Some(close) => {
+                    out.push_str("<style type=\"text/css\">\n")
+                    out.push_str(STRICT_PROOF_CSS)
+                    i = close
+                    continue
+                }
+                .None => {
+                    out.push_str(token)
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        if token.starts_with("<section ") {
+            out.push_str("<div")
+            out.push_str(token[8..token.len()])
+            i = end + 1
+            continue
+        }
+        if token.starts_with("<meta name=\"viewport\"") {
+            i = end + 1
+            continue
+        }
+        let repl: str = match token {
+            "<!DOCTYPE html>" => "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">",
+            "<meta charset=\"utf-8\">" => "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">",
+            "<header>" => "<div class=\"proof-header\">",
+            "</header>" => "</div>",
+            "<nav aria-label=\"Contents\">" => "<div class=\"proof-nav\">",
+            "</nav>" => "</div>",
+            "<main>" => "<div class=\"proof-main\">",
+            "</main>" => "</div>",
+            "<footer>" => "<div class=\"proof-footer\">",
+            "</footer>" => "</div>",
+            "</section>" => "</div>",
+            "<details>" => "<div class=\"proof-details\">",
+            "</details>" => "</div>",
+            "<summary>" => "<p class=\"proof-summary\">",
+            "</summary>" => "</p>",
+            "<table>" => "<table summary=\"Proof Pack evidence\">",
+            _ => token,
+        }
+        out.push_str(repl)
+        i = end + 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>, strict: bool) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let overall: str = overall_status(lines)
     let pbs: [u8] = pack_text
@@ -205,7 +274,8 @@ pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text
     write_html_relationships(mut b, records, lines, findings)
     write_html_inputs(target_name, mut b, artifacts_text, checks_text, claims_text, touches_text)
     w_lit(mut b, "</main>\n\n<footer>\n  <p>\n    This page is a deterministic static rendering of <code>_boris/proof/proof-pack.json</code>\n    (target <code>${target_name}</code>). It requires no JavaScript, loads no remote resources,\n    and is printable. A rendered page is not a new verification claim.\n  </p>\n</footer>\n</body>\n</html>\n")
-    finish(mut b)
+    let generated: str = finish(mut b)
+    if strict { strict_proof_html(generated) } else { generated }
 }
 
 fn write_attention(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<Finding>) {
