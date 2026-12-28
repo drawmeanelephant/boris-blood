@@ -90,7 +90,7 @@ client and contract come from the same revision as the parity corpus.
 ```sh
 work=$(mktemp -d)
 git -C "$HOME/dev/boris" archive b19bccc3b3acb8be20692d6c7c32750affc982be | tar -xf - -C "$work"
-(cd "$work" && zig build && zig build --build-file editor/build.zig)
+(cd "$work" && zig build -Dvcs-revision= && zig build --build-file editor/build.zig)
 blood pkg fetch
 blood build boris.main -o "$work/boris-blood"
 node tests/editor_integration.mjs "$work/boris-blood" "$work"
@@ -109,6 +109,11 @@ The test drives the requests made by `App.svelte`, `problems.svelte.ts` and
   advances and compare every forwarded diagnostic field with the compiler
   report. A separate one-shot Blood `validate --input content --report PATH`
   must match the supervised validation daemon's report byte for byte.
+- Run Build HTML through `/api/commands/run` with mode `html_build` at each
+  edit. Compare the report byte for byte with an isolated pinned Zig build.
+  Compare published files on success, excluding Preview's private cache.
+  On failure the report must omit stale proof checks and every file under
+  `dist/`, including the cache, must retain its previous bytes.
 - Rebuild via `/api/preview/rebuild`, which runs `build --input content
   --incremental --html-dir dist`. Compare the published manifest and all
   three HTML pages byte for byte with a separate pinned Zig build. Resolve
@@ -124,9 +129,7 @@ without Zig. The Node test exercises the client's transport and startup file
 selection and mirrors the preview pane's route lookup. Fingerprint parity
 covers the editor fixture. Pages with rewritten dependencies, documentation
 link candidates, relation chrome, head configuration or adapters use a
-Blood-specific key including the rendered digest. The separate Build HTML
-command also needs Blood
-`build --report`. Profile and adapter sessions remain unverified.
+Blood-specific key including the rendered digest. Profile and adapter sessions remain unverified.
 
 ### S4 — Wasm ABI (`compileBundle` feasibility probe + Worker)
 

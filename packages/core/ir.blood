@@ -388,7 +388,12 @@ pub fn build_report_json(ok: bool, content_root: str, out_dir: str, compiled: Co
     finish_report(mut b, diagnostic_records(compiled))
 }
 
-pub fn validation_report(input: str, out: str, ok: bool, records: Vec<Diagnostic>) -> str {
+pub struct ReportCheck {
+    pub id: str
+    pub status: str
+}
+
+pub fn html_report(input: str, out: str, ok: bool, records: Vec<Diagnostic>, checks: Vec<ReportCheck>) -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("{\n  \"schemaVersion\": \"html-build-report-0.2.0\",\n  \"compilerId\": ")
     w_q(mut b, COMPILER_ID)
@@ -400,6 +405,24 @@ pub fn validation_report(input: str, out: str, ok: bool, records: Vec<Diagnostic
     w_q(mut b, out)
     b.push_str(",\n  \"errorCount\": ")
     b.push_u64(watch_errors(records))
+    if ok && !checks.is_empty() {
+        let passed = true
+        for check in checks.view_of() {
+            if check.status == "failed" || check.status == "incomplete" { passed = false }
+        }
+        b.push_str(",\n  \"proofPack\": {\n    \"path\": \"_boris/proof/checks.json\",\n    \"allPassed\": ")
+        b.push_str(if passed { "true" } else { "false" })
+        b.push_str(",\n    \"checks\": [")
+        for i in 0..checks.len() {
+            if i > 0 { b.push_str(",") }
+            b.push_str(" {\"id\": ")
+            w_q(mut b, checks[i].id)
+            b.push_str(", \"status\": ")
+            w_q(mut b, checks[i].status)
+            b.push_str("}")
+        }
+        b.push_str(" ]\n  }")
+    }
     b.push_str(",\n  \"diagnostics\": [")
     finish_report(mut b, records)
 }

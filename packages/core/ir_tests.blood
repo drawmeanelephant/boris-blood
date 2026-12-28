@@ -482,3 +482,13 @@ test "build report renders scanner path locations as null" {
     assert report.contains("\"line\": null")
     assert report.contains("\"column\": null")
 }
+
+test "HTML reports distinguish build success from the proof verdict" {
+    for status in ["passed", "not-applicable", "failed", "incomplete"] {
+        let checks: Vec<ReportCheck> = [ReportCheck { id: "rendered-search", status: status.clone() }]
+        let report = html_report("content", "dist", true, [], checks)
+        assert report.contains("\"ok\": true")
+        assert report.contains("\"allPassed\": true") == (status == "passed" || status == "not-applicable")
+        assert !html_report("content", "dist", false, [], checks).contains("proofPack")
+    }
+}

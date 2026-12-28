@@ -167,7 +167,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
         if !d.is_warning { state.summary = boris.core.render_diag(d); break }
     }
     if validating && !config.report.is_empty() {
-        write_validation_report(config, code, stats.diagnostics)
+        write_html_report(config, code, stats)
     }
     if config.watch_json {
         let pages: Option<u64> = if validating { .None } else { .Some(stats.pages_written) }
