@@ -96,7 +96,8 @@ fn first_page_body(source: str) -> (boris.core.Compiled, boris.core.ExpansionRes
 test "links to Markdown sources point at the published route" {
     let (compiled, expanded) = first_page_body(
         "[b](guides/b.md#x) [c](./guides/b.md?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n")
-    let linked = rewrite_doc_links(expanded, compiled.pages[0].clone(), page_ids_by_source(compiled.pages))
+    let material = std.bytes.Bytes.new()
+    let linked = rewrite_doc_links(expanded, compiled.pages[0].clone(), page_ids_by_source(compiled.pages), mut material)
     assert linked.text == "[b](moved.html#x) [c](moved.html?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n"
 }
 

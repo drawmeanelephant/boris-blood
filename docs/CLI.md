@@ -80,7 +80,13 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
 ## Release blockers in priority order
 
 1. **Match incremental build output.** Both binaries exit 0 for
-   `build --incremental`, but their output trees differ. Blood now emits an incremental manifest for editor preview.
+   `build --incremental`. The valid and theme fixtures match for the manifest,
+   heading harvest and evidence state after cold builds, warm builds and edits.
+   Blood still omits `doctor-analysis/default.bin`. The wiki fragment test checks
+   heading harvest and evidence state only. Wiki and include fingerprints still
+   use the rendered-output fallback. Cache digests use Blood’s pre-alpha,
+   unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
+   to repeat the JSON comparisons.
 2. **Restore the automation interface.** Pages, target layouts and profiles, strict
    output, scan, RAG and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and

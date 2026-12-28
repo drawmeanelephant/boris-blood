@@ -1338,11 +1338,16 @@ struct HtmlPage {
 }
 
 struct HtmlPagePlan {
+    doclinks: std.bytes.Bytes
+    has_includes: bool
     wiki: boris.core.WikiPlan
     bootstrap: str
 }
 
 struct RewrittenPage {
+    doclinks: std.bytes.Bytes
+    has_dependencies: bool
+    heading_ids: Vec<str>
     page: u64
     text: str
 }
@@ -1423,11 +1428,13 @@ fn plan_html_pages(
     for page in pages.view_of() {
         let expanded: boris.core.ExpansionResult = boris.core.expand_page(page, sources)
         if !expanded.diagnostics.is_empty() { return .Err(expanded.diagnostics) }
-        let plan: boris.core.WikiPlan = boris.core.plan_wiki(rewrite_doc_links(expanded, page, ids), sources)
+        let doclinks = std.bytes.Bytes.new()
+        let linked = rewrite_doc_links(expanded, page, ids, mut doclinks)
+        let plan: boris.core.WikiPlan = boris.core.plan_wiki(linked, sources)
         if !plan.diagnostics.is_empty() { return .Err(plan.diagnostics) }
         let bootstrap: boris.core.WikiRewrite = boris.core.rewrite_wiki(plan, page, pages, [], false)
         if !bootstrap.diagnostics.is_empty() { return .Err(bootstrap.diagnostics) }
-        plans.push(HtmlPagePlan { wiki: plan, bootstrap: bootstrap.text })
+        plans.push(HtmlPagePlan { wiki: plan, bootstrap: bootstrap.text, doclinks: doclinks, has_includes: expanded.text != page.body })
     }
     .Ok(plans)
 }
@@ -1573,7 +1580,11 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         let rewrite: boris.core.WikiRewrite = boris.core.rewrite_wiki(
             plans[index].wiki.clone(), pages[index].clone(), pages, headings, true)
         if !rewrite.diagnostics.is_empty() { return .Err(report_diagnostics(rewrite.diagnostics, mut stats)?) }
-        rewritten.push(RewrittenPage { page: index, text: rewrite.text })
+        rewritten.push(RewrittenPage {
+            page: index, text: rewrite.text, doclinks: plans[index].doclinks.clone(),
+            has_dependencies: plans[index].has_includes || !plans[index].wiki.links.is_empty(),
+            heading_ids: headings[rewritten.len()].ids.clone(),
+        })
         // Validation finds the same image errors while rendering, after every
         // page's fragments have been checked.
         if config.command == "build" {
@@ -2075,6 +2086,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     if config.incremental && !stage_manifest(stage, config, compiled.sources, preflight, pages, theme_assets)? {
         return target_failure("MissingManifestSource")
     }
+    if config.incremental { stage_evidence_state(stage, config.target, artifacts, outcome)? }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {
