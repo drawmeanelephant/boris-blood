@@ -2,6 +2,8 @@
 import argparse
 from pathlib import Path
 import sys
+import tempfile
+import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cli_inventory as inventory
@@ -61,6 +63,16 @@ def fixture(page):
                 default_layout_bytes=LAYOUT)
 
 
+def profile_switch(binary, site, corpus):
+    inventory.parity.assemble_site(str(site), fixture(PAGE), str(corpus))
+    rows = [inventory.run(binary, site, f"build --quiet --incremental --target-profile default={profile}")
+            for profile in ("html", "xhtml", "html")]
+    pages = [row["tree"]["dist/index.html"] for row in rows]
+    assert all(row["exit"] == 0 for row in rows)
+    assert pages[0] != pages[1] and pages[0] == pages[2]
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("corpus", "oracle", "candidate"):
@@ -68,6 +80,7 @@ def main():
     args = parser.parse_args()
     args.oracle = args.oracle.resolve()
     args.candidate = args.candidate.resolve()
+    inventory.parity.verify_pin(str(args.corpus), str(Path(__file__).resolve().parents[1]))
     failures = 0
     for count, (probe, case) in enumerate(cases(args.corpus), 1):
         zig, blood, fields = inventory.compare_probe(args, case, probe)
@@ -76,6 +89,16 @@ def main():
         if fields:
             print(probe, *inventory.parity.compare_results(zig, blood), sep="\n  ")
             failures += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        site = Path(tmp) / "site"
+        expected = profile_switch(args.oracle, site, args.corpus)
+        shutil.rmtree(site)
+        actual = profile_switch(args.candidate, site, args.corpus)
+        for step, (zig, blood) in enumerate(zip(expected, actual, strict=True), 1):
+            count += 1
+            if zig != blood:
+                print(f"incremental profile switch step {step}", *inventory.parity.compare_results(zig, blood))
+                failures += 1
     if failures:
         raise SystemExit(f"{failures} target profile mismatches")
     print(f"{count} target profile comparisons matched")
