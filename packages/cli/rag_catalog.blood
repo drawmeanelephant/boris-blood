@@ -1,0 +1,206 @@
+namespace boris
+
+struct RagRow {
+    id: str
+    path: str
+    category: str
+    title: str
+    entity: str = ""
+    role: str = ""
+    parent: str = ""
+    tags: str
+}
+
+fn rag_cell(text: str) -> str {
+    context_text(text, .Contents).replace("\\", "\\\\").replace("|", "\\|")
+}
+
+fn rag_code(value: str) -> str {
+    let text = context_text(value, .Contents)
+    let fence = "`"
+    if text.contains("`") {
+        while text.contains(fence) { fence = "${fence}`" }
+    }
+    let pad = if text.starts_with("`") || text.ends_with("`") { " " } else { "" }
+    "${fence}${pad}${text}${pad}${fence}"
+}
+
+fn rag_plain(tag: str) -> bool {
+    if tag.is_empty() || tag.trim() != tag || tag.ends_with(":") || tag.contains(": ") ||
+        tag.contains(" #") || context_text(tag, .Contents) != tag { return false }
+    let typed: Vec<str> = ["null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE",
+        "yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF",
+        "y", "Y", "n", "N", ".inf", ".Inf", ".INF", ".nan", ".NaN", ".NAN"]
+    if typed.contains(tag) { return false }
+    let indicators: [u8] = "-?:#&*!|>'%@`"
+    let bs: [u8] = tag
+    for c in indicators { if bs[0] == c { return false } }
+    let numeric = true
+    let digit = false
+    let dot = false
+    for c in bs {
+        if c == 127 || c == 34 || c == 44 || c == 91 || c == 93 || c == 123 || c == 125 { return false }
+        if c >= 48 && c <= 57 { digit = true }
+        else if c == 46 && !dot { dot = true }
+        else if c != 95 { numeric = false }
+    }
+    !(numeric && digit)
+}
+
+fn rag_tags(tags: Vec<str>) -> str {
+    let values: Vec<str> = []
+    for tag in tags.view_of() { values.push(if rag_plain(tag) { tag.clone() } else { context_yaml(tag) }) }
+    "[${std.text.join(values, ", ")}]"
+}
+
+fn rag_seed(path: str, doc: str) -> RagRow {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1]
+    let title = name[0..name.len() - 3].clone()
+    let id = "system/${title}"
+    let tags: Vec<str> = []
+    let front = false
+    let first = true
+    for raw in doc.split("\n").view_of() {
+        let line = raw.trim()
+        if first && line == "---" { first = false; front = true; continue }
+        first = false
+        if front {
+            if line == "---" { front = false }
+            else if line.starts_with("rag_id:") { id = line[7..line.len()].trim().clone() }
+            else if line.starts_with("tags:") {
+                let value = line[5..line.len()].trim()
+                if value.starts_with("[") && value.ends_with("]") {
+                    let tokens = value[1..value.len() - 1].clone().split(",")
+                    for token in tokens.view_of() {
+                        let t = token.trim().clone()
+                        if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t = t[1..t.len() - 1].clone() }
+                        if !t.is_empty() { tags.push(t) }
+                    }
+                }
+            }
+            continue
+        }
+        if line.is_empty() { continue }
+        let bs: [u8] = line
+        let n: u64 = 0
+        while n < bs.len() && bs[n] == 35 { n += 1 }
+        if n > 0 && n < bs.len() { title = line[n..line.len()].trim().clone() }
+        break
+    }
+    RagRow { id: id, path: "system/${path}", category: "system", title: title,
+        tags: if tags.is_empty() { "[boris, system]" } else { rag_tags(tags) } }
+}
+
+fn rag_json(row: RagRow) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"rag_id\":${boris.core.watch_quote(row.id)},\"rag_path\":${boris.core.watch_quote(row.path)},\"category\":${boris.core.watch_quote(row.category)},")
+    b.push_str("\"title\":${boris.core.watch_quote(row.title)},\"entity_id\":${boris.core.watch_quote(row.entity)},\"role\":${boris.core.watch_quote(row.role)},")
+    b.push_str("\"parent_entry\":${boris.core.watch_quote(row.parent)},\"tags\":${boris.core.watch_quote(row.tags)}}\n")
+    finish(mut b)
+}
+
+fn rag_relations(pages: Vec<boris.core.Page>) -> str {
+    let children: Vec<Vec<u64>> = []
+    for page in pages.view_of() { children.push([]) }
+    let edges = std.bytes.Bytes.new()
+    let i: u64 = 0
+    for page in pages.view_of() {
+        if page.parent_index is .Some(parent) {
+            children[parent].push(i)
+            edges.push_str("parent\t${page.id}\t->\t${pages[parent].id}\n")
+        }
+        i += 1
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str(RAG_HUBS)
+    i = 0
+    for page in pages.view_of() {
+        let title = context_text(page.title ?? page.id.clone(), .Heading)
+        let label = if page.parent.is_some() { "Parent" } else { "Root" }
+        let path = "content/pages/${page.id}.md"
+        b.push_str("### ${rag_code(page.id)} — ${title}\n\n- ${label} RAG: ${rag_code(path)}\n- Children:\n")
+        if children[i].is_empty() { b.push_str("  - *(none)*\n") }
+        for j in children[i].view_of() {
+            let child = pages[j]
+            let child_title = context_text(child.title ?? child.id.clone(), .Contents)
+            let child_path = "content/pages/${child.id}.md"
+            b.push_str("  - ${rag_code(child.id)} (${child_title}) → ${rag_code(child_path)}\n")
+        }
+        b.push_byte(10)
+        i += 1
+    }
+    b.push_str("## Edge list (machine-friendly)\n\n```\n")
+    b.push_str(finish(mut edges))
+    b.push_str("```\n")
+    finish(mut b)
+}
+
+fn rag_complete(config: CliConfig, compiled: boris.core.Compiled, docs: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rows: Vec<RagRow> = [
+        RagRow { id: "meta/index", path: "INDEX.md", category: "meta", title: "Boris RAG corpus — INDEX", tags: "[index, catalog, retrieval-map]" },
+        RagRow { id: "meta/upload-guide", path: "UPLOAD-GUIDE.md", category: "meta", title: "Upload guide — Grok, Gemini, and similar chat LLMs", tags: "[upload, grok, gemini, llm, rag]" },
+        RagRow { id: "graph/entity-catalog", path: "graph/entity-catalog.md", category: "graph", title: "Entity catalog", tags: "[graph, catalog, entities]" },
+        RagRow { id: "graph/relations", path: "graph/relations.md", category: "graph", title: "Graph relations (parent hierarchy)", tags: "[graph, relations, hierarchy, trunk, satellite]" },
+    ]
+    let files: Vec<ContextFile> = []
+    let root = "docs/rag/system"
+    if std.sys.Fs.exists(root)? && !target_path_linked(root) {
+        let seeds: Vec<str> = []
+        walk_output_files(root, "", mut seeds)?
+        seeds.sort_by(|a, b| boris.core.cmp_str(a, b))
+        for path in seeds.view_of() {
+            if !path.ends_with(".md") { continue }
+            let input = read_source(std.path.join(root, path), root)?
+            if input.text is .Some(doc) {
+                rows.push(rag_seed(path, doc))
+                files.push(ContextFile { path: "system/${path}", doc: doc.clone() })
+                progress(!config.quiet, "  rag system  system/${path}\n")?
+            } else {
+                std.sys.Stdio.eprintln("error: I/O or system failure: InvalidUtf8")
+                return 3
+            }
+        }
+    }
+    let system = files.len()
+    let entities = std.bytes.Bytes.new()
+    entities.push_str(RAG_ENTITIES)
+    let i: u64 = 0
+    for page in compiled.pages.view_of() {
+        let path = "content/pages/${page.id}.md"
+        let role = if page.parent.is_some() { "satellite" } else { "trunk" }
+        let title = page.title ?? page.id.clone()
+        entities.push_str("| ${rag_cell(rag_code(page.id))} | ${rag_cell(title)} | ${role} | ${rag_cell(rag_code(page.source_path))} | ${rag_cell(rag_code(path))} |\n")
+        rows.push(RagRow { id: "content/${page.id}", path: path.clone(), category: "content", title: title.clone(),
+            entity: page.id.clone(), role: role, parent: page.parent.clone() ?? "", tags: rag_tags(page.tags) })
+        progress(!config.quiet, "  rag page    ${path}\n")?
+        files.push(ContextFile { path: path, doc: docs[i].clone() })
+        i += 1
+    }
+    files.push(ContextFile { path: "graph/entity-catalog.md", doc: finish(mut entities) })
+    files.push(ContextFile { path: "graph/relations.md", doc: rag_relations(compiled.pages) })
+    progress(!config.quiet, "  rag graph   graph/entity-catalog.md\n  rag graph   graph/relations.md\n")?
+    files.push(ContextFile { path: "UPLOAD-GUIDE.md", doc: RAG_GUIDE })
+    rows.sort_by(|a, b| boris.core.cmp_str(a.path, b.path))
+    let index = std.bytes.Bytes.new()
+    index.push_str(RAG_INDEX)
+    index.push_str("| system | ${system} |\n| content pages | ${i} |\n| graph | 2 |\n| catalog entries | ${rows.len()} |\n")
+    index.push_str(RAG_ARTIFACTS)
+    let json = std.bytes.Bytes.new()
+    for row in rows.view_of() {
+        let entity = if row.entity.is_empty() { "—" } else { rag_cell(rag_code(row.entity)) }
+        index.push_str("| ${rag_cell(rag_code(row.path))} | ${row.category} | ${rag_cell(row.title)} | ${entity} |\n")
+        json.push_str(rag_json(row))
+    }
+    index.push_str(RAG_SCHEMA)
+    let meta = "{\"format\":\"boris-rag\",\"schema_version\":2,\"boris_version\":\"${rag_version()}\""
+    index.push_str("${meta}}\n```\n")
+    files.push(ContextFile { path: "INDEX.md", doc: finish(mut index) })
+    files.push(ContextFile { path: "catalog.jsonl", doc: finish(mut json) })
+    files.push(ContextFile { path: "catalog_meta.json", doc: "${meta},\"vcs_revision\":\"\"}\n" })
+    if !rag_publish(config, files)? { return 3 }
+    progress(!config.quiet, "RAG complete-corpus export done.\n  system=${system}  pages=${i}  graph=2  catalog=${rows.len()}\n")?
+    if !config.quiet { print_pipeline_diagnostics(compiled, false)? }
+    progress(!config.quiet, "ok: wrote complete RAG corpus under ${config.out_dir} (${i} page(s), ${rows.len()} catalog entries)\n")?
+    0
+}

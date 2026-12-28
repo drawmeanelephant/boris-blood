@@ -1,0 +1,154 @@
+// Static Markdown from the pinned Boris rag_emit.zig (b19bccc3).
+namespace boris
+
+const RAG_ENTITIES: str = """
+---
+rag_id: graph/entity-catalog
+rag_path: graph/entity-catalog.md
+category: graph
+tags: [graph, catalog, entities]
+related:
+  - graph/relations.md
+---
+
+# Entity catalog
+
+Content entities after shared scan / parse / graph validation.
+Pages are the only first-class graph nodes; asides are not nodes.
+
+| entity_id | title | role | source | RAG path |
+|-----------|-------|------|--------|----------|
+
+"""
+
+const RAG_HUBS: str = """
+---
+rag_id: graph/relations
+rag_path: graph/relations.md
+category: graph
+tags: [graph, hierarchy, trunk, satellite]
+related:
+  - graph/entity-catalog.md
+---
+
+# Graph relations (parent hierarchy)
+
+Edges come from page frontmatter `parent: <entity-id>`. Hubs and direct child
+lists are ordered by `entity_id`; parent chains may be nested but must remain
+acyclic. Invalid graphs never publish this file (shared `graph.validate` must
+pass first).
+
+## Hierarchy hubs
+
+
+"""
+
+const RAG_INDEX: str = """
+---
+rag_id: meta/index
+rag_path: INDEX.md
+category: meta
+tags: [index, catalog, retrieval-map]
+---
+
+# Boris RAG corpus — INDEX
+
+Master retrieval map for the Boris complete-corpus RAG export. Upload
+this directory tree to a chat LLM knowledge base. Content pages are
+verbatim authoring documents (frontmatter, H1s, and `<Aside>` /
+`<Details>` syntax preserved).
+
+## Counts
+
+| Segment | Count |
+|---------|------:|
+
+"""
+
+const RAG_ARTIFACTS: str = """
+
+## Generated artifacts
+
+| Path | Role |
+|------|------|
+| `INDEX.md` | This retrieval map (catalog row) |
+| `UPLOAD-GUIDE.md` | Upload notes (catalog row) |
+| `catalog.jsonl` | Machine catalog — **not** a catalog row |
+| `catalog_meta.json` | Format + versions — **not** a catalog row |
+| `system/**` | Curated architecture seeds |
+| `content/pages/**` | Verbatim content page sources |
+| `graph/entity-catalog.md` | Entity table |
+| `graph/relations.md` | Parent hierarchy edges |
+
+## Full catalog
+
+| rag_path | category | title | entity_id |
+|----------|----------|-------|-----------|
+
+"""
+
+const RAG_SCHEMA: str = """
+
+## Catalog schema (stable field order)
+
+```text
+rag_id, rag_path, category, title, entity_id, role, parent_entry, tags
+```
+
+Rows sorted by `rag_path`. No timestamps, absolute paths, hostnames,
+or random ids. Content documents are complete authoring sources:
+frontmatter and H1s are preserved, and `<Aside>` / `<Details>`
+remain authoring syntax (no `:::kind` export representation).
+
+### catalog_meta.json
+
+```json
+
+"""
+
+const RAG_GUIDE: str = """
+---
+rag_id: meta/upload-guide
+rag_path: UPLOAD-GUIDE.md
+category: meta
+tags: [upload, grok, gemini, llm, rag]
+related:
+  - INDEX.md
+---
+
+# Upload guide — Grok, Gemini, and similar chat LLMs
+
+## What to upload
+
+Upload the **entire** generated RAG directory. Prefer folder upload when
+the product supports it.
+
+Minimum useful set if you must subset:
+
+1. `INDEX.md` (always)
+2. All of `system/` (Boris behavior)
+3. All of `content/` (site knowledge)
+4. All of `graph/` (relations)
+
+Optional for scripts: `catalog.jsonl` and `catalog_meta.json` (machine
+files; not catalog rows).
+
+For normal site-writing work, the **working-context packs** (`--rag`
+without `--complete`) are the recommended upload: a small number of
+bounded files plus a `manifest.json` sidecar that is not meant for upload.
+
+## Regenerating this corpus
+
+```bash
+zig build run -- --input content --rag --complete
+zig build run -- --input content --rag --complete --rag-dir ./uploads/boris-rag
+```
+
+## Integrity notes
+
+- Paths inside documents are logical RAG paths (not OS-absolute).
+- Graph-dependent files are published only after shared `graph.validate` succeeds.
+- Content pages are verbatim authoring documents; `<Aside>` / `<Details>`
+  remain authoring syntax (no `:::kind` export representation).
+
+"""

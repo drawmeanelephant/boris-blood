@@ -180,11 +180,16 @@ jobs:
           python3 tests/adapter_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/m5.txt"
       - name: Compare incremental JSON and Doctor caches after cold, warm and edited builds
         run: python3 tests/incremental_cache.py "$RUNNER_TEMP/boris-blood" oracle-src
-      - name: Context export parity
+      - name: Context and RAG export parity
         shell: bash
         run: |
           set -o pipefail
           python3 -B tests/context_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/context.txt"
+      - name: Sitemap and RSS export parity
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/publication_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/publication.txt"
       - name: Full parity (required)
         shell: bash
         run: |

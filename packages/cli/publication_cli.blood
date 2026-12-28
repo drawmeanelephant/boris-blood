@@ -1,0 +1,64 @@
+namespace boris
+
+fn publication_flag(flag: str) -> bool {
+    flag == "--sitemap" || flag == "--sitemap-path" || flag == "--rss" || flag == "--rss-path" ||
+        flag == "--rss-title" || flag == "--rss-description" || flag == "--rss-limit" || flag == "--site-url"
+}
+
+fn valid_sitemap_path(path: str) -> bool {
+    if path.len() >= 1024 || !boris.core.valid_plan_path(path) { return false }
+    for cp in path.chars() {
+        if cp < 32 || cp == 127 { return false }
+    }
+    let key = lower_str(path)
+    !watch_overlap(key, ".boris-cache") && !watch_overlap(key, "_boris/search")
+}
+
+fn sitemap_collision(config: CliConfig) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: SitemapOutputCollision")
+    2
+}
+
+fn run_rss(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let site = match config.site { .Some(value) => value, .None => return 2 }
+    let feed = match config.rss { .Some(value) => value, .None => return 2 }
+    let xml = render_rss(site, site.url.clone() ?? "", compiled.pages, feed.limit)
+    for cp in xml.chars() {
+        if (cp < 32 && cp != 9 && cp != 10 && cp != 13) || cp == 65534 || cp == 65535 {
+            std.sys.Stdio.eprintln("error: RSS projection validation failed: InvalidXml")
+            return 1
+        }
+    }
+    let dest = std.path.normalize(feed.path)
+    if std.sys.Fs.exists(dest)? && std.sys.Fs.lstat(dest)?.kind is .Dir {
+        std.sys.Stdio.eprintln("error: I/O or system failure: IsDir")
+        return 3
+    }
+    let parent = route_parent(dest)
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    std.sys.Fs.write_atomic(dest, std.bytes.of_str(xml))?
+    if !config.quiet {
+        std.sys.Stdio.eprintln("ok: wrote RSS 2.0 feed to ${feed.path} (${compiled.pages.len()} page(s))")
+    }
+    0
+}
+
+fn deployment_url(raw: str) -> Option<str> {
+    if raw.len() > 2048 || decode_escapes(raw, true).is_none() { return .None }
+    let base = boris.core.normalize_url(raw)?
+    let authority = base.split("/")[2]
+    let parts = authority.split(":")
+    if parts.len() > 2 || parts[0].len() > 253 { return .None }
+    for label in parts[0].split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return .None }
+    }
+    if parts.len() == 2 {
+        for cp in parts[1].chars() { if cp < 48 || cp > 57 { return .None } }
+        if (parse_nonneg_i64(parts[1]) ?? 65536) > 65535 { return .None }
+    }
+    for cp in base.chars() {
+        if cp > 126 || cp == 34 || cp == 35 || cp == 60 || cp == 62 || cp == 63 ||
+            cp == 91 || cp == 92 || cp == 93 || cp == 94 || cp == 96 || cp >= 123 && cp <= 125 { return .None }
+    }
+    .Some(base)
+}

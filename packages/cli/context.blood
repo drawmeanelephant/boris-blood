@@ -9,15 +9,25 @@ fn parse_export_size(raw: str) -> u64 {
     }
 }
 
-fn validate_context_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if config.input.starts_with("/") {
+fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if config.command != "rag" && config.input.starts_with("/") {
+        if config.command == "rss" {
+            std.sys.Stdio.eprintln("error: invalid RSS configuration: AbsolutePath")
+            return 2
+        }
         std.sys.Stdio.eprintln("error: I/O or system failure: AbsoluteContentRoot")
         return 3
     }
     let cwd = std.sys.Fs.resolve(".")?
     let root = std.path.relative(cwd, std.sys.Fs.resolve(config.input)?)
     let out = std.path.normalize(config.out_dir)
-    for path in [out.clone(), "${out}.boris-stage", "${out}.boris-context-stage", "${out}.boris-context-prev"] {
+    let kind = config.command
+    let paths: Vec<str> = [out.clone(), "${out}.boris-stage"]
+    if kind != "rss" {
+        paths.push("${out}.boris-${kind}-stage")
+        paths.push("${out}.boris-${kind}-prev")
+    }
+    for path in paths.view_of() {
         let absolute = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(cwd, path)) }
         let rel = std.path.relative(cwd, absolute)
         let problem = if rel == ".." || rel.starts_with("../") { "WorkspaceEscape" }
@@ -267,15 +277,15 @@ fn context_manifest(config: CliConfig, total: u64, selected: u64, relations: u64
     finish(mut b)
 }
 
-fn publish_context(out: str, files: Vec<ContextFile>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let stage = "${out}.boris-context-stage"
-    let backup = "${out}.boris-context-prev"
+fn publish_export(out: str, kind: str, files: Vec<ContextFile>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stage = "${out}.boris-${kind}-stage"
+    let backup = "${out}.boris-${kind}-prev"
     if std.sys.Fs.exists(stage)? || std.sys.Fs.exists(backup)? { return false }
     let parent = route_parent(stage)
     if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
     std.sys.Fs.create_dir(stage)?
     defer { let _ = try std.sys.Fs.remove_tree(stage) }
-    std.sys.Fs.create_dir("${stage}/pages")?
+    if kind == "context" { std.sys.Fs.create_dir("${stage}/pages")? }
     for file in files.view_of() {
         let path = std.path.join(stage, file.path)
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage.clone())?
@@ -295,18 +305,23 @@ fn publish_context(out: str, files: Vec<ContextFile>) -> bool needs { std.sys.Fs
     true
 }
 
-fn run_context(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let selected = context_selection(compiled.pages, config.scope)
-    if selected.is_empty() && !config.scope.is_empty() {
-        std.sys.Stdio.eprintln("error: export projection failed: InvalidScope")
-        return 1
-    }
+fn export_sources(compiled: boris.core.Compiled) -> Map<str, str> {
     let sources = Map.new<str, str>()
     for input in compiled.sources.view_of() {
         if input.text is .Some(text) {
             sources.insert(boris.core.relative_source_path(input.path, input.root), text.clone())
         }
     }
+    sources
+}
+
+fn run_context(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let selected = context_selection(compiled.pages, config.scope)
+    if selected.is_empty() && !config.scope.is_empty() {
+        std.sys.Stdio.eprintln("error: export projection failed: InvalidScope")
+        return 1
+    }
+    let sources = export_sources(compiled)
     let relations: u64 = 0
     for page in compiled.pages.view_of() { relations += page.relations.len() }
     let schema = if relations > 0 { boris.core.SEMANTIC_SCHEMA_VERSION } else { boris.core.BASE_SCHEMA_VERSION }
@@ -351,7 +366,7 @@ fn run_context(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { s
     let manifest = context_manifest(config, compiled.pages.len(), selected.len(), relations, selected_relations, schema, files, parts)
     files.push(ContextFile { path: "manifest.json", doc: manifest })
     for part in parts.files.view_of() { files.push(part.clone()) }
-    if !publish_context(std.path.normalize(config.out_dir), files)? {
+    if !publish_export(std.path.normalize(config.out_dir), config.command, files)? {
         std.sys.Stdio.eprintln("error: I/O or system failure: ContextPublishFailed")
         return 3
     }

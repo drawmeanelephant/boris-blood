@@ -270,7 +270,7 @@ fn find_byte(s: str, needle: str) -> Option<u64> {
     try { .Some(s.find(needle)?) } catch { std.NotFound { .. } => .None }
 }
 
-fn normalize_url(raw: str) -> Option<str> {
+pub fn normalize_url(raw: str) -> Option<str> {
     let rest: str = if raw.starts_with("https://") {
         raw[8..raw.len()].clone()
     } else if raw.starts_with("http://") {
