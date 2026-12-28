@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **79 matches and 38 gaps** on
-macOS arm64, Blood 0.0.25 at revision `7230955`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **80 matches and 37 gaps** on
+macOS arm64, Blood 0.0.25 at revision `7814d22`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
