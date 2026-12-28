@@ -100,7 +100,7 @@ fn is_ancestor(pages: Vec<boris.core.Page>, current: u64, idx: u64) -> bool {
     }
 }
 
-fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<boris.core.Page>, current: u64, cur_route: str, idx: u64, is_root: bool) {
+fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<boris.core.Page>, current: u64, cur_route: str, idx: u64, is_root: bool, strict: bool) {
     let p: boris.core.Page = pages[idx]
     let is_current: bool = idx == current
     let is_anc: bool = !is_current && is_ancestor(pages, current, idx)
@@ -111,7 +111,7 @@ fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<boris.core.Page>, current:
     w_lit(mut b, "\"><a href=\"")
     w_esc(mut b, rel_href(cur_route, route_of(p)))
     w_lit(mut b, "\"")
-    if is_current { w_lit(mut b, " aria-current=\"page\"") }
+    if is_current && !strict { w_lit(mut b, " aria-current=\"page\"") }
     w_lit(mut b, ">")
     w_esc(mut b, display_title(p))
     w_lit(mut b, "</a>")
@@ -127,26 +127,26 @@ fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<boris.core.Page>, current:
         w_lit(mut b, "\n<ul>\n")
         for ci in kids.view_of() {
             if is_draft(pages[ci]) { continue }
-            append_nav_node(mut b, pages, current, cur_route, ci, false)
+            append_nav_node(mut b, pages, current, cur_route, ci, false, strict)
         }
         w_lit(mut b, "</ul>\n")
     }
     w_lit(mut b, "</li>\n")
 }
 
-pub fn render_nav(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_nav(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "<nav class=\"site-nav\" aria-label=\"Site\">\n<ul>\n")
+    w_lit(mut b, if strict { "<div class=\"site-nav\">\n<ul>\n" } else { "<nav class=\"site-nav\" aria-label=\"Site\">\n<ul>\n" })
     for i in 0..pages.len() {
         if pages[i].parent.is_some() { continue }
         if is_draft(pages[i]) { continue }
-        append_nav_node(mut b, pages, current, cur_route, i, true)
+        append_nav_node(mut b, pages, current, cur_route, i, true, strict)
     }
-    w_lit(mut b, "</ul>\n</nav>")
+    w_lit(mut b, if strict { "</ul>\n</div>" } else { "</ul>\n</nav>" })
     finish(mut b)
 }
 
-pub fn render_breadcrumb(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_breadcrumb(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let chain: Vec<u64> = []
     loop (cur: u64 = current) {
         chain.push(cur)
@@ -156,13 +156,13 @@ pub fn render_breadcrumb(pages: Vec<boris.core.Page>, current: u64, cur_route: s
         }
     }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\">\n<ol>\n")
+    w_lit(mut b, if strict { "<div class=\"breadcrumb\">\n<ol>\n" } else { "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\">\n<ol>\n" })
     loop (i: u64 = chain.len()) {
         if i == 0 { break }
         let idx: u64 = chain[i - 1]
         let p: boris.core.Page = pages[idx]
         if i == 1 {
-            w_lit(mut b, "<li aria-current=\"page\">")
+            w_lit(mut b, if strict { "<li class=\"is-current\">" } else { "<li aria-current=\"page\">" })
             w_esc(mut b, display_title(p))
             w_lit(mut b, "</li>\n")
         } else {
@@ -174,11 +174,11 @@ pub fn render_breadcrumb(pages: Vec<boris.core.Page>, current: u64, cur_route: s
         }
         continue(i - 1)
     }
-    w_lit(mut b, "</ol>\n</nav>")
+    w_lit(mut b, if strict { "</ol>\n</div>" } else { "</ol>\n</nav>" })
     finish(mut b)
 }
 
-pub fn render_children(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_children(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let kids: Vec<u64> = children_of(pages, current)
     let any_advertised: bool = {
         let found: bool = false
@@ -189,7 +189,7 @@ pub fn render_children(pages: Vec<boris.core.Page>, current: u64, cur_route: str
     }
     if !any_advertised { return "" }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "<nav class=\"page-children\" aria-label=\"Children\">\n<ul>\n")
+    w_lit(mut b, if strict { "<div class=\"page-children\">\n<ul>\n" } else { "<nav class=\"page-children\" aria-label=\"Children\">\n<ul>\n" })
     for ci in kids.view_of() {
         if is_draft(pages[ci]) { continue }
         w_lit(mut b, "<li><a href=\"")
@@ -198,25 +198,25 @@ pub fn render_children(pages: Vec<boris.core.Page>, current: u64, cur_route: str
         w_esc(mut b, display_title(pages[ci]))
         w_lit(mut b, "</a></li>\n")
     }
-    w_lit(mut b, "</ul>\n</nav>")
+    w_lit(mut b, if strict { "</ul>\n</div>" } else { "</ul>\n</nav>" })
     finish(mut b)
 }
 
-pub fn render_parent_slot(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_parent_slot(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let par: u64 = match pages[current].parent_index {
         .Some(v) => v,
         .None => return "",
     }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "<nav class=\"page-parent\" aria-label=\"Parent\"><a href=\"")
+    w_lit(mut b, if strict { "<div class=\"page-parent\"><a href=\"" } else { "<nav class=\"page-parent\" aria-label=\"Parent\"><a href=\"" })
     w_esc(mut b, rel_href(cur_route, route_of(pages[par])))
     w_lit(mut b, "\">")
     w_esc(mut b, display_title(pages[par]))
-    w_lit(mut b, "</a></nav>")
+    w_lit(mut b, if strict { "</a></div>" } else { "</a></nav>" })
     finish(mut b)
 }
 
-pub fn render_metadata(page: boris.core.Page) -> str {
+pub fn render_metadata(page: boris.core.Page, strict: bool) -> str {
     let has_status: bool = page.status.is_some()
     let has_parent: bool = page.parent.is_some()
     let has_tags: bool = !page.tags.is_empty()
@@ -225,31 +225,31 @@ pub fn render_metadata(page: boris.core.Page) -> str {
     w_lit(mut b, "<dl class=\"page-metadata\">\n")
     match page.status {
         .Some(s) => {
-            w_lit(mut b, "  <div><dt>Status</dt><dd>")
+            w_lit(mut b, if strict { "  <dt>Status</dt><dd>" } else { "  <div><dt>Status</dt><dd>" })
             w_esc(mut b, boris.core.status_name(s))
-            w_lit(mut b, "</dd></div>\n")
+            w_lit(mut b, if strict { "</dd>\n" } else { "</dd></div>\n" })
         }
         .None => {}
     }
     match page.parent.clone() {
         .Some(par) => {
             if !par.is_empty() {
-                w_lit(mut b, "  <div><dt>Parent</dt><dd>")
+                w_lit(mut b, if strict { "  <dt>Parent</dt><dd>" } else { "  <div><dt>Parent</dt><dd>" })
                 w_esc(mut b, par)
-                w_lit(mut b, "</dd></div>\n")
+                w_lit(mut b, if strict { "</dd>\n" } else { "</dd></div>\n" })
             }
         }
         .None => {}
     }
     if has_tags {
-        w_lit(mut b, "  <div><dt>Tags</dt><dd>")
+        w_lit(mut b, if strict { "  <dt>Tags</dt><dd>" } else { "  <div><dt>Tags</dt><dd>" })
         let first: bool = true
         for tag in page.tags.view_of() {
             if !first { w_lit(mut b, ", ") }
             first = false
             w_esc(mut b, tag)
         }
-        w_lit(mut b, "</dd></div>\n")
+        w_lit(mut b, if strict { "</dd>\n" } else { "</dd></div>\n" })
     }
     w_lit(mut b, "</dl>\n")
     finish(mut b)
@@ -426,11 +426,11 @@ pub fn collect_toc_headings(html: str) -> Vec<TocHeading> {
     out
 }
 
-pub fn render_toc(body_html: str) -> str {
+pub fn render_toc(body_html: str, strict: bool) -> str {
     let headings: Vec<TocHeading> = collect_toc_headings(body_html)
     if headings.is_empty() { return "" }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    w_lit(mut b, "<nav class=\"page-toc\" aria-label=\"On this page\">\n<ul>\n")
+    w_lit(mut b, if strict { "<div class=\"page-toc\">\n<ul>\n" } else { "<nav class=\"page-toc\" aria-label=\"On this page\">\n<ul>\n" })
     for h in headings.view_of() {
         w_lit(mut b, "<li class=\"page-toc__l")
         w_num_h(mut b, h.level)
@@ -440,7 +440,7 @@ pub fn render_toc(body_html: str) -> str {
         w_lit(mut b, h.text)
         w_lit(mut b, "</a></li>\n")
     }
-    w_lit(mut b, "</ul>\n</nav>")
+    w_lit(mut b, if strict { "</ul>\n</div>" } else { "</ul>\n</nav>" })
     finish(mut b)
 }
 
@@ -454,19 +454,23 @@ struct RelView {
     kind: str
 }
 
-fn render_view_list(pages: Vec<boris.core.Page>, views: Vec<RelView>, cur_route: str, backlinks: bool) -> str {
+fn render_view_list(pages: Vec<boris.core.Page>, views: Vec<RelView>, cur_route: str, backlinks: bool, strict: bool) -> str {
     if views.is_empty() { return "" }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     if backlinks {
-        w_lit(mut b, "<section class=\"semantic-backlinks\" aria-label=\"Backlinks\">\n<ul>\n")
+        w_lit(mut b, if strict { "<div class=\"semantic-backlinks\">\n<ul>\n" } else { "<section class=\"semantic-backlinks\" aria-label=\"Backlinks\">\n<ul>\n" })
     } else {
-        w_lit(mut b, "<section class=\"semantic-relations\" aria-label=\"Semantic relations\">\n<ul>\n")
+        w_lit(mut b, if strict { "<div class=\"semantic-relations\">\n<ul>\n" } else { "<section class=\"semantic-relations\" aria-label=\"Semantic relations\">\n<ul>\n" })
     }
     for v in views.view_of() {
         let linked: u64 = if backlinks { v.source } else { v.target }
-        w_lit(mut b, "<li data-relation-kind=\"")
-        w_esc(mut b, v.kind)
-        w_lit(mut b, "\" class=\"semantic-relation--")
+        w_lit(mut b, "<li")
+        if !strict {
+            w_lit(mut b, " data-relation-kind=\"")
+            w_esc(mut b, v.kind)
+            w_lit(mut b, "\"")
+        }
+        w_lit(mut b, " class=\"semantic-relation--")
         w_lit(mut b, v.kind)
         w_lit(mut b, "\"><a href=\"")
         w_esc(mut b, rel_href(cur_route, route_of(pages[linked])))
@@ -474,7 +478,7 @@ fn render_view_list(pages: Vec<boris.core.Page>, views: Vec<RelView>, cur_route:
         w_esc(mut b, display_title(pages[linked]))
         w_lit(mut b, "</a></li>\n")
     }
-    w_lit(mut b, "</ul>\n</section>")
+    w_lit(mut b, if strict { "</ul>\n</div>" } else { "</ul>\n</section>" })
     finish(mut b)
 }
 
@@ -485,7 +489,7 @@ fn find_by_id(pages: Vec<boris.core.Page>, id: str) -> Option<u64> {
     .None
 }
 
-pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let views: Vec<RelView> = []
     for r in pages[current].relations.view_of() {
         match find_by_id(pages, r.target) {
@@ -498,10 +502,10 @@ pub fn render_relations(pages: Vec<boris.core.Page>, current: u64, cur_route: st
         if c1 is .Less || c1 is .Greater { return c1 }
         boris.core.cmp_str(pages[a.target].id, pages[b.target].id)
     })
-    render_view_list(pages, views, cur_route, false)
+    render_view_list(pages, views, cur_route, false, strict)
 }
 
-pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: str) -> str {
+pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: str, strict: bool) -> str {
     let views: Vec<RelView> = []
     let current_id: str = pages[current].id.clone()
     for si in 0..pages.len() {
@@ -516,10 +520,10 @@ pub fn render_backlinks(pages: Vec<boris.core.Page>, current: u64, cur_route: st
         if c1 is .Less || c1 is .Greater { return c1 }
         boris.core.cmp_str(a.kind, b.kind)
     })
-    render_view_list(pages, views, cur_route, true)
+    render_view_list(pages, views, cur_route, true, strict)
 }
 
-pub fn build_slot_values(pages: Vec<boris.core.Page>, current: u64, body_html: str, footer: str, plan: LayoutPlan) -> SlotValues {
+pub fn build_slot_values(pages: Vec<boris.core.Page>, current: u64, body_html: str, footer: str, plan: LayoutPlan, strict: bool) -> SlotValues {
     let cur_route: str = route_of(pages[current])
     let page: boris.core.Page = pages[current]
     let asset_hrefs: Vec<AssetHref> = []
@@ -542,17 +546,17 @@ pub fn build_slot_values(pages: Vec<boris.core.Page>, current: u64, body_html: s
     }
     SlotValues {
         content: body_html.clone(),
-        nav: if plan_has(plan, .Nav) { render_nav(pages, current, cur_route) } else { "" },
-        breadcrumb: if plan_has(plan, .Breadcrumb) { render_breadcrumb(pages, current, cur_route) } else { "" },
+        nav: if plan_has(plan, .Nav) { render_nav(pages, current, cur_route, strict) } else { "" },
+        breadcrumb: if plan_has(plan, .Breadcrumb) { render_breadcrumb(pages, current, cur_route, strict) } else { "" },
         title: esc_string(display_title(page)),
-        toc: if plan_has(plan, .Toc) { render_toc(body_html) } else { "" },
-        children: if plan_has(plan, .Children) { render_children(pages, current, cur_route) } else { "" },
-        metadata: if plan_has(plan, .Metadata) { render_metadata(page) } else { "" },
+        toc: if plan_has(plan, .Toc) { render_toc(body_html, strict) } else { "" },
+        children: if plan_has(plan, .Children) { render_children(pages, current, cur_route, strict) } else { "" },
+        metadata: if plan_has(plan, .Metadata) { render_metadata(page, strict) } else { "" },
         tags: if plan_has(plan, .Tags) { render_tags_slot(page) } else { "" },
-        parent: if plan_has(plan, .Parent) { render_parent_slot(pages, current, cur_route) } else { "" },
+        parent: if plan_has(plan, .Parent) { render_parent_slot(pages, current, cur_route, strict) } else { "" },
         page_status: match page.status { .Some(s) => boris.core.status_name(s), .None => "" },
-        relations: if plan_has(plan, .Relations) { render_relations(pages, current, cur_route) } else { "" },
-        backlinks: if plan_has(plan, .Backlinks) { render_backlinks(pages, current, cur_route) } else { "" },
+        relations: if plan_has(plan, .Relations) { render_relations(pages, current, cur_route, strict) } else { "" },
+        backlinks: if plan_has(plan, .Backlinks) { render_backlinks(pages, current, cur_route, strict) } else { "" },
         footer: footer.clone(),
         head: "",
         asset_hrefs: asset_hrefs,

@@ -536,7 +536,7 @@ struct CheckLine {
     supp_kinds: Vec<str>
 }
 
-pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex, strict: bool) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
     let findings: Vec<Finding> = []
     let missing_count: u64 = 0
     let checked_count: u64 = 0
@@ -640,7 +640,7 @@ pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRec
     let claims_text: str = claims_json(target_name, records, artifacts_text, checks_text, lines, findings.len())
     let touches_text: str = touches_json(target_name, records, artifacts_text, checks_text, claims_text, lines, findings)
     let pack_text: str = proof_pack_json(target_name, records, artifacts_text, checks_text, claims_text, touches_text, lines, findings)
-    let index_text: str = proof_html(target_name, records, artifacts_text, checks_text, claims_text, touches_text, pack_text, lines, findings)
+    let index_text: str = proof_html(target_name, records, artifacts_text, checks_text, claims_text, touches_text, pack_text, lines, findings, strict)
     let warnings_text: str = {
         let parts: Vec<str> = []
         for line in lines.view_of() {

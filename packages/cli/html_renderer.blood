@@ -77,35 +77,53 @@ fn push_id(mut out: std.bytes.Bytes, id: str) {
     if !id.is_empty() { out.push_str(" id=\"${id}\"") }
 }
 
-fn push_segment(mut out: std.bytes.Bytes, segment: boris.core.SegmentText, html: str) {
+fn push_segment(mut out: std.bytes.Bytes, segment: boris.core.SegmentText, html: str, strict: bool) {
     match segment.kind {
         .Markdown => {
             if !segment.text.trim().is_empty() { out.push_str(html) }
         }
         .Aside { kind, id } => {
             let label: str = aside_label(kind)
-            out.push_str("<aside class=\"admonition admonition--${kind}\"")
-            push_id(mut out, id)
-            out.push_str(" aria-label=\"${label}\">\n<p class=\"admonition__title\">${label}</p>\n<div class=\"admonition__body\">\n")
-            out.push_str(html)
-            out.push_str("</div>\n</aside>\n")
+            if strict {
+                out.push_str("<div class=\"admonition admonition--${kind}\"")
+                push_id(mut out, id)
+                out.push_str(">\n<p class=\"admonition__title\">${label}</p>\n<div class=\"admonition__body\">\n")
+                out.push_str(html)
+                out.push_str("</div>\n</div>\n")
+            } else {
+                out.push_str("<aside class=\"admonition admonition--${kind}\"")
+                push_id(mut out, id)
+                out.push_str(" aria-label=\"${label}\">\n<p class=\"admonition__title\">${label}</p>\n<div class=\"admonition__body\">\n")
+                out.push_str(html)
+                out.push_str("</div>\n</aside>\n")
+            }
         }
         .Details { summary, id, open } => {
-            out.push_str("<details class=\"details\"")
-            push_id(mut out, id)
-            if open { out.push_str(" open") }
-            out.push_str(">\n<summary>")
-            push_attribute_text(mut out, summary)
-            out.push_str("</summary>\n<div class=\"details__body\">\n")
-            out.push_str(html)
-            out.push_str("</div>\n</details>\n")
+            if strict {
+                out.push_str("<div class=\"details\"")
+                push_id(mut out, id)
+                out.push_str(">\n<p class=\"details__summary\">")
+                push_attribute_text(mut out, summary)
+                out.push_str("</p>\n<div class=\"details__body\">\n")
+                out.push_str(html)
+                out.push_str("</div>\n</div>\n")
+            } else {
+                out.push_str("<details class=\"details\"")
+                push_id(mut out, id)
+                if open { out.push_str(" open") }
+                out.push_str(">\n<summary>")
+                push_attribute_text(mut out, summary)
+                out.push_str("</summary>\n<div class=\"details__body\">\n")
+                out.push_str(html)
+                out.push_str("</div>\n</details>\n")
+            }
         }
     }
 }
 
 /// Renders an expanded, link-rewritten page body, or returns the component
 /// errors found in it.
-pub fn render_boris_body(body: str, path: str, line_base: u64, xhtml: bool, route: str) -> Result<str, Vec<boris.core.Diagnostic>> {
+pub fn render_boris_body(body: str, path: str, line_base: u64, xhtml: bool, html4: bool, route: str) -> Result<str, Vec<boris.core.Diagnostic>> {
     let scan: boris.core.ComponentScan = boris.core.scan_components(body, path, line_base)
     if !scan.diagnostics.is_empty() { return .Err(scan.diagnostics) }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -113,11 +131,11 @@ pub fn render_boris_body(body: str, path: str, line_base: u64, xhtml: bool, rout
         // The pinned renderer always uses HTML for nested Aside and Details bodies.
         let xml = xhtml && segment.kind is .Markdown
         match boris.markdown.render(segment.text, xml) {
-            .Some(html) => push_segment(mut out, segment, html),
+            .Some(html) => push_segment(mut out, segment, html, html4),
             .None => return .Err([boris.core.make_diag(path, "EXHTML", 0, 0,
                 "xhtml page '${route}': verbatim raw HTML in page content is not XML-well-formed",
                 "Remove the raw HTML from the page, or publish this target under the html output profile")]),
         }
     }
-    .Ok(present_tables(out.into_str_lossy()))
+    .Ok(present_tables(out.into_str_lossy(), html4))
 }

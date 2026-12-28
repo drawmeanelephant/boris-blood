@@ -105,7 +105,7 @@ fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, layo
         cache_digest(mut key, "boris-page:content", content.view_of())
         // Relation material, output profile, then head metadata.
         cache_field(mut key, "")
-        cache_field(mut key, if config.xhtml { "xhtml" } else { "" })
+        cache_field(mut key, if config.html4 { "html4-strict" } else if config.xhtml { "xhtml" } else { "" })
         cache_field(mut key, "")
         if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
     }

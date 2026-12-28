@@ -252,7 +252,7 @@ fn table_edges(html: [u8]) -> Vec<TableEdge> {
 }
 
 /// Wraps every table in a focusable, horizontally scrollable region.
-pub fn present_tables(html: str) -> str {
+pub fn present_tables(html: str, strict: bool) -> str {
     let bytes: [u8] = html
     let edges: Vec<TableEdge> = table_edges(bytes)
     if edges.is_empty() { return html.clone() }
@@ -263,7 +263,7 @@ pub fn present_tables(html: str) -> str {
         out.push_str(if edge.closing {
             "</div>"
         } else {
-            "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">"
+            if strict { "<div class=\"table-viewport\"><p class=\"table-entry\"><a tabindex=\"0\">Table data. Scroll horizontally when needed.</a></p>" } else { "<div class=\"table-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Table data\">" }
         })
         copied = edge.offset
     }

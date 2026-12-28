@@ -950,3 +950,15 @@ test "pages location flags parse, normalize and classify as one identity" {
         assert parse_cli_action(["build", "--pages-base-url", "https://owner.github.io/boris", "--pages-origin", "https://owner.github.io/boris", "--pages-base-path", "/boris", "--pages-base-path", "/boris"]) is .None
     }
 }
+
+test "target profile html4-strict binds per target" {
+    provide { std.sys.Host } {
+        if parse_compiler_args(["build", "--target-profile", "default=html4-strict"]) is .Some(c) {
+            assert c.html4 && !c.xhtml
+        } else { assert false }
+        if parse_compiler_args(["build", "--target-profile", "b=html4-strict", "--target", "b=book", "--target", "a=site"]) is .Some(c) {
+            assert !c.html4 && !c.targets[0].html4
+            assert target_config(c, c.targets[1]).html4
+        } else { assert false }
+    }
+}
