@@ -857,3 +857,24 @@ test "analysis reports preserve findings on policy failure and reject invalid de
         assert parse_compiler_args(["impact", "home", "--report="]) is .None
     }
 }
+
+test "target layouts attach by name before or after targets and inherit the global fallback" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--target-layout=default=page.html"])
+        if parse_compiler_args(["--target-layout", "default=alt.html"]) is .Some(c) {
+            assert c.html_layout == "alt.html" && c.targets[0].html_layout == "alt.html"
+        } else { assert false }
+        for verb in ["build", "validate"] {
+            if parse_compiler_args([verb.clone(), "--target-layout=b=b.html", "--target", "b=out-b", "--target", "a=out-a", "--target", "c=out-c", "--target-layout", "a=a.html", "--html-layout", "base.html"]) is .Some(c) {
+                assert c.html_layout == "a.html"
+                assert c.targets[0].html_layout == "a.html"
+                assert c.targets[1].html_layout == "b.html"
+                assert c.targets[2].html_layout == "base.html"
+            } else { assert false }
+        }
+        for value in ["missing=x", "default=../escape", "default=/abs", "default=C:drive", "default=", "bad"] {
+            assert parse_cli_action(["build", "--target-layout", value.clone()]) is .None
+        }
+        assert parse_cli_action(["build", "--target-layout", "default=x", "--target-layout=default=y"]) is .None
+    }
+}
