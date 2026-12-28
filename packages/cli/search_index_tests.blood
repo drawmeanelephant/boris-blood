@@ -3,7 +3,7 @@ namespace boris
 fn indexed(path: str, html: str) -> SearchDocument {
     match index_document(path, html) {
         .Ok(document) => document,
-        .Err(name) => SearchDocument { path: name, title: "", sections: [] },
+        .Err(name) => SearchDocument { path: name, title_is_path: false, title: "", sections: [] },
     }
 }
 

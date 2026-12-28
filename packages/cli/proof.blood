@@ -507,6 +507,7 @@ fn line_col_of(bytes: [u8], offset: u64) -> (u64, u64) {
 }
 
 pub struct ProofOutcome {
+    scans: Vec<ScannedPage>
     pub checks: Vec<boris.core.ReportCheck>
     pub checks_json: str
     pub verdict: str
@@ -653,7 +654,7 @@ pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<ArtifactRec
     for line in lines.view_of() {
         checks.push(boris.core.ReportCheck { id: line.id.clone(), status: line.status.clone() })
     }
-    ProofOutcome { checks: checks, checks_json: checks_text, verdict: verdict, claims_json: claims_text, touches_json: touches_text, proof_pack_json: pack_text, index_html: index_text, warnings: warnings_text }
+    ProofOutcome { scans: page_checks.pages, checks: checks, checks_json: checks_text, verdict: verdict, claims_json: claims_text, touches_json: touches_text, proof_pack_json: pack_text, index_html: index_text, warnings: warnings_text }
 }
 
 pub fn count_sev(findings: Vec<Finding>, offset: u64, count: u64, severity: str) -> u64 {

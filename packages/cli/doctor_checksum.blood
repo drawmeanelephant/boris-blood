@@ -1,0 +1,82 @@
+namespace boris
+
+/// Seed-zero XXH3-64 for BORISDA1. Even an empty cache has the length-prefixed
+/// compiler id and a page count, so only the >16 byte cases are reachable.
+fn doctor_checksum(data: [u8]) -> u64 {
+    let n = data.len()
+    assert n > 16
+    let secret: [u8] = [
+        0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c,
+        0xde, 0xd4, 0x6d, 0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f,
+        0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0, 0xe5, 0x78, 0x82, 0x5a, 0xd0, 0x7d, 0xcc, 0xff, 0x72, 0x21,
+        0xb8, 0x08, 0x46, 0x74, 0xf7, 0x43, 0x24, 0x8e, 0xe0, 0x35, 0x90, 0xe6, 0x81, 0x3a, 0x26, 0x4c,
+        0x3c, 0x28, 0x52, 0xbb, 0x91, 0xc3, 0x00, 0xcb, 0x88, 0xd0, 0x65, 0x8b, 0x1b, 0x53, 0x2e, 0xa3,
+        0x71, 0x64, 0x48, 0x97, 0xa2, 0x0d, 0xf9, 0x4e, 0x38, 0x19, 0xef, 0x46, 0xa9, 0xde, 0xac, 0xd8,
+        0xa8, 0xfa, 0x76, 0x3f, 0xe3, 0x9c, 0x34, 0x3f, 0xf9, 0xdc, 0xbb, 0xc7, 0xc7, 0x0b, 0x4f, 0x1d,
+        0x8a, 0x51, 0xe0, 0x4b, 0xcd, 0xb4, 0x59, 0x31, 0xc8, 0x9f, 0x7e, 0xc9, 0xd9, 0x78, 0x73, 0x64,
+        0xea, 0xc5, 0xac, 0x83, 0x34, 0xd3, 0xeb, 0xc3, 0xc5, 0x81, 0xa0, 0xff, 0xfa, 0x13, 0x63, 0xeb,
+        0x17, 0x0d, 0xdd, 0x51, 0xb7, 0xf0, 0xda, 0x49, 0xd3, 0x16, 0x55, 0x26, 0x29, 0xd4, 0x68, 0x9e,
+        0x2b, 0x16, 0xbe, 0x58, 0x7d, 0x47, 0xa1, 0xfc, 0x8f, 0xf8, 0xb8, 0xd1, 0x7a, 0xd0, 0x31, 0xce,
+        0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
+    ]
+    let acc = n.wrapping_mul(0x9e3779b185ebca87)
+    if n <= 128 {
+        for i in 0..((n + 31) / 32) {
+            acc = acc.wrapping_add(doctor_mix(data, i * 16, secret, i * 32))
+            acc = acc.wrapping_add(doctor_mix(data, n - 16 - i * 16, secret, i * 32 + 16))
+        }
+    } else if n <= 240 {
+        for i in 0..8 {
+            acc = acc.wrapping_add(doctor_mix(data, i * 16, secret, i * 16))
+        }
+        acc = doctor_avalanche(acc).wrapping_add(doctor_mix(data, n - 16, secret, 119))
+        for i in 8..(n / 16) {
+            acc = acc.wrapping_add(doctor_mix(data, i * 16, secret, (i - 8) * 16 + 3))
+        }
+    } else {
+        let lanes: Vec<u64> = [
+            0xc2b2ae3d, 0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9,
+            0x85ebca77c2b2ae63, 0x85ebca77, 0x27d4eb2f165667c5, 0x9e3779b1,
+        ]
+        // The last stripe ends at the final byte, overlapping as needed.
+        let stripes = (n - 1) / 64
+        for stripe in 0..(stripes + 1) {
+            let start = if stripe == stripes { n - 64 } else { stripe * 64 }
+            let key = if stripe == stripes { 121 } else { (stripe % 16) * 8 }
+            for i in 0..8 {
+                let word = std.bytes.load_u64_le(data, start + i * 8)
+                let mixed = word ^ std.bytes.load_u64_le(secret, key + i * 8)
+                let product = (mixed & 0xffffffff) * (mixed >> 32)
+                lanes[i] = lanes[i].wrapping_add(product)
+                lanes[i ^ 1] = lanes[i ^ 1].wrapping_add(word)
+            }
+            if stripe != stripes && stripe % 16 == 15 {
+                for i in 0..8 {
+                    let x = lanes[i]
+                    lanes[i] = (x ^ (x >> 47) ^ std.bytes.load_u64_le(secret, 128 + i * 8)).wrapping_mul(0x9e3779b1)
+                }
+            }
+        }
+        for i in 0..4 {
+            let a = lanes[i * 2] ^ std.bytes.load_u64_le(secret, 11 + i * 16)
+            let b = lanes[i * 2 + 1] ^ std.bytes.load_u64_le(secret, 19 + i * 16)
+            acc = acc.wrapping_add(doctor_fold(a, b))
+        }
+    }
+    doctor_avalanche(acc)
+}
+
+fn doctor_mix(data: [u8], at: u64, secret: [u8], key: u64) -> u64 {
+    doctor_fold(std.bytes.load_u64_le(data, at) ^ std.bytes.load_u64_le(secret, key),
+        std.bytes.load_u64_le(data, at + 8) ^ std.bytes.load_u64_le(secret, key + 8))
+}
+
+fn doctor_fold(a: u64, b: u64) -> u64 {
+    let product = std.u64.mul_wide(a, b)
+    product.hi ^ product.lo
+}
+
+fn doctor_avalanche(x: u64) -> u64 {
+    let y = (x ^ (x >> 37)).wrapping_mul(0x165667919e3779f9)
+    y ^ (y >> 32)
+}
