@@ -125,7 +125,11 @@ fn prior_manifest(root: str) -> Option<Map<str, PriorPage>> needs { std.sys.Fs }
 
 fn verified_html(root: str, route: str, layout: str, key: str, prior: PriorPage) -> Option<str> needs { std.sys.Fs } {
     if prior.route != route || prior.fingerprint != key || prior.layout != layout { return .None }
-    let html = watch_read_output(root, route)?
+    let path = regular_output(root, route)?
+    let html = try {
+        if std.sys.Fs.lstat(path)?.len.to_i64() != prior.size { return .None }
+        std.sys.Fs.read_text(path)?
+    } catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
     if html.len().to_i64() != prior.size || sha256_hex(html) != prior.digest { return .None }
     .Some(html)
 }
@@ -175,14 +179,13 @@ fn cache_content(id: str, source: str, sources: Map<str, str>, titles: Map<str, 
 }
 
 fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, content: std.bytes.Bytes, layout: str,
-    tail: std.bytes.Bytes, output_digest: str, dependencies: bool, doclinks: [u8]) -> str {
+    tail: std.bytes.Bytes, output_digest: str, fallback: bool, doclinks: [u8]) -> str {
     let key = std.bytes.Bytes.new()
     key.push_str(CACHE_VERSION)
     cache_field(mut key, config.target)
     cache_field(mut key, layout)
-    // Until the compiler exposes Zig's dependency materials, give these pages
-    // a distinct key derived from the actual source and rendered result.
-    if config.input_format != .Markdown || config.head_url.is_some() || dependencies {
+    // Adapter, head and relation material still require the rendered fallback.
+    if fallback {
         key.push_str("blood-rendered-v1")
         cache_field(mut key, page.id)
         cache_field(mut key, source)
@@ -359,8 +362,7 @@ fn evidence_report(file: str, bytes: str) -> str {
     "{\"path\":\"_boris/proof/${file}\",\"sha256\":\"${sha256_hex(bytes)}\"}"
 }
 
-fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOutcome) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !valid_watch_target_name(target) { return }
+fn evidence_state(target: str, artifacts: str, proof: ProofOutcome) -> str {
     let reports: Vec<str> = [
         evidence_report("checks.json", proof.checks_json),
         evidence_report("claims.json", proof.claims_json),
@@ -368,8 +370,40 @@ fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOut
         evidence_report("proof-pack.json", proof.proof_pack_json),
         evidence_report("index.html", proof.index_html),
     ]
-    let state = "{\"format\":\"boris-evidence-state-v1\",\"compiler_id\":\"${COMPILER_ID}\",\"target\":${boris.core.watch_quote(target)},\"artifacts_sha256\":\"${sha256_hex(artifacts)}\",\"reports\":[${std.text.join(reports, ",")}]}\n"
+    "{\"format\":\"boris-evidence-state-v1\",\"compiler_id\":\"${COMPILER_ID}\",\"target\":${boris.core.watch_quote(target)},\"artifacts_sha256\":\"${sha256_hex(artifacts)}\",\"reports\":[${std.text.join(reports, ",")}]}\n"
+}
+
+fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOutcome) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !valid_watch_target_name(target) { return }
+    let state = evidence_state(target, artifacts, proof)
     let dir = std.path.join(stage, ".boris-cache/evidence-state")
     std.sys.Fs.make_dir_all(dir)?
     std.sys.write_text(std.path.join(dir, "${target}.json"), state)?
+}
+
+// Compare the canonical state against the current inventory and every live
+// report. Recompute non-passing checks so warnings and verdicts stay visible.
+fn prior_evidence(config: CliConfig, artifacts: str) -> Option<ProofOutcome> needs { std.sys.Fs } {
+    if !config.incremental || config.refresh_evidence || !valid_watch_target_name(config.target) { return .None }
+    let root = config.html_dir
+    let state = watch_read_output(root, ".boris-cache/evidence-state/${config.target}.json")?
+    let proof = ProofOutcome {
+        checks_json: watch_read_output(root, "_boris/proof/checks.json")?,
+        claims_json: watch_read_output(root, "_boris/proof/claims.json")?,
+        touches_json: watch_read_output(root, "_boris/proof/touches.json")?,
+        proof_pack_json: watch_read_output(root, "_boris/proof/proof-pack.json")?,
+        index_html: watch_read_output(root, "_boris/proof/index.html")?,
+        scans: [], checks: [], warnings: "", verdict: "checks: 3/3 passed",
+    }
+    if state != evidence_state(config.target, artifacts, proof) { return .None }
+    let (lines, findings) = match parse_checks_report(proof.checks_json) {
+        .Ok(value) => value,
+        .Err(_) => return .None,
+    }
+    if lines.len() != 3 || !findings.is_empty() { return .None }
+    for line in lines.view_of() {
+        if line.status != "passed" { return .None }
+        proof.checks.push(boris.core.ReportCheck { id: line.id.clone(), status: line.status.clone() })
+    }
+    .Some(proof)
 }

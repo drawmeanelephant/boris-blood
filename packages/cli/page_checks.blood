@@ -275,6 +275,11 @@ pub fn check_pages(pages: Vec<HtmlPage>, records: Vec<ArtifactRecord>) -> PageCh
     for page in pages.view_of() {
         let html: [u8] = page.html
         page_index.insert(page.route.clone(), scanned.len())
+        if page.analysis is .Some(entry) {
+            for finding in duplicate_id_findings(entry.scan).view_of() { findings.push(finding.clone()) }
+            scanned.push(entry.scan.clone())
+            continue
+        }
         match find_malformed(html) {
             .Some(malformed) => {
                 let (line, col) = line_col_of(html, malformed.offset)

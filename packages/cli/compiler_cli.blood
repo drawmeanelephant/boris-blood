@@ -53,6 +53,7 @@ struct CliConfig {
     static_dir: str
     jobs: u64
     incremental: bool
+    refresh_evidence: bool = false
     quiet: bool
     no_search: bool
     allow_markdown_links: bool = false
@@ -1424,6 +1425,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         static_dir: static_dir,
         jobs: jobs,
         incremental: incremental || watch,
+        refresh_evidence: refresh_evidence,
         quiet: quiet,
         no_search: no_search,
         allow_markdown_links: allow_markdown_links,
@@ -1703,6 +1705,7 @@ fn report_layout_error(config: CliConfig, error: LayoutError, mut stats: BuildSt
 }
 
 struct HtmlPage {
+    analysis: Option<DoctorAnalysis> = .None
     source_path: str
     route: str
     html: str
@@ -1998,6 +2001,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
 
 fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: RenderCache, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let rendered_pages: Vec<HtmlPage> = []
+    let analyses = read_doctor(config) ?? Map.new<str, DoctorAnalysis>()
     for rewritten in preflight.rewritten.view_of() {
         let index: u64 = rewritten.page
         let page: boris.core.Page = preflight.pages[index]
@@ -2005,7 +2009,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
         if !cache.dirty.contains(page.id) && cache.verified.lookup(page.id) is .Some(html) {
             stats.cached_pages += 1
             if !config.quiet { std.sys.Stdio.eprintln("  cached ${config.html_dir}/${route}") }
-            rendered_pages.push(HtmlPage { source_path: page.source_path.clone(),
+            rendered_pages.push(HtmlPage { analysis: restore_doctor(analyses, route, html), source_path: page.source_path.clone(),
                 draft: is_draft(page), route: route, html: html })
             continue
         }
@@ -2032,6 +2036,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
             std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
         }
         rendered_pages.push(HtmlPage {
+            analysis: restore_doctor(analyses, route, html),
             source_path: preflight.pages[index].source_path.clone(),
             draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
             route: route,
@@ -2256,6 +2261,10 @@ fn build_search_index(pages: Vec<HtmlPage>) -> Result<SearchIndex, str> {
     let documents: Vec<SearchDocument> = []
     for page in pages.view_of() {
         if page.draft { continue }
+        if page.analysis is .Some(entry) && entry.document is .Some(doc) {
+            documents.push(doc.clone())
+            continue
+        }
         match index_document(page.route, page.html) {
             .Ok(document) => documents.push(document),
             .Err(name) => return .Err(name),
@@ -2332,6 +2341,7 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
         static_dir: base.static_dir.clone(),
         jobs: base.jobs,
         incremental: base.incremental,
+        refresh_evidence: base.refresh_evidence,
         quiet: base.quiet,
         no_search: base.no_search,
         allow_markdown_links: base.allow_markdown_links,
@@ -2546,19 +2556,25 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
     std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
-    let outcome: ProofOutcome = run_proof_checks(config.target, stage, records, pages, artifacts, search, config.html4)?
+    let previous = prior_evidence(config, artifacts)
+    let outcome: ProofOutcome = match previous {
+        .Some(proof) => proof,
+        .None => run_proof_checks(config.target, stage, records, pages, artifacts, search, config.html4)?,
+    }
     let tm_checks: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
-    std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
-    std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
-    std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
-    std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
-    std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
-    if config.incremental {
-        stage_manifest(stage, config, preflight, pages, cache)?
-        stage_evidence_state(stage, config.target, artifacts, outcome)?
-        stage_doctor_cache(stage, config.target, pages, outcome.scans, records, search.documents)
+    if previous.is_none() {
+        std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
+        std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
+        std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
+        std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
+        std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
+        if config.incremental {
+            stage_evidence_state(stage, config.target, artifacts, outcome)?
+            stage_doctor_cache(stage, config.target, pages, outcome.scans, records, search.documents)
+        }
     }
+    if config.incremental { stage_manifest(stage, config, preflight, pages, cache)? }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let obsolete: Option<str> = .None
     let marker_path = ".boris-cache/sitemap-output-path"

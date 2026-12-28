@@ -1,7 +1,7 @@
 """Compare incremental output trees and Doctor caches with the pinned Zig build on cold and warm runs.
 
 Usage: python3 tests/incremental_cache.py <candidate> <oracle-root>
-The CLI inventory independently compares full output trees.
+Each compiler runs in the same directory with its own previous dist tree.
 """
 from pathlib import Path
 import json
@@ -44,10 +44,12 @@ def compare(candidate, root, case):
                     (site / "content/includes/outer.md").write_text("{{include includes/inner.md}}\n")
                     (site / "content/includes/inner.md").write_text("[[target#intro]] and [[target]]\n")
 
-        for step in ("cold", "warm", "refresh", "edit", "corrupt", "missing", "bad-manifest"):
+        steps = ("cold", "warm", "refresh", "edit", "corrupt", "missing", "bad-manifest", "bad-doctor", "bad-proof")
+        for step in steps:
             results = []
             if step == "edit":
-                source = {"valid": "satellite-child", "theme": "index", "starter": "index", "fragment": "target", "include": "includes/inner"}[case]
+                source = {"valid": "satellite-child", "theme": "index", "starter": "index",
+                          "fragment": "target", "include": "includes/inner"}[case]
                 with (site / f"content/{source}.md").open("a") as page:
                     page.write("\n## More\n")
             for binary, out in ((root / "zig-out/bin/boris", "zig"), (candidate, "blood")):
@@ -66,14 +68,29 @@ def compare(candidate, root, case):
                         page.unlink()
                 if step == "bad-manifest":
                     (site / out / ".boris-cache/manifest.json").write_bytes(b"{")
-                result = subprocess.run([binary, *args, *flags, "--html-dir", out], cwd=site,
+                if step == "bad-doctor":
+                    doctor = site / out / ".boris-cache/doctor-analysis/default.bin"
+                    data = bytearray(doctor.read_bytes())
+                    data[-1] ^= 1
+                    doctor.write_bytes(data)
+                if step == "bad-proof":
+                    (site / out / "_boris/proof/claims.json").write_bytes(b"stale")
+                if step != "cold":
+                    (site / out).rename(site / "dist")
+                result = subprocess.run([binary, *args, *flags], cwd=site,
                                         capture_output=True, check=True, timeout=15)
+                (site / "dist").rename(site / out)
                 counters = json.loads(result.stdout)["counters"]
-                results.append((result.stderr.replace(f" {out}/".encode(), b" dist/")
-                                .replace(f"out={out} ".encode(), b"out=dist "),
-                                {key: counters[key] for key in ("dirty_pages", "cached_page_skips",
-                                 "staged_page_writes", "unchanged_page_reuses")}))
+                keys = ("dirty_pages", "cached_page_skips", "staged_page_writes", "unchanged_page_reuses")
+                results.append((result.stderr, {key: counters[key] for key in keys}))
             assert results[0] == results[1], (case, step, results)
+            if step == "bad-doctor":
+                for out in ("zig", "blood"):
+                    assert (site / out / ".boris-cache/doctor-analysis/default.bin").read_bytes() == data
+            if step == "bad-manifest":
+                before_damage = snapshot(site / "zig")
+            if step == "bad-proof":
+                assert snapshot(site / "zig") == before_damage
             if step == "refresh":
                 for out, previous in (("zig", zig), ("blood", blood)):
                     if snapshot(site / out) != previous:
@@ -83,7 +100,7 @@ def compare(candidate, root, case):
             for path in sorted(paths):
                 if zig.get(path) != blood.get(path):
                     raise AssertionError(f"{case} {step}: {path}")
-        print(f"{case}: diagnostics, render counters and full trees match across seven builds")
+        print(f"{case}: diagnostics, render counters and full trees match across {len(steps)} builds")
 
 
 if __name__ == "__main__":
