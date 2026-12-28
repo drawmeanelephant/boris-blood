@@ -39,7 +39,7 @@ pub fn render(body: str, flavor: Flavor) -> str {
     md.to_html_with(body, opts_of(flavor))
 }
 
-pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if !args.is_empty() && args[0] == "init" { return run_init(args)? }
     if compiler_requested(args) { return run_compiler(args) }

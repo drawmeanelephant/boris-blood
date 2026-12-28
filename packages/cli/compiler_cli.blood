@@ -22,6 +22,12 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
 """
 
 
+struct TargetSpec {
+    name: str
+    html_dir: str
+    html_layout: str
+}
+
 struct CliConfig {
     command: str
     input_format: boris.core.InputFormat = .Markdown
@@ -45,7 +51,6 @@ struct CliConfig {
     head_url: Option<str> = .None
     rss: Option<boris.core.PlanRssProj> = .None
     sitemap: Option<boris.core.PlanPathProj> = .None
-    target_name: str = "default"
     layout_label: str = ""
     layout_rules: Vec<boris.core.PlanLayoutRule> = []
     plan_profile: str
@@ -56,6 +61,14 @@ struct CliConfig {
     plan_input_override: Option<str>
     plan_html_dir_override: Option<str>
     policy: boris.core.CheckPolicy
+    watch: bool = false
+    watch_json: bool = false
+    serve: bool = false
+    port: u16 = 8090
+    report: str = ""
+    target: str = "default"
+    targets: Vec<TargetSpec> = []
+    multi_target: bool = false
     bloodmark_subcommand: str
     bloodmark_args: Vec<str>
     bloodmark_input: str
@@ -65,10 +78,10 @@ struct CliConfig {
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
-    if args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "--version" { return true }
+    if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "--version" { return true }
     for word in args.view_of() {
         if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
-            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--jobs" ||
+            word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") || word == "--jobs" ||
             word.starts_with("--input=") || word.starts_with("--out=") ||
             word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--jobs=") || word.starts_with("--fail-on-") {
             return true
@@ -92,7 +105,7 @@ fn oracle_usage_error(message: str) -> u8 needs { std.sys.Stdio } {
 fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "bloodmark" || args[0] == "recipe-scale") {
+    if !args.is_empty() && (args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "bloodmark" || args[0] == "recipe-scale") {
         command = args[0].clone()
         start = 1
     }
@@ -193,6 +206,18 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let __static_dir_set: bool = false
     let jobs: u64 = 1
     let incremental: bool = false
+    let watch: bool = command == "watch"
+    if watch { command = "build" }
+    let serve: bool = false
+    let port: Option<u16> = .None
+    let report: str = ""
+    let theme: str = ""
+    let target: str = "default"
+    let target_dir: str = ""
+    let targets: Vec<TargetSpec> = []
+    let watch_requested = watch || args.contains("--watch")
+    let jobs_set = false
+    let watch_json: bool = false
     let no_search: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
     let graph_format: str = "mermaid"
@@ -219,13 +244,67 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     let proof_max_warnings: Option<i64> = .None
     let proof_block_code: Option<str> = .None
 
-    let blame: str = if start == 0 { "" } else { command.clone() }
+    let blame: str = if start == 0 { "" } else { args[0].clone() }
     loop (i: u64 = start) {
         if i >= args.len() { break }
         let word: str = args[i].clone()
-        if blame.is_empty() && word != "--cooklang" && word != "--textile" && word != "--quiet" &&
+        if blame.is_empty() && word != "--watch" && word != "--watch-json" && word != "--serve" && word != "--cooklang" && word != "--textile" && word != "--quiet" &&
             word != "--no-rag" && word != "--html" && word != "--incremental" && word != "--static-dir" {
             blame = word.clone()
+        }
+        if word == "--watch" || word == "--watch-json" || word == "--serve" {
+            if (word == "--watch" && watch) || (word == "--watch-json" && watch_json) || (word == "--serve" && serve) {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            if word == "--watch" { watch = true }
+            if word == "--watch-json" { watch_json = true }
+            if word == "--serve" { serve = true }
+            continue(i + 1)
+        }
+        let flag = word.split("=")[0]
+        if watch_requested && (flag == "--rag" || flag == "--rag-dir" || flag == "--context" || flag == "--context-dir" || flag == "--format" || flag == "--rss") {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        if flag == "--port" || (watch_requested && (flag == "--theme" || flag == "--report")) || ((command == "build" || command == "validate") && flag == "--target") {
+            let separate = word == flag
+            if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if separate { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+            if flag == "--port" {
+                if port.is_some() { oracle_usage_error("duplicate option: ${blame}"); return .None }
+                let n = parse_nonneg_i64(value) ?? 65536
+                if n > 65535 { oracle_usage_error("invalid value for ${blame}"); return .None }
+                port = .Some(n.to_u16())
+            } else if flag == "--theme" {
+                theme = value
+            } else if flag == "--report" {
+                report = value
+            } else {
+                let eq = try { value.find("=")? } catch {
+                    std.NotFound { .. } => {
+                        oracle_usage_error("invalid value for --target")
+                        return .None
+                    }
+                }
+                let name = value[0..eq].clone()
+                let dir = value[eq + 1..value.len()].clone()
+                if name.is_empty() || dir.is_empty() || !valid_watch_target_name(name) {
+                    if watch { oracle_usage_error("invalid value for ${blame}") }
+                    else { oracle_usage_error("invalid value for --target") }
+                    return .None
+                }
+                for previous in targets.view_of() {
+                    if previous.name != name { continue }
+                    oracle_usage_error("duplicate option: ${blame}")
+                    return .None
+                }
+                target = name.clone()
+                target_dir = dir
+                targets.push(TargetSpec { name: name.clone(), html_dir: dir.clone(), html_layout: "" })
+            }
+            continue(if separate { i + 2 } else { i + 1 })
         }
         if word == "--textile" || word == "--cooklang" {
             let selected: boris.core.InputFormat = if word == "--cooklang" { .Cook } else { .Textile }
@@ -608,7 +687,11 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             continue(i + 1)
         }
         if word == "--html-layout" {
-            if i + 1 >= args.len() { usage_error("--html-layout requires a file"); return .None }
+            if i + 1 >= args.len() {
+                if watch_requested { oracle_usage_error("missing value for ${blame}") }
+                else { usage_error("--html-layout requires a file") }
+                return .None
+            }
             html_layout = args[i + 1].clone()
             html_layout_set = true
             continue(i + 2)
@@ -616,6 +699,10 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         if word.starts_with("--html-layout=") {
             html_layout = word[14..word.len()].clone()
             html_layout_set = true
+            if watch_requested && html_layout.is_empty() {
+                oracle_usage_error("empty value for ${blame}")
+                return .None
+            }
             continue(i + 1)
         }
         if word == "--static-dir" {
@@ -634,6 +721,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             continue(i + 1)
         }
         if word == "--jobs" {
+            jobs_set = true
             if i + 1 >= args.len() { usage_error("--jobs requires a count"); return .None }
             match parse_job_count(args[i + 1]) {
                 .Some(v) => jobs = v,
@@ -643,6 +731,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             continue(i + 2)
         }
         if word.starts_with("--jobs=") {
+            jobs_set = true
             let raw: str = word[7..word.len()].clone()
             match parse_job_count(raw) {
                 .Some(v) => jobs = v,
@@ -691,6 +780,10 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
             policy.fail_on_stale = true
             continue(i + 1)
         }
+        if watch_requested {
+            oracle_usage_error(if word.starts_with("-") { "unknown option: ${blame} (try --help)" } else { "unexpected argument: ${blame} (try --help)" })
+            return .None
+        }
         usage_error("unknown argument: ${word}")
         return .None
     }
@@ -715,6 +808,31 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         }
         if input_set { plan_input_override = .Some(input.clone()) }
     }
+    if (!watch && (watch_json || serve || port.is_some())) ||
+        (watch && command != "ir" && command != "build" && command != "validate") ||
+        (watch && command == "validate" && (html_dir_set || !target_dir.is_empty() || serve || port.is_some() || jobs_set || incremental)) ||
+        (command != "validate" && !report.is_empty()) {
+        oracle_usage_error("conflicting options (try --help)")
+        return .None
+    }
+    if !theme.is_empty() {
+        if html_layout_set { oracle_usage_error("--theme conflicts with --html-layout (try --help)"); return .None }
+        html_layout = std.path.join(theme, "layouts/main.html")
+        html_layout_set = true
+    }
+    if !target_dir.is_empty() {
+        if html_dir_set { oracle_usage_error("--target conflicts with --html-dir (try --help)"); return .None }
+        html_dir = target_dir.clone()
+        html_dir_set = true
+    }
+    if watch && html_layout_set {
+        let path = if theme.is_empty() { html_layout.clone() } else { theme.clone() }
+        if path.starts_with("/") || path.ends_with("/") || path.contains(":") || path.split("/").contains("..") {
+            let selector = if theme.is_empty() { "--html-layout" } else { "--theme" }
+            oracle_usage_error("invalid value for ${selector} (layout/theme paths are workspace-relative: no leading '/', drive prefix, '..' segments, or trailing separator)")
+            return .None
+        }
+    }
     if command == "validate" && (out_set || no_rag) {
         oracle_usage_error("conflicting options (try --help)")
         return .None
@@ -723,6 +841,10 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         if out_set && (explicit_html || html_dir_set || html_layout_set) {
             let selector: str = if explicit_html { "--html" } else if html_dir_set { "--html-dir" } else { "--html-layout" }
             oracle_usage_error("${selector} conflicts with --out (try --help)")
+            return .None
+        }
+        if watch && (out_set || no_rag) {
+            oracle_usage_error("conflicting options (try --help)")
             return .None
         }
         if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set) {
@@ -736,6 +858,22 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
     if command == "build" || command == "validate" {
         if !html_dir_set { html_dir = "dist" }
         if !html_layout_set { html_layout = "themes/boris/layouts/main.html" }
+        if targets.is_empty() {
+            targets.push(TargetSpec { name: target.clone(), html_dir: html_dir.clone(), html_layout: html_layout.clone() })
+        } else {
+            targets.sort_by(|a, b| boris.core.cmp_str(a.name, b.name))
+            let layout: str = html_layout.clone()
+            let filled: Vec<TargetSpec> = []
+            for t in targets.view_of() {
+                let t_layout: str = if t.html_layout.is_empty() { layout.clone() } else { t.html_layout.clone() }
+                filled.push(TargetSpec { name: t.name.clone(), html_dir: t.html_dir.clone(), html_layout: t_layout })
+            }
+            targets = filled
+            let primary: TargetSpec = targets[0].clone()
+            target = primary.name.clone()
+            html_dir = primary.html_dir.clone()
+            html_layout = primary.html_layout.clone()
+        }
     }
 
     if command == "check" && (policy.fail_on_stale && check_as_of_days.is_none() || check_as_of_days.is_some() != check_max_age.is_some()) {
@@ -765,7 +903,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
                 usage_error("--fail-on-* policies are only valid with check")
                 return .None
             }
-            if !plan_profile_set && paths_collide(input, html_dir) {
+            if !watch && !plan_profile_set && paths_collide(input, html_dir) {
                 std.sys.Stdio.eprintln("error: invalid configuration for target 'default': TargetOutputCollision")
                 std.sys.Stdio.eprintln("configured targets (canonical order):")
                 std.sys.Stdio.eprintln("  target default: out=${html_dir} layout=${html_layout} rules=0")
@@ -796,11 +934,11 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         scale: scale,
         input: input,
         out_dir: out_dir,
-        html_dir: html_dir,
-        html_layout: html_layout,
+        html_dir: html_dir.clone(),
+        html_layout: html_layout.clone(),
         static_dir: static_dir,
         jobs: jobs,
-        incremental: incremental,
+        incremental: incremental || watch,
         quiet: quiet,
         no_search: no_search,
         graph_format: graph_format,
@@ -817,6 +955,14 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
         plan_input_override: plan_input_override,
         plan_html_dir_override: plan_html_dir_override,
         policy: policy,
+        watch: watch,
+        watch_json: watch_json,
+        serve: serve || port.is_some(),
+        port: port ?? 8090,
+        report: report,
+        target: target.clone(),
+        targets: targets,
+        multi_target: targets.len() > 1,
         bloodmark_subcommand: "",
         bloodmark_args: [],
         bloodmark_input: "",
@@ -847,6 +993,17 @@ fn parse_job_count(s: str) -> Option<u64> {
         out = out * 10 + (b - 48).to_u64()
     }
     .Some(out)
+}
+
+fn valid_watch_target_name(name: str) -> bool {
+    if name.is_empty() || name == "." || name == ".." { return false }
+    let bytes: [u8] = name
+    for b in bytes {
+        let alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        let digit = b >= 48 && b <= 57
+        if !alpha && !digit && b != 45 && b != 95 && b != 46 { return false }
+    }
+    true
 }
 
 fn find_last_slash(path: str) -> Option<u64> {
@@ -1012,7 +1169,24 @@ fn layout_error_hint(error: LayoutError) -> str {
     }
 }
 
-fn report_layout_error(config: CliConfig, error: LayoutError) -> u8 needs { std.sys.Stdio } {
+struct BuildStats {
+    changed_sources: Set<str> = Set.new<str>()
+    diagnostics: Vec<boris.core.Diagnostic> = []
+    pages_written: u64 = 0
+    failure: str = ""
+    verdict: str = ""
+}
+
+fn report_layout_error(config: CliConfig, error: LayoutError, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } {
+    let code = match error {
+        .MissingContentMarker => "ELAYOUTMISSINGMARKER",
+        .DuplicateContentMarker => "ELAYOUTDUPLICATEMARKER",
+        .UnknownLayoutMarker => "ELAYOUTUNKNOWNMARKER",
+        _ => "ELAYOUT",
+    }
+    stats.failure = "MultiTargetCompilationFailed"
+    stats.diagnostics.push(boris.core.make_diag(config.html_layout, code, 0, 0,
+        "failed to load layout ${config.html_layout}: ${layout_error_code(error)}", layout_error_hint(error)))
     std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${layout_error_code(error)} [${layout_error_hint(error)}]")
     1
 }
@@ -1045,12 +1219,18 @@ struct HtmlPreflight {
     rewritten: Vec<RewrittenPage>
 }
 
-fn report_diagnostics(diagnostics: Vec<boris.core.Diagnostic>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn report_diagnostics(diagnostics: Vec<boris.core.Diagnostic>, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for d in diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
     std.sys.Stdio.write_err_bytes(diagnostics_text(diagnostics))?
     1
 }
 
-fn report_image_failure(diagnostic: boris.core.Diagnostic) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn report_image_failure(config: CliConfig, diagnostic: boris.core.Diagnostic, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    stats.diagnostics.push(diagnostic.clone())
+    if config.watch {
+        stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+            "target '${config.target}' compilation failed: AssetFailed", "Fix the layout template and retry the build"))
+    }
     std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic.clone()]))?
     target_failure("AssetFailed")
 }
@@ -1060,7 +1240,7 @@ fn parse_html_layout(validating: bool, raw: str) -> Result<LayoutPlan, LayoutErr
     parse_layout_plan(raw)
 }
 
-fn load_content_layout(config: CliConfig) -> Result<LayoutPlan, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<LayoutPlan, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let bytes: Vec<u8> = try {
         std.sys.Fs.read(config.html_layout)?
     } catch {
@@ -1072,8 +1252,11 @@ fn load_content_layout(config: CliConfig) -> Result<LayoutPlan, u8> needs { std.
             } else {
                 "Fix the layout template and retry the build"
             }
+            stats.failure = if config.watch { "MultiTargetIoFailed" } else { code.clone() }
+            stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+                "failed to load layout ${config.html_layout}: ${code}", hint))
             std.sys.Stdio.eprintln("error: target 'default' failed to load layout ${config.html_layout}: ${code} [${hint}]")
-            std.sys.Stdio.eprintln(SYSTEM_FAILURE)
+            if !config.watch { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
             return .Err(3)
         }
     }
@@ -1083,10 +1266,10 @@ fn load_content_layout(config: CliConfig) -> Result<LayoutPlan, u8> needs { std.
         std.Malformed { .. } => .None
     }
     let layout: LayoutPlan = match raw {
-        .None => return .Err(report_layout_error(config, .InvalidUtf8)),
+        .None => return .Err(report_layout_error(config, .InvalidUtf8, mut stats)),
         .Some(text) => match parse_html_layout(config.command == "validate", text) {
             .Ok(parsed) => parsed,
-            .Err(error) => return .Err(report_layout_error(config, error)),
+            .Err(error) => return .Err(report_layout_error(config, error, mut stats)),
         },
     }
     .Ok(layout)
@@ -1165,7 +1348,7 @@ fn theme_output_paths(layout_path: str) -> Vec<str> needs { std.sys.Fs } fails {
     paths
 }
 
-fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>) -> Result<PageAssets, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>, mut stats: BuildStats) -> Result<PageAssets, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let assets: PageAssets = match discover_content_assets(config.input, pages)? {
         .Found(found) => found,
         .Rejected(name) => {
@@ -1173,12 +1356,14 @@ fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>) -> Result
             return .Err(target_failure(name))
         }
         .UnsafeSvg(diagnostic) => {
+            stats.diagnostics.push(diagnostic.clone())
             std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
             return .Err(target_failure("AssetUnsafeSvg"))
         }
     }
     match content_asset_collision(assets.files, pages, theme_output_paths(config.html_layout)?) {
         .Some(diagnostic) => {
+            stats.diagnostics.push(diagnostic.clone())
             std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
             .Err(target_failure("AssetCollision"))
         }
@@ -1186,82 +1371,115 @@ fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>) -> Result
     }
 }
 
-fn preflight_html(config: CliConfig, compiled: boris.core.Compiled) -> Result<HtmlPreflight, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: BuildStats) -> Result<HtmlPreflight, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let pages: Vec<boris.core.Page> = compiled.pages.clone()
     let plans: Vec<HtmlPagePlan> = match plan_html_pages(pages, compiled.sources) {
         .Ok(planned) => planned,
-        .Err(diagnostics) => return .Err(report_diagnostics(diagnostics)?),
+        .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
     }
-    let layout: LayoutPlan = match load_content_layout(config)? {
+    let layout: LayoutPlan = match load_content_layout(config, mut stats)? {
         .Ok(loaded) => loaded,
         .Err(code) => return .Err(code),
+    }
+    if (config.watch || config.command == "build") && !config.static_dir.is_empty() {
+        let dir = config.static_dir
+        if !std.sys.Fs.exists(dir)? {
+            return .Err(watch_static_error(config, mut stats, "StaticDirMissing", "Create the static directory \"${dir}\" or drop --static-dir"))
+        }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) {
+            return .Err(watch_static_error(config, mut stats, "StaticDirNotDirectory", "Point --static-dir at a directory; \"${dir}\" is not one"))
+        }
+        let entries: Vec<str> = []
+        if collect_static_walk(dir, "", mut entries)? {
+            return .Err(watch_static_error(config, mut stats, "StaticSymlink", "Remove the symlink under static directory \"${dir}\"; static entries must be regular files"))
+        }
+        let theme_paths: Vec<str> = theme_output_paths(config.html_layout)?
+        for entry in entries.view_of() {
+            if static_path_unsafe(entry) {
+                return .Err(watch_static_error(config, mut stats, "StaticPathUnsafe", "Remove the unsafe path under static directory \"${dir}\""))
+            }
+            if theme_paths.contains(entry) {
+                return .Err(watch_static_error(config, mut stats, "StaticPathCollision", "Rename the colliding entry under static directory \"${dir}\" so it does not shadow a page or asset output"))
+            }
+        }
+        for page in pages.view_of() {
+            if entries.contains(html_route(page.id)) {
+                return .Err(watch_static_error(config, mut stats, "StaticPathCollision", "Rename the colliding entry under static directory \"${dir}\" so it does not shadow a page or asset output"))
+            }
+        }
     }
     let layouts: Map<str, LayoutPlan> = Map.new<str, LayoutPlan>()
     for rule in config.layout_rules.view_of() {
         let selected = config.clone()
         selected.html_layout = rule.layout.clone()
-        match load_content_layout(selected)? {
+        match load_content_layout(selected, mut stats)? {
             .Ok(value) => layouts.insert(rule.selector.clone(), value),
             .Err(code) => return .Err(code),
         }
     }
     let footer: str = match load_theme_footer(config.html_layout) {
         .Some(value) => value,
-        .None => return .Err(report_layout_error(config, .InvalidUtf8)),
+        .None => return .Err(report_layout_error(config, .InvalidUtf8, mut stats)),
     }
-    let assets: PageAssets = match load_content_assets(config, pages)? {
+    let assets: PageAssets = match load_content_assets(config, pages, mut stats)? {
         .Ok(found) => found,
         .Err(code) => return .Err(code),
     }
     let headings: Vec<boris.core.HeadingPage> = match harvest_html_headings(pages, plans) {
         .Ok(found) => found,
-        .Err(diagnostics) => return .Err(report_diagnostics(diagnostics)?),
+        .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
     }
     let rewritten: Vec<RewrittenPage> = []
     for index in source_order(pages).view_of() {
         let rewrite: boris.core.WikiRewrite = boris.core.rewrite_wiki(
             plans[index].wiki.clone(), pages[index].clone(), pages, headings, true)
-        if !rewrite.diagnostics.is_empty() { return .Err(report_diagnostics(rewrite.diagnostics)?) }
+        if !rewrite.diagnostics.is_empty() { return .Err(report_diagnostics(rewrite.diagnostics, mut stats)?) }
         rewritten.push(RewrittenPage { page: index, text: rewrite.text })
         // Validation finds the same image errors while rendering, after every
         // page's fragments have been checked.
         if config.command == "build" {
             if rewrite_images(pages[index].body, pages[index], assets) is .Err(diagnostic) {
-                return .Err(report_image_failure(diagnostic)?)
+                return .Err(report_image_failure(config, diagnostic, mut stats)?)
             }
         }
     }
     .Ok(HtmlPreflight { pages: pages, layout: layout, layouts: layouts, footer: footer, assets: assets, rewritten: rewritten })
 }
 
-fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let rendered_pages: Vec<HtmlPage> = []
     for rewritten in preflight.rewritten.view_of() {
         let index: u64 = rewritten.page
         let page: boris.core.Page = preflight.pages[index]
         let text: str = match rewrite_images(rewritten.text, page, preflight.assets) {
             .Ok(value) => value,
-            .Err(diagnostic) => return .Err(report_image_failure(diagnostic)?),
+            .Err(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
         }
         let body: str = match render_boris_body(text, page.source_path, page.body_line_base) {
             .Ok(html) => html,
-            .Err(diagnostics) => return .Err(report_diagnostics(diagnostics)?),
+            .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
         }
         let route: str = html_route(page.id)
-        if config.command == "build" && !config.quiet {
-            std.sys.Stdio.eprintln("  wrote ${config.html_dir}/${route}")
-        }
         let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
         let slots = build_slot_values(preflight.pages, index, body, preflight.footer, layout)
         if config.head_url is .Some(base) {
             if !is_draft(page) { slots.head = publication_head(base, page, config.rss) }
+        }
+        let html: str = render_plan(layout, slots)
+        // The oracle reports each page as it is rendered, before a later
+        // page can fail the build.
+        if config.command == "build" && !config.quiet {
+            let label = if config.incremental && !stats.changed_sources.contains(page.source_path) && page_output_reusable(std.path.join(config.html_dir, route), html) {
+                "unchanged"
+            } else { "wrote" }
+            std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
         }
         rendered_pages.push(HtmlPage {
             source_path: preflight.pages[index].source_path.clone(),
             body_html: body.clone(),
             draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
             route: route,
-            html: render_plan(layout, slots),
+            html: html,
         })
     }
     .Ok(rendered_pages)
@@ -1307,31 +1525,79 @@ fn collect_static_walk(root: str, relative: str, mut out: Vec<str>) -> bool need
     false
 }
 
-fn stage_static_assets(static_root: str, stage: str, pages: Vec<HtmlPage>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn static_path_unsafe(rel: str) -> bool {
+    if rel.is_empty() { return true }
+    if rel.starts_with("/") { return true }
+    let segments: Vec<str> = rel.split("/")
+    for segment in segments.view_of() {
+        if segment.is_empty() || segment == "." || segment == ".." { return true }
+        if segment == "_boris" || segment == ".boris-cache" { return true }
+        if segment.starts_with("_boris-") || segment.starts_with(".boris-") { return true }
+        let lower: str = lower_str(segment)
+        if lower == "_boris" || lower == ".boris-cache" { return true }
+        if lower.starts_with("_boris-") || lower.starts_with(".boris-") { return true }
+    }
+    false
+}
+
+fn stage_static_assets(config: CliConfig, static_root: str, stage: str, pages: Vec<HtmlPage>, mut assets: Vec<ThemeAsset>, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if static_root.is_empty() { return 0 }
     let present: bool = try { std.sys.Fs.exists(static_root)? } catch { std.sys.IoError { .. } => return 3 }
-    if !present { return 0 }
+    if !present {
+        if config.watch {
+            let _ = watch_static_error(config, mut stats, "StaticDirMissing", "Create the static directory \"${static_root}\" or drop --static-dir")
+            return 2
+        }
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticDirMissing")
+        return 2
+    }
+    let kind = try { std.sys.Fs.lstat(static_root)?.kind } catch { std.sys.IoError { .. } => return 3 }
+    if !(kind is .Dir) {
+        if config.watch {
+            let _ = watch_static_error(config, mut stats, "StaticDirNotDirectory", "Point --static-dir at a directory; \"${static_root}\" is not one")
+            return 2
+        }
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticDirNotDirectory")
+        return 2
+    }
     let entries: Vec<str> = []
     if collect_static_walk(static_root, "", mut entries)? {
-        std.sys.Stdio.eprintln("error: static directory symlink rejected under \"${static_root}\"")
-        return 3
+        if config.watch {
+            let _ = watch_static_error(config, mut stats, "StaticSymlink", "Remove the symlink under static directory \"${static_root}\"; static entries must be regular files")
+            return 2
+        }
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticSymlink")
+        return 2
     }
     entries.sort_by(|a, b| boris.core.cmp_str(a, b))
     for rel in entries.view_of() {
+        if static_path_unsafe(rel) {
+            if config.watch {
+                let _ = watch_static_error(config, mut stats, "StaticPathUnsafe", "Remove the unsafe path under static directory \"${static_root}\"")
+                return 2
+            }
+            std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticPathUnsafe")
+            return 2
+        }
         for page in pages.view_of() {
             if page.route == rel {
-                std.sys.Stdio.eprintln("error: static passthrough collision: ${rel} shadows page route")
+                if config.watch {
+                    let _ = watch_static_error(config, mut stats, "StaticPathCollision", "Rename the colliding entry under static directory \"${static_root}\" so it does not shadow a page or asset output")
+                    return 2
+                }
+                std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticPathCollision")
                 return 2
             }
         }
-        if rel == "_boris/search/search-index.json" || rel.starts_with("_boris/") || rel.starts_with(".boris-cache/") {
-            std.sys.Stdio.eprintln("error: static passthrough collision: ${rel} enters compiler-owned namespace")
+        let dest: str = std.path.join(stage, rel)
+        if std.sys.Fs.exists(dest)? {
+            if config.watch {
+                let _ = watch_static_error(config, mut stats, "StaticPathCollision", "Rename the colliding entry under static directory \"${static_root}\" so it does not shadow a page or asset output")
+                return 2
+            }
+            std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: StaticPathCollision")
             return 2
         }
-        for other in entries.view_of() {
-            if other == rel { continue }
-        }
-        let dest: str = std.path.join(stage, rel)
         let slash: Option<u64> = find_last_slash(dest)
         match slash {
             .Some(pos) => std.sys.Fs.make_dir_all(dest[0..pos])?,
@@ -1339,19 +1605,10 @@ fn stage_static_assets(static_root: str, stage: str, pages: Vec<HtmlPage>) -> u8
         }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(static_root, rel))?
         std.sys.Fs.write(dest, bytes)?
+        assets.push(ThemeAsset { rel_path: rel.clone(), bytes: bytes })
     }
     0
 }
-
-fn stage_html_pages(pages: Vec<HtmlPage>, stage: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for page in pages.view_of() {
-        let parent: str = route_parent(page.route)
-        if !parent.is_empty() { std.sys.Fs.make_dir_all(std.path.join(stage, parent))? }
-        std.sys.write_text(std.path.join(stage, page.route), page.html)?
-    }
-}
-
-
 
 fn stage_content_assets(assets: Vec<ContentAsset>, stage: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for asset in assets.view_of() {
@@ -1362,21 +1619,6 @@ fn stage_content_assets(assets: Vec<ContentAsset>, stage: str) needs { std.sys.F
         }
         std.sys.Fs.write(dest, asset.bytes)?
     }
-}
-
-fn publish_html(pages: Vec<HtmlPage>, out_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let stage: str = "${out_dir}.boris-stage"
-    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
-    std.sys.Fs.make_dir_all(stage)?
-    stage_html_pages(pages, stage)?
-    if std.sys.Fs.exists(out_dir)? { std.sys.Fs.remove_tree(out_dir)? }
-    std.sys.Fs.make_dir_all(out_dir)?
-    for page in pages.view_of() {
-        let parent: str = route_parent(page.route)
-        if !parent.is_empty() { std.sys.Fs.make_dir_all(std.path.join(out_dir, parent))? }
-        std.sys.Fs.rename(std.path.join(stage, page.route), std.path.join(out_dir, page.route))?
-    }
-    std.sys.Fs.remove_tree(stage)?
 }
 
 fn theme_footer_path(layout_path: str) -> str {
@@ -1479,7 +1721,7 @@ fn stage_search_index(search_json: str, stage: str) needs { std.sys.Fs } fails {
 }
 
 /// Prints every link finding and reports whether the target may be published.
-fn audit_links(config: CliConfig, preflight: HtmlPreflight, pages: Vec<HtmlPage>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn audit_links(config: CliConfig, preflight: HtmlPreflight, pages: Vec<HtmlPage>, mut stats: BuildStats) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let outputs: Vec<str> = theme_output_paths(config.html_layout)?
     for page in pages.view_of() { outputs.push(page.route.clone()) }
     for asset in preflight.assets.files.view_of() { outputs.push(asset.output_rel.clone()) }
@@ -1491,7 +1733,15 @@ fn audit_links(config: CliConfig, preflight: HtmlPreflight, pages: Vec<HtmlPage>
     let audit: LinkAudit = LinkAudit.new(outputs)
     for page in pages.view_of() { audit.add_page(page.route, page.html) }
     let findings: Vec<LinkFinding> = audit.finish()
-    for finding in findings.view_of() { std.sys.Stdio.eprintln(render_link_finding(finding)) }
+    for finding in findings.view_of() {
+        stats.diagnostics.push(link_diagnostic(finding))
+        std.sys.Stdio.eprintln(render_link_finding(finding))
+    }
+    if has_link_errors(findings) {
+        stats.failure = "MultiTargetCompilationFailed"
+        stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+            "target '${config.target}' compilation failed: LinkAuditFailed", "Fix the layout template and retry the build"))
+    }
     !has_link_errors(findings)
 }
 
@@ -1514,15 +1764,72 @@ fn print_html_warnings(warnings: Vec<boris.core.Diagnostic>) needs { std.sys.Std
     }
 }
 
-fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
+    CliConfig {
+        command: base.command.clone(),
+        input_format: base.input_format,
+        scale: base.scale.clone(),
+        input: base.input.clone(),
+        out_dir: base.out_dir.clone(),
+        html_dir: t.html_dir.clone(),
+        html_layout: t.html_layout.clone(),
+        static_dir: base.static_dir.clone(),
+        jobs: base.jobs,
+        incremental: base.incremental,
+        quiet: base.quiet,
+        no_search: base.no_search,
+        graph_format: base.graph_format.clone(),
+        impact_target: base.impact_target.clone(),
+        impact_format: base.impact_format.clone(),
+        check_format: base.check_format.clone(),
+        check_as_of_days: base.check_as_of_days,
+        check_max_age: base.check_max_age,
+        plan_profile: base.plan_profile.clone(),
+        proof_html_dir: base.proof_html_dir.clone(),
+        proof_max_errors: base.proof_max_errors,
+        proof_max_warnings: base.proof_max_warnings,
+        proof_block_code: base.proof_block_code.clone(),
+        plan_input_override: base.plan_input_override.clone(),
+        plan_html_dir_override: base.plan_html_dir_override.clone(),
+        policy: base.policy,
+        watch: base.watch,
+        watch_json: base.watch_json,
+        serve: base.serve,
+        port: base.port,
+        report: base.report.clone(),
+        target: t.name.clone(),
+        targets: [],
+        multi_target: base.multi_target,
+        bloodmark_subcommand: base.bloodmark_subcommand.clone(),
+        bloodmark_args: base.bloodmark_args.clone(),
+        bloodmark_input: base.bloodmark_input.clone(),
+        bloodmark_out: base.bloodmark_out.clone(),
+    }
+}
+
+fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if config.command == "build" {
+        let output_file: bool = try { !(std.sys.Fs.lstat(config.html_dir)?.kind is .Dir) } catch { std.sys.IoError { .. } => false }
+        if output_file {
+            stats.failure = if config.watch { "MultiTargetIoFailed" } else { "NotDir" }
+            stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+                "target '${config.target}' compilation failed: NotDir", "Fix the layout template and retry the build"))
+            std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: NotDir")
+            if !config.watch { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
+            return 3
+        }
+    }
     let discovery: Discovery = discover_inputs(config.input)?
     if discovery.symlink_rejected {
+        stats.failure = "SymlinkRejected"
         std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
         return 3
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, false)
+    if config.watch { stats.diagnostics = boris.core.diagnostic_records(compiled) }
     print_html_warnings(compiled.warnings)
     if compiled.invalid_path.is_some() {
+        stats.failure = "InvalidPath"
         let full_path: str = match compiled.invalid_path.clone() {
             .Some(path) => path,
             .None => return 3,
@@ -1534,44 +1841,69 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         return 3
     }
     if !compiled.diagnostics.is_empty() {
+        let first = compiled.diagnostics[0].code
+        stats.failure = if compiled.parse_failed { "ParseFailed" }
+            else if first.starts_with("EREFERENCE") { "ReferenceFailed" }
+            else if first.starts_with("EINCLUDE") { "IncludeFailed" }
+            else { "GraphValidationFailed" }
         if is_adapter_error(compiled.diagnostics[0]) {
             std.sys.Stdio.eprintln(boris.core.render_diag(compiled.diagnostics[0]))
             return 1
         }
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
-        if compiled.parse_failed {
+        if compiled.parse_failed && !config.watch {
             std.sys.Stdio.eprintln("error: content or layout failure: ParseFailed")
         }
         return 1
     }
-    let preflight: HtmlPreflight = match preflight_html(config, compiled)? {
+    let preflight: HtmlPreflight = match preflight_html(config, compiled, mut stats)? {
         .Ok(value) => value,
         .Err(code) => return code,
     }
-    let pages: Vec<HtmlPage> = match render_preflight_html(config, preflight)? {
+    let prior_static = Map.new<str, str>()
+    let fingerprints: Vec<str> = []
+    if config.watch && config.command == "build" {
+        fingerprints = watch_fingerprints(config, discovery.inputs, mut stats, mut prior_static)
+    }
+    let pages: Vec<HtmlPage> = match render_preflight_html(config, preflight, mut stats)? {
         .Ok(rendered) => rendered,
         .Err(code) => return code,
     }
-    let stage: str = "${config.html_dir}.boris-stage"
-    if std.sys.Fs.exists(stage)? {
-        if !config.plan_profile.is_empty() { return target_failure("TargetOutputCollision") }
-        std.sys.Fs.remove_tree(stage)?
+    if config.command == "validate" {
+        if !audit_links(config, preflight, pages, mut stats)? { return target_failure("LinkAuditFailed") }
+        if !config.quiet && !config.watch && !config.multi_target {
+            if config.plan_profile.is_empty() { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
+            else {
+                std.sys.Stdio.eprintln("ok: validation passed for 1 target(s):")
+                report_html_target(config)
+            }
+        }
+        return 0
     }
-    std.sys.Fs.make_dir_all(stage)?
-    stage_html_pages(pages, stage)?
+    let out = std.path.normalize(config.html_dir)
+    let transaction = "${out}.boris-stage"
+    let stage = std.path.join(transaction, "next")
+    let backup = std.path.join(transaction, "previous")
+    let parent = route_parent(transaction)
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    if std.sys.Fs.exists(transaction)? && !config.plan_profile.is_empty() { return target_failure("TargetOutputCollision") }
+    // Exclusive creation protects concurrent publishers and a stranded rollback.
+    std.sys.Fs.create_dir(transaction)?
+    defer clean_transaction(transaction, backup)
+    std.sys.Fs.create_dir(stage)?
     stage_content_assets(preflight.assets.files, stage)?
-    let static_root: str = effective_static_dir(config)
-    let static_code: u8 = stage_static_assets(static_root, stage, pages)?
-    if static_code != 0 { std.sys.Fs.remove_tree(stage)?; return static_code }
     let theme_assets: Vec<ThemeAsset> = []
     let asset_code: u8 = copy_theme_assets(config.html_layout, stage, mut theme_assets)?
-    if asset_code != 0 { std.sys.Fs.remove_tree(stage)?; return asset_code }
+    if asset_code != 0 { return asset_code }
+    let static_root: str = effective_static_dir(config)
+    let static_assets: Vec<ThemeAsset> = []
+    let static_code: u8 = stage_static_assets(config, static_root, stage, pages, mut static_assets, mut stats)?
+    if static_code != 0 { return static_code }
     let search: SearchIndex = SearchIndex { json: "", documents: [] }
     if !config.no_search {
         match build_search_index(pages) {
             .Ok(index) => { search = index }
             .Err(name) => {
-                std.sys.Fs.remove_tree(stage)?
                 let _ = target_failure(name)
                 std.sys.Stdio.eprintln(SYSTEM_FAILURE)
                 return 3
@@ -1579,37 +1911,124 @@ fn run_build(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         }
         stage_search_index(search.json, stage)?
     }
-    if !audit_links(config, preflight, pages)? {
-        std.sys.Fs.remove_tree(stage)?
+    stats.pages_written = stage_publication_pages(config, pages, stage, stats.changed_sources)?
+    if !audit_links(config, preflight, pages, mut stats)? {
         return target_failure("LinkAuditFailed")
     }
-    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, preflight.assets.files, search.json)
+    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
     if config.rss.is_some() || config.sitemap.is_some() {
         if !stage_projections(config, stage, preflight.pages, mut records)? {
-            std.sys.Fs.remove_tree(stage)?
             return target_failure("ProjectionFailed")
         }
     }
-    let artifacts: str = artifacts_json(config.target_name, records)
+    let artifacts: str = artifacts_json(config.target, records)
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
     std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts.clone())?
-    let outcome: ProofOutcome = run_proof_checks(config.target_name, stage, records, pages, artifacts, search)?
+    let outcome: ProofOutcome = run_proof_checks(config.target, stage, records, pages, artifacts, search)?
     std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
-    if std.sys.Fs.exists(config.html_dir)? { std.sys.Fs.remove_tree(config.html_dir)? }
-    std.sys.Fs.rename(stage, config.html_dir)?
+    if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
+    let conflict: str = staged_output_conflict(stage, out)?
+    if conflict == "TargetOutputSymlink" {
+        if config.watch {
+            return watch_usage(mut stats, config.html_dir, "TargetOutputSymlink",
+                "target '${config.target}' compilation failed: TargetOutputSymlink",
+                "Remove the symlink at \"${config.html_dir}\" or choose a different output directory for target '${config.target}'")
+        }
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: TargetOutputSymlink")
+        return 2
+    }
+    if conflict == "IsDir" {
+        stats.failure = if config.watch { "MultiTargetIoFailed" } else { "IsDir" }
+        stats.diagnostics.push(boris.core.make_diag(config.html_layout, "ELAYOUT", 0, 0,
+            "target '${config.target}' compilation failed: IsDir", "Fix the layout template and retry the build"))
+        std.sys.Stdio.eprintln("error: target '${config.target}' compilation failed: IsDir")
+        if !config.watch { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
+        return 3
+    }
+    commit_tree(stage, out, backup)?
+    scrub_stale_outputs(config, records, prior_static)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
-    if !outcome.warnings.is_empty() { std.sys.Stdio.write_err_bytes(outcome.warnings)? }
-    if !config.quiet {
+    if !outcome.warnings.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(outcome.warnings) }
+    stats.verdict = outcome.verdict.clone()
+    if !config.quiet && !config.watch && !config.multi_target {
         std.sys.Stdio.eprintln("ok: wrote HTML for 1 target(s):")
         report_html_target(config)
         std.sys.Stdio.eprintln("  ${outcome.verdict}")
     }
     0
+}
+
+fn run_build(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // Reject the entire plan before any target can publish or scrub a live tree.
+    if config.watch {
+        for t in config.targets.view_of() {
+            let code = watch_configuration(target_config(config, t), config.targets, mut stats)?
+            if code != 0 { return code }
+        }
+    }
+    if config.targets.len() <= 1 {
+        return run_build_target(config, mut stats)?
+    }
+    let total: u64 = config.targets.len()
+    let failures: u8 = 0
+    let io_failed: bool = false
+    let verdicts: Vec<str> = []
+    for t in config.targets.view_of() {
+        let tc: CliConfig = target_config(config, t)
+        let ts = BuildStats {}
+        let code: u8 = run_build_target(tc, mut ts)?
+        if config.command == "validate" && code == 1 {
+            if config.watch {
+                stats.failure = ts.failure.clone()
+                for d in ts.diagnostics.view_of() { stats.diagnostics.push(d.clone()) }
+            }
+            return code
+        }
+        if code > failures { failures = code }
+        if code >= 3 { io_failed = true }
+        if code != 0 {
+            if config.watch {
+                for d in ts.diagnostics.view_of() {
+                    let seen: bool = false
+                    for existing in stats.diagnostics.view_of() {
+                        if boris.core.diag_cmp(existing, d) is .Equal && existing.hint == d.hint && existing.page_id == d.page_id && existing.is_warning == d.is_warning { seen = true }
+                    }
+                    if !seen { stats.diagnostics.push(d.clone()) }
+                }
+            }
+            if !config.watch {
+                if code >= 3 {
+                    std.sys.Stdio.eprintln("error: target '${t.name}' compilation failed: ${ts.failure}")
+                }
+            }
+        } else {
+            stats.pages_written += ts.pages_written
+            if !ts.verdict.is_empty() { verdicts.push(ts.verdict.clone()) }
+        }
+    }
+    if failures == 0 {
+        if config.command == "validate" {
+            if !config.quiet && !config.watch { std.sys.Stdio.eprintln("ok: validation passed for ${total} target(s)") }
+            return 0
+        }
+        if !config.quiet && !config.watch {
+            std.sys.Stdio.eprintln("ok: wrote HTML for ${total} target(s):")
+            for t in config.targets.view_of() {
+                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=0")
+            }
+            for verdict in verdicts.view_of() { std.sys.Stdio.eprintln("  ${verdict}") }
+        }
+        return 0
+    }
+    if !config.watch && io_failed {
+        std.sys.Stdio.eprintln("error: one or more HTML targets failed due to I/O or a system error")
+    }
+    failures
 }
 
 fn graph_write_kind_name(kind: std.sys.IoKind) -> str {
@@ -1829,7 +2248,7 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     0
 }
 
-fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
     let read_code: Result<Vec<u8>, u8> = try {
         .Ok(std.sys.Fs.read(config.plan_profile)?)
     } catch {
@@ -1857,11 +2276,13 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
     if plan.targets.len() != 1 { return oracle_usage_error("expected one HTML target") }
     let target = plan.targets[0].clone()
     let root: str = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
+    // Watch checks workspace containment and polls using workspace-relative paths.
+    if config.watch { root = std.path.relative(std.sys.Fs.resolve(".")?, root) }
     let resolved = config.clone()
     resolved.input_format = boris.core.parse_input_format(plan.input_format) ?? .Markdown
     resolved.input = std.path.join(root, plan.input)
     resolved.html_dir = std.path.join(root, target.output)
-    resolved.target_name = target.name.clone()
+    resolved.target = target.name.clone()
     resolved.site = plan.site.clone()
     resolved.head_url = target.head_url.clone()
     resolved.rss = target.rss.clone()
@@ -1869,6 +2290,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
     let theme: str = target.theme.clone() ?? "themes/boris"
     resolved.layout_label = target.layout.clone() ?? std.path.join(theme, "layouts/main.html")
     resolved.html_layout = std.path.join(root, resolved.layout_label)
+    resolved.targets = [TargetSpec { name: resolved.target.clone(), html_dir: resolved.html_dir.clone(), html_layout: resolved.html_layout.clone() }]
     if target.static_dir is .Some(dir) { resolved.static_dir = std.path.join(root, dir) }
     for rule in target.layout_rules.view_of() {
         if !rule.selector.starts_with("id:") { return oracle_usage_error("unsupported layout selector") }
@@ -1896,7 +2318,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
             }
         }
         if linked {
-            std.sys.Stdio.eprintln("error: invalid configuration for target '${resolved.target_name}': TargetOutputSymlink")
+            std.sys.Stdio.eprintln("error: invalid configuration for target '${resolved.target}': TargetOutputSymlink")
             std.sys.Stdio.eprintln("configured targets (canonical order):")
             report_html_target(resolved)
             return 2
@@ -1907,12 +2329,38 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
 
 fn report_html_target(config: CliConfig) needs { std.sys.Stdio } {
     let label: str = if config.layout_label.is_empty() { config.html_layout.clone() } else { config.layout_label.clone() }
-    std.sys.Stdio.eprintln("  target ${config.target_name}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
+    std.sys.Stdio.eprintln("  target ${config.target}: out=${config.html_dir} layout=${label} rules=${config.layout_rules.len()}")
 }
 
-fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+    if config.watch {
+        try { return run_watch(config)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !config.watch_json { std.sys.Stdio.eprintln("error: ${path}: ${kind}") }
+                return 3
+            }
+        }
+    }
     if config.command == "bloodmark" { return run_bloodmark(config) }
     if config.command == "proof" { return run_proof_verify(config.proof_html_dir.clone(), config.proof_max_errors, config.proof_max_warnings, config.proof_block_code.clone(), config.quiet)? }
+    if config.command == "build" || config.command == "validate" {
+        for t in config.targets.view_of() {
+            let prefix: str = if t.html_dir.starts_with("/") { "/" } else { "" }
+            for part in t.html_dir.split("/") {
+                if part.is_empty() { continue }
+                prefix = std.path.join(prefix, part)
+                let linked: bool = try { std.sys.Fs.lstat(prefix)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+                if linked {
+                    std.sys.Stdio.eprintln("error: invalid configuration for target '${t.name}': TargetOutputSymlink")
+                    std.sys.Stdio.eprintln("configured targets (canonical order):")
+                    for item in config.targets.view_of() {
+                        std.sys.Stdio.eprintln("  target ${item.name}: out=${item.html_dir} layout=${item.html_layout} rules=0")
+                    }
+                    return 2
+                }
+            }
+        }
+    }
     if !content_root_readable(config.input) {
         if config.command == "ir" {
             progress(!config.quiet, "boris: load  scanning ${config.input}\n")?
@@ -1925,7 +2373,10 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
         return 3
     }
-    if config.command == "build" { return run_build(config)? }
+    if config.command == "build" || config.command == "validate" {
+        let stats = BuildStats {}
+        return run_build(config, mut stats)?
+    }
 
     let show_progress: bool = !config.quiet && config.command == "ir"
     if config.command == "ir" {
@@ -1933,28 +2384,12 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
     let discovery: Discovery = discover_inputs(config.input)?
     if discovery.symlink_rejected {
-        if config.command == "validate" {
-            std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
-            return 3
-        }
         let compiled: boris.core.Compiled = symlink_failure(config.input)
         if config.command == "ir" { publish_ir(compiled, config.input, config.out_dir)? }
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 1
     }
-    let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, config.command != "validate")
-    if config.command == "validate" { print_html_warnings(compiled.warnings) }
-    if config.command == "validate" && compiled.invalid_path.is_some() {
-        let full_path: str = match compiled.invalid_path.clone() {
-            .Some(path) => path
-            .None => return 3
-        }
-        let diagnostic: boris.core.Diagnostic = compiled.diagnostics[0].clone()
-        diagnostic.message = "${full_path}: not a valid page path"
-        std.sys.Stdio.write_err_bytes(diagnostics_text([diagnostic]))?
-        std.sys.Stdio.eprintln("error: I/O or system failure: InvalidPath")
-        return 3
-    }
+    let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, true)
     if config.command == "ir" && (compiled.invalid_path.is_some() || compiled.foreign.is_some()) {
         publish_ir(compiled, config.input, config.out_dir)?
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
@@ -1966,18 +2401,11 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
 
     if !compiled.diagnostics.is_empty() {
-        if config.command == "validate" && is_adapter_error(compiled.diagnostics[0]) {
-            std.sys.Stdio.eprintln(boris.core.render_diag(compiled.diagnostics[0]))
-            return 1
-        }
         if config.command == "ir" {
             progress(show_progress, "boris: content validation failed (${compiled.diagnostics.len()} error(s))\n")?
             publish_ir(compiled, config.input, config.out_dir)?
         }
-        print_pipeline_diagnostics(compiled, config.quiet || config.command == "validate")?
-        if config.command == "validate" && compiled.parse_failed {
-            std.sys.Stdio.eprintln("error: content or layout failure: ParseFailed")
-        }
+        print_pipeline_diagnostics(compiled, config.quiet)?
         return 1
     }
 
@@ -2033,25 +2461,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
     }
 
-    if config.command == "validate" {
-        let preflight: HtmlPreflight = match preflight_html(config, compiled)? {
-            .Ok(value) => value,
-            .Err(code) => return code,
-        }
-        let pages: Vec<HtmlPage> = match render_preflight_html(config, preflight)? {
-            .Ok(rendered) => rendered,
-            .Err(code) => return code,
-        }
-        if !audit_links(config, preflight, pages)? { return target_failure("LinkAuditFailed") }
-        if !config.quiet {
-            if config.plan_profile.is_empty() { std.sys.Stdio.eprintln("ok: validation passed for 1 target(s)") }
-            else {
-                std.sys.Stdio.eprintln("ok: validation passed for 1 target(s):")
-                report_html_target(config)
-            }
-        }
-        return 0
-    }
+
     if config.command == "check" {
         let health: boris.core.Health = match config.check_as_of_days {
             .Some(days) => match config.check_max_age {
@@ -2080,7 +2490,11 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     0
 }
 
-fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+    if args.contains("--help") || args.contains("-h") {
+        std.sys.Stdio.eprintln(ORACLE_HELP)
+        return 0
+    }
     if args.len() == 1 && args[0] == "--version" {
         std.sys.Stdio.write_out("${COMPILER_ID}\n")?
         return 0
@@ -2093,7 +2507,7 @@ fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } 
     run_config(config)?
 }
 
-pub fn run_compiler(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn run_compiler(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } {
     try {
         run_compiler_inner(args)?
     } catch {

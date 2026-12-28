@@ -349,7 +349,28 @@ test "build stages complete tree: layout nav breadcrumb children, theme assets, 
     }
 }
 
-test "static passthrough copies verbatim, nests, skips hidden, and cleans stale on rebuild" {
+test "static files cannot shadow theme assets" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-static-collision")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_html_fixture(root)?
+        let theme: str = std.path.join(root, "theme")
+        let static_root: str = std.path.join(root, "static")
+        std.sys.Fs.make_dir_all(std.path.join(theme, "layouts"))?
+        std.sys.Fs.make_dir_all(std.path.join(theme, "assets"))?
+        std.sys.Fs.make_dir_all(std.path.join(static_root, "assets"))?
+        let layout: str = std.path.join(theme, "layouts/main.html")
+        std.sys.write_text(layout, "{{content}}")?
+        std.sys.write_text(std.path.join(theme, "assets/style.css"), "theme")?
+        std.sys.write_text(std.path.join(static_root, "assets/style.css"), "static")?
+        let out: str = std.path.join(root, "dist")
+        assert run_compiler(static_html_args(std.path.join(root, "content"), out, layout, static_root)) == 2
+        assert !std.sys.Fs.exists(out)?
+    }
+}
+
+test "static passthrough copies verbatim, nests, skips hidden, and preserves old files" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-static")?
         defer tmp.close()?
@@ -374,13 +395,13 @@ test "static passthrough copies verbatim, nests, skips hidden, and cleans stale 
         assert !std.sys.Fs.exists(std.path.join(out, ".hidden"))?
         assert !std.sys.Fs.exists(std.path.join(out, "nested/.secret"))?
         assert !std.sys.Fs.exists("${out}.boris-stage")?
-        // remove one static file and rebuild -> stale cleaned via atomic swap
+        // The oracle preserves files that are no longer in the static source.
         std.sys.Fs.remove(std.path.join(site_static, "robots.txt"))?
         std.sys.write_text(std.path.join(out, "stale-static.txt"), "stale")?
         assert run_compiler(static_html_args(content, out, layout, site_static)) == 0
-        assert !std.sys.Fs.exists(std.path.join(out, "robots.txt"))?
+        assert std.sys.Fs.exists(std.path.join(out, "robots.txt"))?
         assert std.sys.Fs.exists(std.path.join(out, "nested/deep/file.bin"))?
-        assert !std.sys.Fs.exists(std.path.join(out, "stale-static.txt"))?
+        assert std.sys.Fs.exists(std.path.join(out, "stale-static.txt"))?
         assert !std.sys.Fs.exists("${out}.boris-stage")?
     }
 }

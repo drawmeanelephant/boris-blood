@@ -1,0 +1,167 @@
+namespace boris.core
+
+pub const DEBOUNCE_MS: u64 = 100
+pub const MAX_DEBOUNCE_BURST_MS: u64 = 2000
+pub const IDLE_POLL_MS: u64 = 500
+
+pub struct FileStamp {
+    pub mtime_ns: i64
+    pub size: u64
+}
+
+pub enum EventKind {
+    Create
+    Modify
+    Delete
+    Rename
+}
+
+pub struct Event {
+    pub path: str
+    pub kind: EventKind
+}
+
+pub struct FakeWatcher {
+    pub queued: Vec<Event>
+}
+
+pub fn fake_watcher_new() -> FakeWatcher {
+    FakeWatcher { queued: [] }
+}
+
+pub fn fake_push(mut w: FakeWatcher, path: str, kind: EventKind) {
+    w.queued.push(Event { path: path.clone(), kind: kind.clone() })
+}
+
+pub fn fake_poll(mut w: FakeWatcher) -> Vec<Event> {
+    let out: Vec<Event> = w.queued.clone()
+    w.queued.clear()
+    out
+}
+
+pub fn coalesce(events: Vec<Event>) -> Vec<str> {
+    let seen: Set<str> = Set.new<str>()
+    let paths: Vec<str> = []
+    for e in events.view_of() {
+        if seen.contains(e.path) { continue }
+        seen.insert(e.path.clone())
+        paths.push(e.path.clone())
+    }
+    paths.sort_by(|a, b| cmp_str(a, b))
+    paths
+}
+
+pub fn watch_path(raw: str) -> str {
+    let parts: Vec<str> = []
+    for part in raw.replace("\\", "/").split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." && !parts.is_empty() && parts[parts.len() - 1] != ".." {
+            let _ = parts.try_pop()
+        } else {
+            parts.push(part.clone())
+        }
+    }
+    std.text.join(parts, "/")
+}
+
+fn under(path: str, root: str) -> bool {
+    !root.is_empty() && (path == root || path.starts_with("${root}/"))
+}
+
+pub fn watch_key(path: str, input: str) -> str {
+    let key = watch_path(path)
+    let root = watch_path(input)
+    if key.len() > root.len() && under(key, root) { return key[root.len() + 1..key.len()].clone() }
+    key
+}
+
+pub fn is_excluded(path: str, out_dir: str) -> bool {
+    let key = watch_path(path)
+    let root = watch_path(out_dir)
+    if under(key, root) || (!root.is_empty() && under(key, "${root}.boris-stage")) { return true }
+    if key.ends_with(".tmp") || key.contains(".tmp.") { return true }
+    for part in key.split("/") {
+        if part == ".boris-cache" || part == ".boris" { return true }
+    }
+    false
+}
+
+pub struct PollingWatcher {
+    pub roots: Vec<str>
+    pub known: Map<str, FileStamp>
+}
+
+pub fn polling_watcher_new(roots: Vec<str>) -> PollingWatcher {
+    PollingWatcher { roots: roots.clone(), known: Map.new<str, FileStamp>() }
+}
+
+/// Commit a complete scan only. A transient scan failure leaves the baseline intact.
+pub fn polling_diff(mut w: PollingWatcher, move next: Map<str, FileStamp>, input: str) -> Vec<Event> {
+    let events: Vec<Event> = []
+    for path in next.keys_view() {
+        let kind: EventKind = .Create
+        if w.known.lookup(path) is .Some(old) {
+            if next.lookup(path) is .Some(stamp) {
+                if stamp.mtime_ns == old.mtime_ns && stamp.size == old.size { continue }
+            }
+            kind = .Modify
+        }
+        events.push(Event { path: watch_key(path, input), kind: kind })
+    }
+    for path in w.known.keys_view() {
+        if !next.contains(path) { events.push(Event { path: watch_key(path, input), kind: .Delete }) }
+    }
+    w.known = move next
+    events
+}
+
+test "fake watcher coalesces duplicates deterministically" {
+    let w: FakeWatcher = fake_watcher_new()
+    fake_push(mut w, "b.md", .Modify)
+    fake_push(mut w, "a.md", .Modify)
+    fake_push(mut w, "b.md", .Modify)
+    let evs: Vec<Event> = fake_poll(mut w)
+    assert evs.len() == 3
+    let paths: Vec<str> = coalesce(evs)
+    assert paths.len() == 2
+    assert paths[0] == "a.md"
+    assert paths[1] == "b.md"
+    let empty: Vec<Event> = fake_poll(mut w)
+    assert empty.is_empty()
+}
+
+test "exclude guards output dir and tmp" {
+    assert is_excluded("dist/index.html", "dist")
+    assert !is_excluded("content/dist.md", "dist")
+    assert is_excluded("content/file.tmp", "dist")
+}
+
+test "watch exclusions and content keys respect normalized components" {
+    assert is_excluded("./site/../dist.boris-stage/a", "./dist/")
+    assert is_excluded("content/.boris/index.json", "")
+    assert is_excluded("content/.boris-cache/a", "dist")
+    assert is_excluded("dist\\index.html", "./dist")
+    assert is_excluded("x.tmp.123", "")
+    assert !is_excluded("distribution/a", "dist")
+    assert !is_excluded("dist.boris-stage.md", "dist")
+    assert !is_excluded("content/notes.boris-stage/about.boris-cache.md", "dist")
+    assert !is_excluded("content/a.tmpfile.md", "dist")
+    assert watch_key("./docs/src/a/../b.md", "docs//src/") == "b.md"
+    assert watch_key("content2/index.md", "content") == "content2/index.md"
+}
+
+test "polling records both halves of a rename and same-mtime size changes" {
+    let w = polling_watcher_new(["content"])
+    let a = FileStamp { mtime_ns: 1, size: 10 }
+    let before = Map.new<str, FileStamp>()
+    before.insert("content/a.md", a.clone())
+    before.insert("content/b.md", a.clone())
+    let _ = polling_diff(mut w, move before, "content")
+    let after = Map.new<str, FileStamp>()
+    after.insert("content/b.md", FileStamp { mtime_ns: 1, size: 11 })
+    after.insert("content/c.md", a)
+    let events = polling_diff(mut w, move after, "content")
+    let paths = coalesce(events)
+    assert paths.len() == 3
+    assert paths[0] == "a.md" && paths[1] == "b.md" && paths[2] == "c.md"
+}

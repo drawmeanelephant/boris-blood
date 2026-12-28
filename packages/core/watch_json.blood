@@ -1,0 +1,163 @@
+namespace boris.core
+
+pub const WATCH_EVENTS_SCHEMA: u64 = 1
+
+fn write_str_array(mut b: std.bytes.Bytes, items: Vec<str>) {
+    b.push_byte(91)
+    let first: bool = true
+    for it in items.view_of() {
+        if !first { b.push_str(",") }
+        first = false
+        w_q(mut b, it.clone())
+    }
+    b.push_byte(93)
+}
+
+fn to_str_safe(b: std.bytes.Bytes) -> str {
+    let line = try { b.to_str()? } catch { std.Malformed { .. } => return "{}\n" }
+    line.replace("\u{85}", "\\u0085").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+pub fn render_hello(compiler: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    w_q(mut b, "hello")
+    b.push_str(",\"watch_events_schema\":")
+    b.push_u64(WATCH_EVENTS_SCHEMA)
+    b.push_str(",\"compiler\":")
+    w_q(mut b, compiler)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_started(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    w_q(mut b, "build-started")
+    b.push_str(",\"phase\":")
+    w_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    w_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => {
+            b.push_str(",\"changed\":")
+            write_str_array(mut b, list)
+        }
+        .None => {}
+    }
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_succeeded(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>, pages_written: Option<u64>, duration_ms: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    w_q(mut b, "build-succeeded")
+    b.push_str(",\"phase\":")
+    w_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    w_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => { b.push_str(",\"changed\":"); write_str_array(mut b, list) }
+        .None => {}
+    }
+    b.push_str(",\"pages_written\":")
+    match pages_written { .Some(n) => b.push_u64(n), .None => b.push_str("null") }
+    b.push_str(",\"duration_ms\":")
+    b.push_u64(duration_ms)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+pub fn render_build_failed(phase: str, mode: str, targets: Vec<str>, changed: Option<Vec<str>>, diagnostics: Vec<Diagnostic>, recoverable: bool, duration_ms: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"event\":")
+    w_q(mut b, "build-failed")
+    b.push_str(",\"phase\":")
+    w_q(mut b, phase)
+    b.push_str(",\"mode\":")
+    w_q(mut b, mode)
+    b.push_str(",\"targets\":")
+    write_str_array(mut b, targets)
+    match changed {
+        .Some(list) => { b.push_str(",\"changed\":"); write_str_array(mut b, list) }
+        .None => {}
+    }
+    b.push_str(",\"errors\":")
+    b.push_u64(watch_errors(diagnostics))
+    b.push_str(",\"diagnostics\":[")
+    for i in 0..diagnostics.len() {
+        if i > 0 { b.push_byte(44) }
+        let d = diagnostics[i]
+        b.push_str("{\"severity\":")
+        w_q(mut b, if d.is_warning { "warning" } else { "error" })
+        b.push_str(",\"code\":")
+        w_q(mut b, d.code)
+        b.push_str(",\"message\":")
+        w_q(mut b, d.message)
+        b.push_str(",\"remediation\":")
+        w_q(mut b, d.hint)
+        b.push_str(",\"sourcePath\":")
+        if d.path.is_empty() { b.push_str("null") } else { w_q(mut b, d.path) }
+        b.push_str(",\"line\":")
+        if d.line == 0 { b.push_str("null") } else { b.push_u64(d.line) }
+        b.push_str(",\"column\":")
+        if d.col == 0 { b.push_str("null") } else { b.push_u64(d.col) }
+        b.push_str(",\"id\":")
+        w_opt(mut b, d.page_id)
+        b.push_byte(125)
+    }
+    b.push_byte(93)
+    b.push_str(",\"recoverable\":")
+    b.push_str(if recoverable { "true" } else { "false" })
+    b.push_str(",\"duration_ms\":")
+    b.push_u64(duration_ms)
+    b.push_str("}")
+    b.push_byte(10)
+    to_str_safe(b)
+}
+
+test "hello pins schema and compiler" {
+    let line: str = render_hello("boris/2026.12.3")
+    assert line == "{\"event\":\"hello\",\"watch_events_schema\":1,\"compiler\":\"boris/2026.12.3\"}\n"
+}
+
+test "build-started carries changed sorted" {
+    let line: str = render_build_started("rebuild", "html", ["default"], .Some(["a.md", "b.md"]))
+    assert line.contains("\"build-started\"")
+    assert line.contains("\"changed\"")
+}
+
+test "build-succeeded carries pages_written" {
+    let line: str = render_build_succeeded("initial", "html", ["default"], .None, .Some(25), 312)
+    assert line.contains("\"pages_written\":25")
+    assert line.contains("\"duration_ms\":312")
+}
+
+fn watch_errors(diagnostics: Vec<Diagnostic>) -> u64 {
+    let count: u64 = 0
+    for d in diagnostics.view_of() { if !d.is_warning { count += 1 } }
+    count
+}
+
+pub fn watch_quote(value: str) -> str {
+    let b = std.bytes.Bytes.new()
+    w_q(mut b, value)
+    to_str_safe(b)
+}
+
+test "watch error counts exclude warnings and control bytes cannot break NDJSON" {
+    assert watch_quote("\u{85}\u{2028}\u{2029}") == "\"\\u0085\\u2028\\u2029\""
+    let d = make_diag("", "EIO", 0, 0, "bad\u{1}\u{8}\u{c}\n", "fix")
+    let warning = Diagnostic { is_warning: true, ..d.clone() }
+    let line = render_build_failed("initial", "html", ["default"], .None, [d, warning], false, 14)
+    assert line.contains("\"errors\":1,\"diagnostics\":[{\"severity\":\"error\",\"code\":\"EIO\",\"message\":\"bad\\u0001\\u0008\\u000c\\n\",\"remediation\":\"fix\",\"sourcePath\":null,\"line\":null,\"column\":null,\"id\":null}")
+    assert line.ends_with("\"recoverable\":false,\"duration_ms\":14}\n")
+}

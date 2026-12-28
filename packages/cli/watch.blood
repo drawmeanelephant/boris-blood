@@ -1,0 +1,298 @@
+namespace boris
+
+/// The compiler still collects typed diagnostics. Only its prose sink changes.
+layer WatchStdio: std.sys.Stdio {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(_bytes: [u8]) fails { std.sys.IoError } {}
+    fn write_err_bytes(_bytes: [u8]) fails { std.sys.IoError } {}
+    fn eprintln(_s: str) {}
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+fn watch_usage(mut stats: BuildStats, path: str, name: str, message: str, hint: str) -> u8 needs { std.sys.Stdio } {
+    stats.failure = name.clone()
+    stats.diagnostics.push(boris.core.make_diag(path, "EUSAGE", 0, 0, message, hint))
+    std.sys.Stdio.eprintln("error: ${message}")
+    2
+}
+
+fn watch_static_error(config: CliConfig, mut stats: BuildStats, name: str, hint: str) -> u8 needs { std.sys.Stdio } {
+    watch_usage(mut stats, config.static_dir, name, "target '${config.target}' compilation failed: ${name}", hint)
+}
+
+fn watch_overlap(path: str, other: str) -> bool {
+    paths_collide(path, other) || paths_collide(other, path)
+}
+
+fn watch_collision(config: CliConfig, targets: Vec<TargetSpec>, path: str) -> bool {
+    if watch_overlap(path, config.input) { return true }
+    for t in targets.view_of() {
+        let parent = route_parent(t.html_layout)
+        if watch_overlap(path, t.html_layout) || (!parent.is_empty() && parent != "." && watch_overlap(path, parent)) { return true }
+        if t.name != config.target && watch_overlap(path, t.html_dir) { return true }
+    }
+    false
+}
+
+fn watch_configuration(config: CliConfig, targets: Vec<TargetSpec>, mut stats: BuildStats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.path.normalize(config.html_dir)
+    if config.command == "build" {
+        let escape = out.starts_with("/") || out == ".." || out.starts_with("../")
+        let stage = "${out}.boris-stage"
+        if escape || watch_collision(config, targets, out) || watch_collision(config, targets, stage) {
+            let name = if escape { "WorkspaceEscape" } else { "TargetOutputCollision" }
+            let hint = if escape { "inside the workspace root" } else { "so it does not nest with the content root, a layout path, or another target output" }
+            let message = "invalid configuration for target '${config.target}': ${name}"
+            let code = watch_usage(mut stats, config.html_dir, name, message, "Move target '${config.target}' output \"${config.html_dir}\" ${hint}")
+            std.sys.Stdio.eprintln("configured targets (canonical order):")
+            for t in targets.view_of() {
+                std.sys.Stdio.eprintln("  target ${t.name}: out=${t.html_dir} layout=${t.html_layout} rules=0")
+            }
+            return code
+        }
+        for path in [stage, out] {
+            let prefix = ""
+            for part in path.split("/") {
+                prefix = std.path.join(prefix, part)
+                if !std.sys.Fs.exists(prefix)? { break }
+                if std.sys.Fs.lstat(prefix)?.kind is .Symlink {
+                    return watch_usage(mut stats, config.html_dir, "TargetOutputSymlink",
+                        "invalid configuration for target '${config.target}': TargetOutputSymlink",
+                        "Remove the symlink at \"${config.html_dir}\" or choose a different output directory for target '${config.target}'")
+                }
+            }
+        }
+    }
+    if !content_root_readable(config.input) {
+        stats.failure = "ContentDirMissing"
+        return 3
+    }
+    0
+}
+
+fn watch_excluded(path: str, outputs: Vec<str>) -> bool {
+    if outputs.is_empty() { return boris.core.is_excluded(path, "") }
+    for out in outputs.view_of() {
+        if boris.core.is_excluded(path, out) { return true }
+    }
+    false
+}
+
+fn scan_watch(root: str, outputs: Vec<str>, report: str, mut files: Map<str, boris.core.FileStamp>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(root)? { return }
+    let meta = std.sys.Fs.lstat(root)?
+    if meta.kind is .File {
+        files.insert(root.clone(), boris.core.FileStamp { mtime_ns: meta.modified.ns, size: meta.len })
+        return
+    }
+    if !(meta.kind is .Dir) { return }
+    for entry in std.sys.Fs.list(root)?.view_of() {
+        let name = entry.name
+        if entry.kind is .Dir && (name == ".git" || name == "node_modules" || name == ".zig-cache" || name == "zig-cache" || name == "zig-out") { continue }
+        let path = std.path.join(root, name)
+        if watch_excluded(path, outputs) || (!report.is_empty() && boris.core.watch_path(path) == report) { continue }
+        if entry.kind is .Dir || entry.kind is .File { scan_watch(path, outputs, report, mut files)? }
+    }
+}
+
+fn watch_poll(config: CliConfig, mut watcher: boris.core.PollingWatcher) -> Vec<boris.core.Event> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = Map.new<str, boris.core.FileStamp>()
+    let outputs: Vec<str> = []
+    if config.command != "validate" {
+        for t in config.targets.view_of() { outputs.push(t.html_dir.clone()) }
+    }
+    for root in watcher.roots.view_of() {
+        scan_watch(root, outputs, boris.core.watch_path(config.report), mut files)?
+    }
+    boris.core.polling_diff(mut watcher, move files, config.input)
+}
+
+struct WatchState {
+    generation: u64 = 0
+    duration_ms: u64 = 0
+    failed: bool = false
+    summary: str = ""
+}
+
+fn watch_mode(config: CliConfig) -> str {
+    if config.command == "validate" { "validate" } else { "html" }
+}
+
+fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchState) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let initial = changed.is_none()
+    let phase = if initial { "initial" } else { "rebuild" }
+    let mode = watch_mode(config)
+    let validating = mode == "validate"
+    let action = if validating { "validation" } else { "build" }
+    let targets: Vec<str> = []
+    if config.targets.is_empty() {
+        targets.push(config.target.clone())
+    } else {
+        for t in config.targets.view_of() { targets.push(t.name.clone()) }
+    }
+    if config.watch_json {
+        std.sys.Stdio.write_err_bytes(boris.core.render_build_started(phase, mode, targets, changed))?
+    } else if !config.quiet {
+        if changed is .Some(paths) {
+            std.sys.Stdio.eprintln("watch: changed paths detected:")
+            for path in paths.view_of() { std.sys.Stdio.eprintln("  - ${path}") }
+            let what = if validating { "validation" } else { "rebuild" }
+            std.sys.Stdio.eprintln("watch: triggering incremental ${what}...")
+        } else { std.sys.Stdio.eprintln("watch: performing initial ${action}...") }
+    }
+    let stats = BuildStats {}
+    let start = std.sys.Clock.now()
+    let code: u8 = try {
+        if config.watch_json {
+            provide { WatchStdio } { run_build(config, mut stats)? }
+        } else { run_build(config, mut stats)? }
+    } catch {
+        std.sys.IoError { kind, path } => {
+            stats.failure = graph_write_kind_name(kind)
+            if !config.watch_json { std.sys.Stdio.eprintln("error: ${path}: ${kind}") }
+            3
+        }
+    }
+    state.duration_ms = (std.sys.Clock.now() - start) / 1000000
+    state.generation += 1
+    state.failed = code != 0
+    if code == 1 && stats.failure.is_empty() { stats.failure = "MultiTargetCompilationFailed" }
+    state.summary = stats.failure.clone()
+    if validating && code > 1 && stats.diagnostics.is_empty() {
+        stats.diagnostics.push(boris.core.make_diag("", "EIO", 0, 0, stats.failure,
+            "Check that the input and output paths exist and are accessible"))
+    }
+    stats.diagnostics.sort_by(|a, b| boris.core.diag_cmp(a, b))
+    for d in stats.diagnostics.view_of() {
+        if !d.is_warning { state.summary = boris.core.render_diag(d); break }
+    }
+    if validating && !config.report.is_empty() {
+        let report = boris.core.validation_report(config.input, config.html_dir, code == 0, stats.diagnostics)
+        try { std.sys.Fs.write_atomic(config.report, report)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if !config.watch_json { std.sys.Stdio.eprintln("error: failed to write report ${config.report}: ${kind}") }
+            }
+        }
+    }
+    if config.watch_json {
+        let pages: Option<u64> = if validating { .None } else { .Some(stats.pages_written) }
+        let line = if code == 0 {
+            boris.core.render_build_succeeded(phase, mode, targets, changed, pages, state.duration_ms)
+        } else {
+            boris.core.render_build_failed(phase, mode, targets, changed, stats.diagnostics, code == 1, state.duration_ms)
+        }
+        std.sys.Stdio.write_err_bytes(line)?
+    } else if !config.quiet {
+        if code != 0 {
+            let label = if initial { "initial ${action}" } else if validating { "validation rebuild" } else { "rebuild" }
+            let suffix = if code != 1 { "" } else if initial { ". Continuing to watch..." } else { ". Waiting for correction..." }
+            let reason = if code == 3 { "failed with unrecoverable I/O error" } else { "failed" }
+            std.sys.Stdio.eprintln("error: ${label} ${reason}: ${stats.failure}${suffix}")
+        } else if initial {
+            let counts = if validating { "" } else { " (${stats.pages_written} pages written)" }
+            std.sys.Stdio.eprintln("watch: initial ${action} succeeded${counts}. Starting watcher...")
+        } else {
+            std.sys.Stdio.eprintln(if validating { "watch: validation rebuild succeeded." } else { "watch: rebuild succeeded." })
+        }
+    }
+    if !config.watch_json && !config.quiet && code == 0 && !validating {
+        std.sys.Stdio.eprintln("  ${stats.verdict}")
+    }
+    if !config.watch_json && stats.failure == "ContentDirMissing" {
+        std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
+        std.sys.Stdio.eprintln("remediation: create the content directory or pass --input=DIR")
+    }
+    if !config.watch_json && stats.failure == "MultiTargetIoFailed" { std.sys.Stdio.eprintln(SYSTEM_FAILURE) }
+    code
+}
+
+fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+    if !config.static_dir.is_empty() {
+        let static_file: bool = try { std.sys.Fs.lstat(config.static_dir)?.kind is .File } catch { std.sys.IoError { .. } => false }
+        if static_file {
+            if !config.watch_json { std.sys.Stdio.eprintln("error: I/O or system failure: NotDir") }
+            return 3
+        }
+    }
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let listeners = Vec.new_linear<std.os.Fd>()
+    defer { for fd in move listeners { std.sys.Net.close_quiet(move fd) } }
+    let clients = Vec.new_linear<PreviewClient>()
+    defer { for client in move clients { close_preview(move client) } }
+    let port = config.port
+    if config.serve {
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+        listeners.push_linear(move fd)
+        std.sys.Net.set_nonblocking(listeners.view_linear()[0], true)?
+        port = std.sys.Net.local_port(listeners.view_linear()[0])?
+    }
+    let layout_dir = route_parent(config.html_layout)
+    let theme = theme_root_of(config.html_layout)
+    let roots: Vec<str> = [config.input.clone()]
+    if !config.static_dir.is_empty() { roots.push(config.static_dir.clone()) }
+    if layout_dir.ends_with("/layouts") && !theme.is_empty() { roots.push(theme.clone()) }
+    else if !layout_dir.is_empty() { roots.push(layout_dir.clone()) }
+    else { roots.push(config.html_layout.clone()) }
+    let watcher = boris.core.polling_watcher_new(roots)
+    let state = WatchState {}
+    if config.watch_json { std.sys.Stdio.write_err_bytes(boris.core.render_hello(boris.core.COMPILER_ID))? }
+    // Snapshot before compiling so changes during any build survive to the next poll.
+    let _ = try watch_poll(config, mut watcher)
+    let first = watch_cycle(config, .None, mut state)?
+    if first > 1 { return first }
+    if config.watch_json {
+        let names: Vec<str> = []
+        if config.targets.is_empty() { names.push(boris.core.watch_quote(config.target)) }
+        else { for t in config.targets.view_of() { names.push(boris.core.watch_quote(t.name)) } }
+        let joined: str = std.text.join(names, ",")
+        std.sys.Stdio.eprintln("{\"event\":\"watcher-started\",\"mode\":\"${watch_mode(config)}\",\"targets\":[${joined}]}")
+    }
+    if config.serve {
+        let url = "http://127.0.0.1:${port}/"
+        if config.watch_json {
+            std.sys.Stdio.eprintln("{\"event\":\"serve-started\",\"url\":\"${url}\",\"helper\":\"${url}__boris/\",\"port\":${port}}")
+        } else if !config.quiet {
+            std.sys.Stdio.eprintln("preview: ${url}  (auto-reload helper: ${url}__boris/, status: ${url}__boris/status)")
+        }
+    }
+    let pending: Vec<boris.core.Event> = []
+    let elapsed: u64 = 0
+    while true {
+        let before = boris.core.coalesce(pending).len()
+        let events = try { watch_poll(config, mut watcher)? } catch {
+            std.sys.IoError { kind, .. } => {
+                let msg = graph_write_kind_name(kind)
+                if config.watch_json { std.sys.Stdio.eprintln("{\"event\":\"watch-error\",\"message\":\"${msg}\",\"recoverable\":true}") }
+                else if !config.quiet { std.sys.Stdio.eprintln("watch: poll error (${msg}); retrying...") }
+                if std.sys.Signals.wait(signals, .Some(boris.core.IDLE_POLL_MS * 1000000))?.is_some() { break }
+                continue
+            }
+        }
+        for e in events.view_of() { pending.push(e.clone()) }
+        let paths = boris.core.coalesce(pending)
+        if !paths.is_empty() && (paths.len() == before || elapsed >= boris.core.MAX_DEBOUNCE_BURST_MS) {
+            let code = watch_cycle(config, .Some(paths), mut state)?
+            if code > 1 { return code }
+            pending.clear()
+            elapsed = 0
+            continue
+        }
+        let wait_ms = if pending.is_empty() { boris.core.IDLE_POLL_MS } else { boris.core.DEBOUNCE_MS }
+        if !pending.is_empty() { elapsed += wait_ms }
+        let until = std.sys.Clock.now() + wait_ms * 1000000
+        let stopped = false
+        while true {
+            if config.serve { preview_tick(listeners.view_linear()[0], mut clients, config.html_dir, port, state) }
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            let remaining = until - now
+            let timeout = if config.serve && remaining > 10000000 { 10000000 } else { remaining }
+            if std.sys.Signals.wait(signals, .Some(timeout))?.is_some() { stopped = true; break }
+        }
+        if stopped { break }
+    }
+    if config.watch_json { std.sys.Stdio.eprintln("{\"event\":\"watch-stopped\",\"reason\":\"signal\"}") }
+    else if !config.quiet { std.sys.Stdio.eprintln("watch: received shutdown signal, cleaning resources...") }
+    0
+}
