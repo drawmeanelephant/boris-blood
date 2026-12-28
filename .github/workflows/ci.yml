@@ -190,6 +190,8 @@ jobs:
         run: |
           set -o pipefail
           python3 tests/adapter_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/m5.txt"
+      - name: Watch authoring session against the pinned oracle
+        run: python3 tests/watch_integration.py "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris"
       - name: Compare incremental JSON and Doctor caches after cold, warm and edited builds
         run: python3 tests/incremental_cache.py "$RUNNER_TEMP/boris-blood" oracle-src
       - name: Context and RAG export parity
