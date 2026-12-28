@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **111 matches and 6 gaps** on
-macOS arm64, Blood 0.0.25 at revision `acdc261`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **112 matches and 5 gaps** on
+macOS arm64, Blood 0.0.25 at revision `fa8c6c0`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -62,6 +62,17 @@ The `line-separator`, `unicode-smuggling` and `legitimate-punctuation` fixtures
 match Zig for validation, HTML and IR. The IR serializer escapes U+0085,
 U+2028 and U+2029 while preserving ordinary punctuation.
 
+## Target profiles
+
+Use `--target-profile default=xhtml` for one target or assign `html` and
+`xhtml` to named targets separately. The profile suite compares footnote
+markup, raw HTML refusals, and incremental switches from HTML to XHTML and
+back. HTML4 Strict still requires its own serializer and document checks.
+
+```sh
+python3 -B tests/target_profile_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
+```
+
 ## Offline exports
 
 Run `boris --context` for a full bundle or `boris --context-dir bundle --scope home`
@@ -104,8 +115,8 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
    differs in three manifest fingerprints. Cache digests use Blood’s pre-alpha,
    unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
    to repeat the file comparisons.
-2. **Restore the automation interface.** Pages, target profiles, strict
-   output, scan and timings remain gaps. The minimal profile now
+2. **Restore the automation interface.** Pages, HTML4 Strict, scan
+   and timings remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI layout rules support
    exact page IDs. Glob and role selectors and CLI rule combinations with

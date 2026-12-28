@@ -28,6 +28,7 @@ struct PendingRule {
 }
 
 struct TargetSpec {
+    xhtml: bool = false
     rules: Vec<boris.core.PlanLayoutRule> = []
     name: str
     html_dir: str
@@ -35,6 +36,7 @@ struct TargetSpec {
 }
 
 struct CliConfig {
+    xhtml: bool = false
     command: str
     input_format: boris.core.InputFormat = .Markdown
     scale: Option<ScaleRequest> = .None
@@ -92,6 +94,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
         if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
+        if word == "--target-profile" || word.starts_with("--target-profile=") { return true }
         if word == "--target-layout" || word.starts_with("--target-layout=") { return true }
         if publication_flag(word.split("=")[0]) { return true }
         if word == "--refresh-evidence" || word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
@@ -267,6 +270,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let theme: str = ""
     let target: str = "default"
     let pending_rules: Vec<PendingRule> = []
+    let target_profiles = Map.new<str, str>()
     let target_layouts = Map.new<str, str>()
     let target_dir: str = ""
     let targets: Vec<TargetSpec> = []
@@ -422,22 +426,27 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             projection_flags.push(word.clone())
             continue(i + 1)
         }
-        if html_command && (context_requested || publication_requested || llms_requested) {
-            if flag == "--target-profile" || flag == "--format" {
-                if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
-                if llms_requested && flag == "--target-profile" {
-                    let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
-                    if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
-                    let parts = value.split("=")
-                    if parts.len() != 2 || !valid_watch_target_name(parts[0]) ||
-                        (parts[1] != "html" && parts[1] != "xhtml" && parts[1] != "html4-strict") {
-                        oracle_usage_error("invalid value for ${blame}")
-                        return .None
-                    }
-                }
-                projection_flags.push(flag.clone())
-                continue(if word == flag { i + 2 } else { i + 1 })
+        if flag == "--target-profile" {
+            if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+            let parts = value.split("=")
+            if parts.len() != 2 || !valid_watch_target_name(parts[0]) ||
+                (parts[1] != "html" && parts[1] != "xhtml" && parts[1] != "html4-strict") {
+                oracle_usage_error("invalid value for ${blame}")
+                return .None
             }
+            if target_profiles.contains(parts[0]) {
+                oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
+                return .None
+            }
+            target_profiles.insert(parts[0].clone(), parts[1].clone())
+            continue(if word == flag { i + 2 } else { i + 1 })
+        }
+        if html_command && (context_requested || publication_requested || llms_requested) && flag == "--format" {
+            if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+            projection_flags.push(flag.clone())
+            continue(if word == flag { i + 2 } else { i + 1 })
         }
         if watch_requested && flag == "--format" {
             oracle_usage_error("conflicting options (try --help)")
@@ -1009,7 +1018,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if wants_rss {
             let conflicts: Vec<str> = []
             for token in ["--rag", "--rag-dir", "--context", "--context-dir", "--target-profile", "--sitemap", "--sitemap-path"] {
-                if projection_flags.contains(token) || publication.contains(token) { conflicts.push(token.clone()) }
+                if projection_flags.contains(token) || publication.contains(token) || (token == "--target-profile" && !target_profiles.is_empty()) { conflicts.push(token.clone()) }
             }
             if plan_profile_set { conflicts.push("--profile") }
             if out_set { conflicts.push("--out") }
@@ -1072,10 +1081,18 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
     }
-    let has_layouts = !target_layouts.is_empty() || !pending_rules.is_empty()
-    if has_layouts {
+    let has_profiles = !target_profiles.is_empty()
+    if has_profiles && command != "ir" && command != "build" && command != "validate" {
+        if command == "check" || command == "impact" || command == "plan" || command == "proof" {
+            let mode = if command == "proof" { "proof verify" } else { command.clone() }
+            oracle_usage_error("${mode} conflicts with --target-profile (try --help)")
+        } else { oracle_usage_error("conflicting options (try --help)") }
+        return .None
+    }
+    let has_target_selectors = !target_layouts.is_empty() || !pending_rules.is_empty() || has_profiles
+    if has_target_selectors {
         if command != "validate" && out_set && theme.is_empty() && !html_layout_set && !html_dir_set && !explicit_html {
-            let selector = if !targets.is_empty() { "--target" } else if !target_layouts.is_empty() { "--target-layout" } else { "--layout-rule" }
+            let selector = if !targets.is_empty() { "--target" } else if !target_layouts.is_empty() { "--target-layout" } else if has_profiles { "--target-profile" } else { "--layout-rule" }
             oracle_usage_error("${selector} conflicts with --out (try --help)")
             return .None
         }
@@ -1111,7 +1128,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
     } else if projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
         if projection_flags.contains("--bundles-only") || projection_flags.contains("--complete") ||
-            projection_flags.contains("--target-profile") || projection_flags.contains("--format") ||
+            projection_flags.contains("--format") ||
             scan || watch || command == "validate" || explicit_html || html_dir_set || html_layout_set ||
             !theme.is_empty() || !targets.is_empty() || __static_dir_set || incremental || plan_profile_set ||
             out_set || no_rag || !report.is_empty() || projection_flags.contains("--rag") || projection_flags.contains("--rag-dir") {
@@ -1142,7 +1159,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if plan_profile_set && command != "plan" {
-        let profile_driven = (theme.is_empty() && !has_layouts) || command == "validate" || watch
+        let profile_driven = (theme.is_empty() && !has_target_selectors) || command == "validate" || watch
         let other_selector = explicit_html || html_layout_set || html_dir_set || __static_dir_set || (!theme.is_empty() && !targets.is_empty())
         if out_set || no_rag || (profile_driven && other_selector) {
             oracle_usage_error("conflicting options (try --help)")
@@ -1150,6 +1167,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         }
         if (command == "validate" || watch) && !theme.is_empty() {
             oracle_usage_error("--profile conflicts with --theme (try --help)")
+            return .None
+        }
+        if (command == "validate" || watch) && has_profiles {
+            oracle_usage_error("--profile conflicts with --target-profile (try --help)")
             return .None
         }
         if !pending_rules.is_empty() {
@@ -1160,7 +1181,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("--profile conflicts with --target-layout (try --help)")
             return .None
         }
-        if input_set && theme.is_empty() && !has_layouts { plan_input_override = .Some(input.clone()) }
+        if input_set && theme.is_empty() && !has_target_selectors { plan_input_override = .Some(input.clone()) }
     }
     if (!watch && (watch_json || serve || port.is_some())) ||
         (watch && command != "ir" && command != "build" && command != "validate") ||
@@ -1198,7 +1219,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
-        if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set && !has_layouts) {
+        if out_set || (no_rag && !explicit_html && !html_dir_set && !html_layout_set && !has_target_selectors) {
             if !report.is_empty() { oracle_usage_error("conflicting options (try --help)"); return .None }
             command = "ir"
             if !out_set { out_dir = ".boris" }
@@ -1235,9 +1256,17 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 applied += 1
             }
             rules.sort_by(|a, b| boris.core.cmp_str(a.selector, b.selector))
-            filled.push(TargetSpec { rules: rules, name: t.name.clone(), html_dir: t.html_dir.clone(), html_layout: layout })
+            let profile = match target_profiles.lookup(t.name) {
+                .Some(value) => { applied += 1; value.clone() },
+                .None => "html",
+            }
+            if profile == "html4-strict" {
+                usage_error("unsupported output profile: html4-strict")
+                return .None
+            }
+            filled.push(TargetSpec { xhtml: profile == "xhtml", rules: rules, name: t.name.clone(), html_dir: t.html_dir.clone(), html_layout: layout })
         }
-        if applied != target_layouts.len() + pending_rules.len() {
+        if applied != target_layouts.len() + pending_rules.len() + target_profiles.len() {
             oracle_usage_error("invalid value for ${blame}")
             return .None
         }
@@ -1312,7 +1341,8 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         out_dir: out_dir,
         html_dir: html_dir.clone(),
         html_layout: html_layout.clone(),
-        explicit_layout_selector: !theme.is_empty() || has_layouts,
+        xhtml: !targets.is_empty() && targets[0].xhtml,
+        explicit_layout_selector: !theme.is_empty() || has_target_selectors,
         layout_rules: if targets.is_empty() { [] } else { targets[0].rules.clone() },
         static_dir: static_dir,
         jobs: jobs,
@@ -1726,7 +1756,9 @@ fn harvest_html_headings(
         let page: boris.core.Page = pages[index]
         let ids: Vec<str> = []
         if is_fragment_target(plans, page.id.clone()) {
-            match render_boris_body(plans[index].bootstrap.clone(), page.source_path, page.body_line_base) {
+            // Heading discovery is shared across targets. Refuse raw HTML only
+            // during target rendering so diagnostics follow page order.
+            match render_boris_body(plans[index].bootstrap.clone(), page.source_path, page.body_line_base, false, "") {
                 .Ok(html) => { ids = rendered_heading_ids(html) }
                 .Err(diagnostics) => return .Err(diagnostics),
             }
@@ -1866,7 +1898,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, mut stats:
             .Ok(value) => value,
             .Err(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
         }
-        let body: str = match render_boris_body(text, page.source_path, page.body_line_base) {
+        let body: str = match render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, html_route(page.id)) {
             .Ok(html) => html,
             .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
         }
@@ -2179,6 +2211,7 @@ fn print_html_warnings(warnings: Vec<boris.core.Diagnostic>) needs { std.sys.Std
 fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
     CliConfig {
         command: base.command.clone(),
+        xhtml: t.xhtml,
         input_format: base.input_format,
         scale: base.scale.clone(),
         input: base.input.clone(),

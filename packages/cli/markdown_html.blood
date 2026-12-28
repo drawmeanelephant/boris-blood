@@ -16,6 +16,7 @@ struct FootnoteNumbers {
     numbers: Map<Vec<u8>, u64>
     totals: Vec<u64>
     seen: Vec<u64>
+    marker_value: str
 }
 
 fn enter(node: u64) -> Frame {
@@ -49,8 +50,9 @@ fn FootnoteNumbers.count_refs(mut f: FootnoteNumbers, doc: Document, root: u64) 
     }
 }
 
-fn number_footnotes(doc: Document) -> FootnoteNumbers {
+fn number_footnotes(doc: Document, xhtml: bool) -> FootnoteNumbers {
     let f: FootnoteNumbers = FootnoteNumbers {
+        marker_value: if xhtml { "=\"\"" } else { "" },
         labels: [], numbers: Map.new<Vec<u8>, u64>(), totals: [], seen: [],
     }
     if doc.footnotes.is_empty() { return f }
@@ -115,13 +117,13 @@ fn push_footnote_ref(mut out: std.bytes.Bytes, mut f: FootnoteNumbers, label: Ve
     f.seen[number - 1] += 1
     let ordinal: u64 = f.seen[number - 1]
     let suffix: str = if ordinal == 1 { "" } else { "-${ordinal}" }
-    out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-${number}\" id=\"fnref-${number}${suffix}\" data-footnote-ref>${number}</a></sup>")
+    out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-${number}\" id=\"fnref-${number}${suffix}\" data-footnote-ref${f.marker_value}>${number}</a></sup>")
 }
 
 fn push_backrefs(mut out: std.bytes.Bytes, f: FootnoteNumbers, number: u64) {
     for ordinal in 1..f.totals[number - 1] + 1 {
         let id: str = if ordinal == 1 { "${number}" } else { "${number}-${ordinal}" }
-        out.push_str(" <a href=\"#fnref-${id}\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"${id}\" aria-label=\"Back to reference ${id}\">↩</a>")
+        out.push_str(" <a href=\"#fnref-${id}\" class=\"footnote-backref\" data-footnote-backref${f.marker_value} data-footnote-backref-idx=\"${id}\" aria-label=\"Back to reference ${id}\">↩</a>")
     }
 }
 
@@ -317,20 +319,21 @@ fn push_footnotes(doc: Document, f: FootnoteNumbers, mut stack: Vec<Frame>) {
         stack.push(.FootnoteItem(number))
         number -= 1
     }
-    stack.push(.Marker("<section class=\"footnotes\" data-footnotes>\n<ol>\n"))
+    stack.push(.Marker("<section class=\"footnotes\" data-footnotes${f.marker_value}>\n<ol>\n"))
 }
 
 /// Renders one Markdown segment, including its footnotes section.
-pub fn render(body: str) -> str {
+pub fn render(body: str, xhtml: bool) -> Option<str> {
     let src: [u8] = body
     let doc: Document = parse(src)
-    let footnotes: FootnoteNumbers = number_footnotes(doc)
+    let footnotes: FootnoteNumbers = number_footnotes(doc, xhtml)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let stack: Vec<Frame> = [enter(0)]
     while !stack.is_empty() {
         let frame: Frame = stack.pop() catch { std.NotFound { .. } => break }
         match frame {
             .Enter { node, tight, bare, newline, backref } => {
+                if xhtml && (doc.nodes[node].kind is .RawHtml || doc.nodes[node].kind is .Html(_)) { return .None }
                 if newline { out.push_byte(10) }
                 if push_open(src, doc, node, bare, mut footnotes, mut out) {
                     stack.push(.Exit { node: node, bare: bare, backref: backref })
@@ -345,7 +348,7 @@ pub fn render(body: str) -> str {
             .FootnoteItem(number) => out.push_str("<li id=\"fn-${number}\">\n"),
         }
     }
-    std.text.from_utf8_lossy(out.view_of())
+    .Some(std.text.from_utf8_lossy(out.view_of()))
 }
 
 pub struct InlineLink {

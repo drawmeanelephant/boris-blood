@@ -912,3 +912,17 @@ test "evidence refresh preserves incremental mode and excludes unrelated outputs
         assert parse_cli_action(["validate", "--refresh-evidence"]) is .None
     }
 }
+
+test "target profiles bind by name after sorting and default to HTML" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--target-profile=default=xhtml"])
+        for verb in ["build", "validate"] {
+            if parse_compiler_args([verb.clone(), "--target-profile", "b=xhtml", "--target", "b=book", "--target", "a=site"]) is .Some(c) {
+                assert !c.xhtml && !c.targets[0].xhtml
+                assert target_config(c, c.targets[1]).xhtml
+            } else { assert false }
+        }
+        assert parse_cli_action(["build", "--target-profile", "missing=xhtml"]) is .None
+        assert parse_cli_action(["build", "--target-profile", "default=xhtml", "--target-profile=default=html"]) is .None
+    }
+}
