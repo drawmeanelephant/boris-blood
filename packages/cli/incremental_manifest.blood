@@ -103,8 +103,10 @@ fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, layo
     } else {
         let content = cache_content(page.id, source)
         cache_digest(mut key, "boris-page:content", content.view_of())
-        // No relations, alternate profile or head metadata.
-        for _ in 0..3 { cache_field(mut key, "") }
+        // Relation material, output profile, then head metadata.
+        cache_field(mut key, "")
+        cache_field(mut key, if config.xhtml { "xhtml" } else { "" })
+        cache_field(mut key, "")
         if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
     }
     key.push_bytes(tail.view_of())
