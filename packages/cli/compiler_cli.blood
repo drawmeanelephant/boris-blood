@@ -34,6 +34,8 @@ struct CliConfig {
     scale: Option<ScaleRequest> = .None
     input: str
     out_dir: str
+    scope: str = ""
+    split_size: u64 = 0
     html_dir: str
     html_layout: str
     static_dir: str
@@ -83,6 +85,8 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
         if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
+        if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") ||
+            word == "--scope" || word.starts_with("--scope=") || word == "--split-size" || word.starts_with("--split-size=") { return true }
         if word.starts_with("--jobs") || word.starts_with("-j") || word.starts_with("-V") || word.starts_with("--version") || word.starts_with("--build-info") { return true }
         if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") ||
@@ -252,6 +256,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let target_dir: str = ""
     let targets: Vec<TargetSpec> = []
     let watch_requested = watch || args.contains("--watch")
+    let context_requested = args.contains("--context") || args.contains("--context-dir")
+    for arg in args.view_of() {
+        if arg.starts_with("--context-dir=") { context_requested = true }
+    }
     let jobs_set = false
     let watch_json: bool = false
     let allow_markdown_links = false
@@ -282,6 +290,9 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let proof_block_code: Option<str> = .None
 
     let blame = diagnostic_arg(args)
+    let context_dir = "context"
+    let scope = ""
+    let split_size: u64 = 0
     let projection_flags: Vec<str> = []
     let scan = !args.is_empty() && args[0] == "scan"
     if scan { start = 1 }
@@ -317,9 +328,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             continue(if word == flag { i + 2 } else { i + 1 })
         }
         let html_command = command == "ir" || command == "build" || command == "validate"
-        // Recognize projection selectors for query precedence and job
-        // conflicts without ever dispatching an unsupported projection.
-        if html_command && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir") {
+        if html_command && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir" || flag == "--scope" || flag == "--split-size") {
             if projection_flags.contains(flag) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
                 return .None
@@ -331,7 +340,25 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 oracle_usage_error("empty value for ${blame}")
                 return .None
             }
+            let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if flag == "--context-dir" { context_dir = value.clone() }
+            if flag == "--scope" { scope = value.clone() }
+            if flag == "--split-size" {
+                split_size = parse_export_size(value)
+                if split_size == 0 { oracle_usage_error("invalid value for ${blame}"); return .None }
+            }
             continue(if word == flag { i + 2 } else { i + 1 })
+        }
+        if html_command && context_requested {
+            if word == "--bundles-only" || word == "--complete" || word == "--llms" || word == "--rss" {
+                projection_flags.push(flag.clone())
+                continue(i + 1)
+            }
+            if flag == "--llms-path" || flag == "--rss-path" || flag == "--target-profile" || flag == "--format" {
+                if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+                projection_flags.push(flag.clone())
+                continue(if word == flag { i + 2 } else { i + 1 })
+            }
         }
         if watch_requested && (flag == "--format" || flag == "--rss") {
             oracle_usage_error("conflicting options (try --help)")
@@ -342,7 +369,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if flag == "--port" || (html_command && flag == "--theme") ||
-            ((watch_requested || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
+            ((watch_requested || context_requested || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
             (html_command && flag == "--target") {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
@@ -859,8 +886,24 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
     }
-    if scan || !projection_flags.is_empty() {
-        if watch || command == "validate" || !theme.is_empty() { oracle_usage_error("conflicting options (try --help)") }
+    if projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
+        if projection_flags.contains("--rss") || projection_flags.contains("--rss-path") {
+            oracle_usage_error("--rss conflicts with --context (try --help)")
+            return .None
+        }
+        if projection_flags.contains("--bundles-only") || projection_flags.contains("--complete") ||
+            projection_flags.contains("--llms") || projection_flags.contains("--llms-path") ||
+            projection_flags.contains("--target-profile") || projection_flags.contains("--format") ||
+            scan || watch || command == "validate" || explicit_html || html_dir_set || html_layout_set ||
+            !theme.is_empty() || !targets.is_empty() || __static_dir_set || incremental || plan_profile_set ||
+            out_set || no_rag || !report.is_empty() || projection_flags.contains("--rag") || projection_flags.contains("--rag-dir") {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        command = "context"
+        out_dir = context_dir
+    } else if scan || !projection_flags.is_empty() {
+        if watch || command == "validate" || !theme.is_empty() || !scope.is_empty() || split_size > 0 { oracle_usage_error("conflicting options (try --help)") }
         else { usage_error(if scan { "unsupported command: scan" } else { "unsupported projection" }) }
         return .None
     }
@@ -953,7 +996,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if input.is_empty() { usage_error("--input requires a non-empty directory"); return .None }
-    if command == "ir" {
+    if command == "ir" || command == "context" {
         if out_dir.is_empty() { usage_error("IR compilation requires --out=DIR"); return .None }
         if !html_dir.is_empty() || !html_layout.is_empty() { usage_error("--html-* options are only valid with build or validate"); return .None }
         if policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
@@ -1001,6 +1044,8 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
 
     .Some(.Run(CliConfig {
         command: command,
+        scope: scope,
+        split_size: split_size,
         input_format: input_format,
         scale: scale,
         input: input,
@@ -2572,11 +2617,17 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
             }
         }
     }
+    let context = config.command == "context"
+    if context {
+        let status = validate_context_path(config)?
+        if status != 0 { return status }
+    }
+    let exporting = context || config.command == "ir"
     if !content_root_readable(config.input) {
-        if config.command == "ir" {
+        if exporting {
             progress(!config.quiet, "boris: load  scanning ${config.input}\n")?
         }
-        if config.command == "recipe-scale" || config.command == "ir" || config.command == "check" || config.command == "graph" || config.command == "impact" {
+        if config.command == "recipe-scale" || exporting || config.command == "check" || config.command == "graph" || config.command == "impact" {
             std.sys.Stdio.eprintln("error: EIO: content root \"${config.input}\" not found or not a directory [Create the content directory, pass --input=DIR, or run boris init for a starter site]")
         } else {
             std.sys.Stdio.eprintln("error: content root \"${config.input}\" not found or not a directory")
@@ -2599,8 +2650,8 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         return code
     }
 
-    let show_progress: bool = !config.quiet && config.command == "ir"
-    if config.command == "ir" {
+    let show_progress: bool = !config.quiet && exporting
+    if exporting {
         progress(show_progress, "boris: load  scanning ${config.input}\n")?
     }
     let discovery: Discovery = discover_inputs(config.input)?
@@ -2611,25 +2662,26 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         return 1
     }
     let compiled: boris.core.Compiled = boris.core.compile_with_format(discovery.inputs, config.input_format, true)
-    if config.command == "ir" && (compiled.invalid_path.is_some() || compiled.foreign.is_some()) {
-        publish_ir(compiled, config.input, config.out_dir)?
+    if exporting && (compiled.invalid_path.is_some() || compiled.foreign.is_some()) {
+        if !context { publish_ir(compiled, config.input, config.out_dir)? }
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 1
     }
-    if config.command == "ir" {
+    if exporting {
         progress(show_progress, "boris: roll  parsing ${compiled.discovered_count} page(s)\n")?
         progress(show_progress, "boris: ignite validating graph\n")?
     }
 
     if !compiled.diagnostics.is_empty() {
-        if config.command == "ir" {
+        if exporting {
             progress(show_progress, "boris: content validation failed (${compiled.diagnostics.len()} error(s))\n")?
-            publish_ir(compiled, config.input, config.out_dir)?
+            if !context { publish_ir(compiled, config.input, config.out_dir)? }
         }
         print_pipeline_diagnostics(compiled, config.quiet)?
         return 1
     }
 
+    if context { return run_context(config, compiled)? }
     if config.scale is .Some(request) { return run_recipe_scale(compiled, request)? }
     if config.command == "graph" {
         let text: str = if config.graph_format == "dot" {
