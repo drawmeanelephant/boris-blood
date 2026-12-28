@@ -1330,6 +1330,7 @@ fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<Layou
             .Err(error) => return .Err(report_layout_error(config, error, mut stats)),
         },
     }
+    layout.path = config.html_layout.clone()
     .Ok(layout)
 }
 
@@ -1989,6 +1990,9 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json.clone())?
     std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html.clone())?
+    if config.incremental && !stage_manifest(stage, config, compiled.sources, preflight, pages, theme_assets)? {
+        return target_failure("MissingManifestSource")
+    }
     if config.watch { stage_watch_cache(stage, config.target, fingerprints, artifacts)? }
     let conflict: str = staged_output_conflict(stage, out)?
     if conflict == "TargetOutputSymlink" {

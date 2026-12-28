@@ -90,7 +90,7 @@ client and contract come from the same revision as the parity corpus.
 ```sh
 work=$(mktemp -d)
 git -C "$HOME/dev/boris" archive b19bccc3b3acb8be20692d6c7c32750affc982be | tar -xf - -C "$work"
-(cd "$work" && zig build --build-file editor/build.zig)
+(cd "$work" && zig build && zig build --build-file editor/build.zig)
 blood pkg fetch
 blood build boris.main -o "$work/boris-blood"
 node tests/editor_integration.mjs "$work/boris-blood" "$work"
@@ -110,18 +110,22 @@ The test drives the requests made by `App.svelte`, `problems.svelte.ts` and
   report. A separate one-shot Blood `validate --input content --report PATH`
   must match the supervised validation daemon's report byte for byte.
 - Rebuild via `/api/preview/rebuild`, which runs `build --input content
-  --incremental --html-dir dist`. A failed rebuild keeps the last good HTML
-  and generation. After recovery, fetch the tokened URL on the separate
-  preview origin and compare its body with the new `dist/index.html`.
+  --incremental --html-dir dist`. Compare the published manifest and all
+  three HTML pages byte for byte with a separate pinned Zig build. Resolve
+  `content/guides/intro.md` through the host routes and fetch its tokened
+  URL on the preview origin. A failed rebuild clears the host routes and
+  preserves the last good generation, HTML and manifest. Repeat the byte
+  comparisons and route lookup after recovery.
 
 **Remaining blockers.** The pinned Zig host still owns launch, authentication,
 safe writes, daemon supervision and preview delivery. Replace it behind the
 same contract and run the mounted Svelte shell and host conformance suite
 without Zig. The Node test exercises the client's transport and startup file
-selection only. On macOS the pinned compiler supplies preview routes, while
-Blood returns `routes: null` because its incremental build lacks the host's
-`dist/.boris-cache/manifest.json`. Browse site works, but Preview this page
-needs that mapping. The separate Build HTML command also needs Blood
+selection and mirrors the preview pane's route lookup. Fingerprint parity
+covers the editor fixture. Pages with rewritten dependencies, documentation
+link candidates, relation chrome, head configuration or adapters use a
+Blood-specific key including the rendered digest. The separate Build HTML
+command also needs Blood
 `build --report`. Profile and adapter sessions remain unverified.
 
 ### S4 — Wasm ABI (`compileBundle` feasibility probe + Worker)

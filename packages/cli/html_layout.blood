@@ -34,6 +34,8 @@ pub enum Segment {
 }
 
 pub struct LayoutPlan {
+    pub path: str = ""
+    pub raw: str
     pub segments: Vec<Segment>
 }
 
@@ -124,7 +126,7 @@ pub fn parse_layout_plan(raw: str) -> Result<LayoutPlan, LayoutError> {
     }
     if lit_start < raw.len() { segments.push(.Lit(raw[lit_start..raw.len()].clone())) }
     if !seen_content { return .Err(.MissingContentMarker) }
-    .Ok(LayoutPlan { segments: segments })
+    .Ok(LayoutPlan { raw: raw.clone(), segments: segments })
 }
 
 pub fn parse_validation_layout(raw: str) -> Result<LayoutPlan, LayoutError> {

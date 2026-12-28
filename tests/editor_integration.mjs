@@ -33,8 +33,8 @@ async function session(location) {
 
   assert.equal((await request('version')).supported.validate_watch, true);
   const { files, last_open } = await request('files');
-  const path = defaultLaunchPath(files, last_open);
-  assert.equal(path, 'content/index.md');
+  assert.equal(defaultLaunchPath(files, last_open), 'content/index.md');
+  const path = 'content/guides/intro.md';
   let buffer = await request('files/open', { path });
   const initial = buffer.content;
   assert.equal(initial, read(path));
@@ -68,33 +68,64 @@ async function session(location) {
     assert.deepEqual(report.diagnostics.map(d => d.code), exit ? ['EFRONTMATTER'] : []);
   }
 
+  const manifest = '.boris-cache/manifest.json';
+  function checkManifest(preview) {
+    const zig = spawnSync(join(root, 'zig-out/bin/boris'),
+      ['build', '--input', 'content', '--incremental', '--html-dir', 'oracle-dist'],
+      { cwd: site, encoding: 'utf8', timeout: 15000 });
+    assert.equal(zig.status, 0, zig.stderr);
+    const bytes = read('dist/' + manifest);
+    assert.equal(bytes, read('oracle-dist/' + manifest));
+    const { entries } = JSON.parse(bytes);
+    for (const entry of entries) {
+      assert.equal(read('dist/' + entry.output_path), read('oracle-dist/' + entry.output_path));
+    }
+    assert.deepEqual(preview.routes, entries.map(({ entity_id, source_path, output_path }) =>
+      ({ entity_id, source_path: 'content/' + source_path, output_path })));
+    return bytes;
+  }
+
+  async function fetchPreview(preview) {
+    const url = new URL(preview.preview_url);
+    assert.equal(url.hostname, '127.0.0.1');
+    assert.notEqual(url.origin, location.origin);
+    // Follow PreviewPane.svelte's route selection while retaining its token.
+    const route = preview.routes.find(entry => entry.source_path === path);
+    assert.equal(route.output_path, 'guides/intro.html');
+    url.pathname = '/' + route.output_path;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.equal(html, read('dist/' + route.output_path));
+    return html;
+  }
+
   await validate(0);
   const first = await request('preview/rebuild', {});
   assert.equal(first.phase, 'success', first.message);
   assert.equal(first.generation, 1);
-  const original = read('dist/index.html');
+  const originalManifest = checkManifest(first);
+  const original = await fetchPreview(first);
+  const home = read('dist/index.html');
+  assert.equal(await (await fetch(first.preview_url)).text(), home);
   await save(initial.replace('title:', 'parentEntry: forbidden\ntitle:'));
   await validate(1);
   const stale = await request('preview/rebuild', {});
   assert.equal(stale.phase, 'stale', stale.message);
   assert.equal(stale.stale_reason, 'failed_rebuild');
   assert.equal(stale.generation, first.generation);
-  assert.equal(read('dist/index.html'), original);
+  assert.equal(stale.routes, null);
+  assert.equal(read('dist/index.html'), home);
+  assert.equal(read('dist/' + manifest), originalManifest);
+  assert.equal(await fetchPreview(first), original);
   await save(initial + '\nRecovered editor fixture.\n');
   await validate(0);
   const preview = await request('preview/rebuild', {});
   assert.equal(preview.phase, 'success', preview.message);
   assert.equal(preview.generation, 2);
   assert.equal(preview.used_stderr_fallback, false);
-  const url = new URL(preview.preview_url);
-  assert.equal(url.hostname, '127.0.0.1');
-  assert.notEqual(url.origin, location.origin);
-  const page = await fetch(url);
-  assert.equal(page.status, 200);
-  const html = await page.text();
-  assert.equal(html, read('dist/index.html'));
-  assert.match(html, /Recovered editor fixture\./);
-  console.log('Preview route mapping:', preview.routes === null ? 'unavailable' : 'available');
+  assert.notEqual(checkManifest(preview), originalManifest);
+  assert.match(await fetchPreview(preview), /Recovered editor fixture\./);
 }
 
 try {
