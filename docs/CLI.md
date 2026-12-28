@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **66 matches and 51 gaps** on
-macOS arm64, Blood 0.0.25 at revision `935bef2`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **68 matches and 49 gaps** on
+macOS arm64, Blood 0.0.25 at revision `6400349`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -65,8 +65,8 @@ It never executes commands extracted from help, contracts or release scripts.
    `unicode-smuggling` validation, HTML and IR probes now match Zig’s
    rejection. Keep the successful `legitimate-punctuation` cases passing.
 2. **Match incremental build output.** Both binaries exit 0 for
-   `build --incremental`, but Blood omits the cache directory.
-3. **Restore the automation interface.** Structured reports, Pages, themes, target layouts and profiles, strict
+   `build --incremental`, but their output trees differ. Blood now emits an incremental manifest for editor preview.
+3. **Restore the automation interface.** Build reports, missing-input validation reports, Pages, themes, target layouts and profiles, strict
    output, scan and export modes remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch and init
    commands also match.
