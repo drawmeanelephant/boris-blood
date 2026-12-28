@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **70 matches and 47 gaps** on
-macOS arm64, Blood 0.0.25 at revision `c0e86ac`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **71 matches and 46 gaps** on
+macOS arm64, Blood 0.0.25 at revision `94eb9a4`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -58,19 +58,19 @@ It never executes commands extracted from help, contracts or release scripts.
   options only. Run `python3 tests/watch_integration.py "$tmp/boris"` for
   daemon events, recovery and loopback serving.
 
+The `line-separator`, `unicode-smuggling` and `legitimate-punctuation` fixtures
+match Zig for validation, HTML and IR. The IR serializer escapes U+0085,
+U+2028 and U+2029 while preserving ordinary punctuation.
+
 ## Release blockers in priority order
 
-1. **Match Unicode escaping in IR.** On `line-separator`, Blood emits a
-   literal U+2028 where Zig escapes it in `ir/completion.json`. The
-   `unicode-smuggling` validation, HTML and IR probes now match Zig’s
-   rejection. Keep the successful `legitimate-punctuation` cases passing.
-2. **Match incremental build output.** Both binaries exit 0 for
+1. **Match incremental build output.** Both binaries exit 0 for
    `build --incremental`, but their output trees differ. Blood now emits an incremental manifest for editor preview.
-3. **Restore the automation interface.** Pages, themes, target layouts and profiles, strict
+2. **Restore the automation interface.** Pages, themes, target layouts and profiles, strict
    output, scan and export modes remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch and init
    commands also match.
-4. **Complete independent evidence.** All five hostile trees run through
+3. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. Unsupported
    exporters prevent checking their output invariants. Zig's deterministic
    parser, tokenizer, renderer and topology properties in `src/fuzz.zig`
