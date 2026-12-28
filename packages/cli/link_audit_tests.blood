@@ -22,3 +22,27 @@ test "the link audit fails missing routes and only warns on fragments" {
     assert warnings.len() == 1
     assert !has_link_errors(warnings)
 }
+
+test "allow-markdown-links exempts only missing resolved Markdown routes" {
+    let html = "<a href=\"notes.md?x#part\">a</a><a href=\"docs/file.mdx\">b</a>"
+    let strict = LinkAudit.new(["index.html"])
+    strict.add_page("index.html", html)
+    assert strict.finish().len() == 2
+    let audit = LinkAudit.new(["index.html"])
+    audit.allow_markdown_links = true
+    audit.add_page("index.html", html)
+    audit.add_page("index.html", "<a href=\"../escape.md\">x</a><a href=\"missing.html\">y</a><a href=\"upper.MD\">z</a>")
+    let findings = audit.finish()
+    assert findings.len() == 3
+    assert findings.any(|f| f.code == "EROUTEESCAPE")
+}
+
+test "explicit Markdown link allowance is repeatable and reaches each target" {
+    provide { std.sys.Host } {
+        assert compiler_requested(["--allow-markdown-links"])
+        if parse_compiler_args(["build", "--target", "a=one", "--target", "b=two", "--allow-markdown-links", "--allow-markdown-links"]) is .Some(config) {
+            assert config.targets.len() == 2
+            for t in config.targets.view_of() { assert target_config(config, t).allow_markdown_links }
+        } else { assert false }
+    }
+}

@@ -22,6 +22,7 @@ struct PendingFragment {
 }
 
 pub struct LinkAudit {
+    allow_markdown_links: bool = false
     outputs: Set<str>
     ids: Map<str, Set<str>>
     fragments: Vec<PendingFragment>
@@ -94,7 +95,7 @@ fn LinkAudit.check_link(mut audit: LinkAudit, source: str, base: LinkBase, targe
         .Path(resolved) => {
             if audit.outputs.contains(resolved) {
                 audit.defer_fragment(source, target, resolved, url_fragment(target) ?? "", line, attribute)
-            } else {
+            } else if !audit.allow_markdown_links || !(resolved.ends_with(".md") || resolved.ends_with(".mdx")) {
                 audit.add_finding("EROUTEMISSING", source, target, line, attribute)
             }
         }

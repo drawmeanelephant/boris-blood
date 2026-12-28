@@ -41,6 +41,7 @@ struct CliConfig {
     incremental: bool
     quiet: bool
     no_search: bool
+    allow_markdown_links: bool = false
     graph_format: str
     impact_target: str
     impact_format: str
@@ -81,7 +82,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
     if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" { return true }
     for word in args.view_of() {
-        if word == "--theme" || word.starts_with("--theme=") { return true }
+        if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
         if word.starts_with("--jobs") || word.starts_with("-j") || word.starts_with("-V") || word.starts_with("--version") || word.starts_with("--build-info") { return true }
         if word == "--cooklang" || word == "--textile" || word == "--html" || word == "--no-rag" || word == "--quiet" || word == "--no-search" || word == "--input" || word == "--out" ||
             word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--watch" || word == "--watch-json" || word == "--help" || word == "-h" || word == "--serve" || word == "--port" || word.starts_with("--port=") ||
@@ -253,6 +254,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let watch_requested = watch || args.contains("--watch")
     let jobs_set = false
     let watch_json: bool = false
+    let allow_markdown_links = false
     let no_search: bool = false
     let policy: boris.core.CheckPolicy = boris.core.CheckPolicy {}
     let graph_format: str = "mermaid"
@@ -291,6 +293,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if word == "--help" || word == "-h" { return .Some(.Help) }
         if word == "--version" || word == "-V" { return .Some(.Version) }
         if word == "--build-info" { return .Some(.BuildInfo) }
+        if word == "--allow-markdown-links" {
+            allow_markdown_links = true
+            continue(i + 1)
+        }
         if word == "--watch" || word == "--watch-json" || word == "--serve" {
             if (word == "--watch" && watch) || (word == "--watch-json" && watch_json) || (word == "--serve" && serve) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
@@ -1007,6 +1013,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         incremental: incremental || watch,
         quiet: quiet,
         no_search: no_search,
+        allow_markdown_links: allow_markdown_links,
         graph_format: graph_format,
         impact_target: impact_target,
         impact_format: impact_format,
@@ -1818,6 +1825,7 @@ fn audit_links(config: CliConfig, preflight: HtmlPreflight, pages: Vec<HtmlPage>
         let _ = collect_static_walk(static_root, "", mut outputs)?
     }
     let audit: LinkAudit = LinkAudit.new(outputs)
+    audit.allow_markdown_links = config.allow_markdown_links
     for page in pages.view_of() { audit.add_page(page.route, page.html) }
     let findings: Vec<LinkFinding> = audit.finish()
     for finding in findings.view_of() {
@@ -1865,6 +1873,7 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
         incremental: base.incremental,
         quiet: base.quiet,
         no_search: base.no_search,
+        allow_markdown_links: base.allow_markdown_links,
         graph_format: base.graph_format.clone(),
         impact_target: base.impact_target.clone(),
         impact_format: base.impact_format.clone(),
