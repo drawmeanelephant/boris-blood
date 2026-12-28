@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **90 matches and 27 gaps** on
-macOS arm64, Blood 0.0.25 at revision `df0d635`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **108 matches and 9 gaps** on
+macOS arm64, Blood 0.0.25 at revision `712c7b1`, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -62,19 +62,26 @@ The `line-separator`, `unicode-smuggling` and `legitimate-punctuation` fixtures
 match Zig for validation, HTML and IR. The IR serializer escapes U+0085,
 U+2028 and U+2029 while preserving ordinary punctuation.
 
-## Context exports
+## Offline exports
 
 Run `boris --context` for a full bundle or `boris --context-dir bundle --scope home`
 for a scoped export. Use a dedicated output directory. A successful export replaces
-its contents. The context suite compares repeated exports, scope, split sizes,
+its contents. The same replacement behavior applies to `--rag` working packs
+and `--rag --complete` catalogs. Set their destination with `--rag-dir`.
+The context suite compares repeated exports, scope, split sizes,
 hostile inputs and failed publication against the pinned compiler.
 
+The publication suite covers sitemap builds, standalone RSS exports and
+conflicting options. Blood rejects RSS filenames ending in `/` because the
+pinned Zig compiler crashes on that input. This case is outside the matrix.
+
 ```sh
+python3 -B tests/publication_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
 python3 -B tests/context_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
 ```
 
 Portable Unicode ID collision detection remains incomplete. Two collision
-fixtures differ in diagnostics and exit status. Context provenance uses
+fixtures differ in diagnostics and exit status. Context and RAG provenance use
 Blood’s pre-alpha, unaudited SHA-256 implementation.
 
 ## Release blockers in priority order
@@ -89,15 +96,15 @@ Blood’s pre-alpha, unaudited SHA-256 implementation.
    unaudited SHA-256. Run `python3 tests/incremental_cache.py "$tmp/boris" "$Z"`
    to repeat the file comparisons.
 2. **Restore the automation interface.** Pages, target profiles, strict
-   output, scan, RAG and llms exports remain gaps. The minimal profile now
+   output, scan, evidence refresh, timings and llms exports remain gaps. The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI layout rules support
    exact page IDs. Glob and role selectors and CLI rule combinations with
    profiles remain unsupported. Explicit theme builds with profile
    verification metadata remain unsupported.
 3. **Complete independent evidence.** All five hostile trees run through
-   validation, HTML, IR, working and complete RAG, and context. Unsupported
-   exporters prevent checking their output invariants. Zig's deterministic
+   validation, HTML, IR, working and complete RAG, and context. These probes
+   compare bytes against Zig. Independent output checks remain open. Zig's deterministic
    parser, tokenizer, renderer and topology properties in `src/fuzz.zig`
    still need Blood equivalents. Timing values vary per run and will need
    a separate schema and counter check when supported. Run the full
