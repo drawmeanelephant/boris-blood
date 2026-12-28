@@ -95,6 +95,7 @@ pub fn compiler_requested(args: Vec<str>) -> bool {
         if word == "--target-layout" || word.starts_with("--target-layout=") { return true }
         if publication_flag(word.split("=")[0]) { return true }
         if word == "--allow-markdown-links" || word == "--theme" || word.starts_with("--theme=") { return true }
+        if word.split("=")[0] == "--llms" || word.split("=")[0] == "--llms-path" { return true }
         if word == "--rag" || word == "--rag-dir" || word.starts_with("--rag-dir=") { return true }
         if word == "--context" || word == "--context-dir" || word.starts_with("--context-dir=") ||
             word == "--scope" || word.starts_with("--scope=") || word == "--split-size" || word.starts_with("--split-size=") { return true }
@@ -270,9 +271,11 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     let targets: Vec<TargetSpec> = []
     let watch_requested = watch || args.contains("--watch")
     let publication_requested = args.contains("--rss") || args.contains("--sitemap")
+    let llms_requested = args.contains("--llms") || args.contains("--llms-path")
     let context_requested = args.contains("--context") || args.contains("--context-dir")
     for arg in args.view_of() {
         if arg.split("=")[0] == "--rss-path" || arg.split("=")[0] == "--sitemap-path" { publication_requested = true }
+        if arg.starts_with("--llms-path=") { llms_requested = true }
         if arg.starts_with("--context-dir=") { context_requested = true }
     }
     let jobs_set = false
@@ -306,6 +309,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
 
     let blame = diagnostic_arg(args)
     let rag_dir = "rag"
+    let llms_path = "llms.txt"
     let context_dir = "context"
     let scope = ""
     let split_size: u64 = 0
@@ -380,19 +384,24 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             }
             continue(if word == flag { i + 2 } else { i + 1 })
         }
-        if html_command && (word == "--rag" || word == "--context" || flag == "--rag-dir" || flag == "--context-dir" || flag == "--scope" || flag == "--split-size") {
+        if html_command && (word == "--llms" || flag == "--llms-path" || word == "--rag" || word == "--context" ||
+            flag == "--rag-dir" || flag == "--context-dir" || flag == "--scope" || flag == "--split-size") {
             if projection_flags.contains(flag) {
                 oracle_usage_error(if blame.is_empty() { "duplicate option" } else { "duplicate option: ${blame}" })
                 return .None
             }
             projection_flags.push(flag.clone())
-            if word == "--rag" || word == "--context" { continue(i + 1) }
+            if word == "--llms" || word == "--rag" || word == "--context" { continue(i + 1) }
             if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
             if (word == flag && args[i + 1].is_empty()) || word.len() == flag.len() + 1 {
                 oracle_usage_error("empty value for ${blame}")
                 return .None
             }
             let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+            if flag == "--llms-path" {
+                if value.starts_with("/") || value.ends_with("/") { oracle_usage_error("invalid value for ${blame}"); return .None }
+                llms_path = value.clone()
+            }
             if flag == "--rag-dir" { rag_dir = value.clone() }
             if flag == "--context-dir" { context_dir = value.clone() }
             if flag == "--scope" { scope = value.clone() }
@@ -407,13 +416,19 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             projection_flags.push(word.clone())
             continue(i + 1)
         }
-        if html_command && (context_requested || publication_requested) {
-            if word == "--llms" {
-                projection_flags.push(flag.clone())
-                continue(i + 1)
-            }
-            if flag == "--llms-path" || flag == "--target-profile" || flag == "--format" {
+        if html_command && (context_requested || publication_requested || llms_requested) {
+            if flag == "--target-profile" || flag == "--format" {
                 if word == flag && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
+                if llms_requested && flag == "--target-profile" {
+                    let value = if word == flag { args[i + 1].clone() } else { word[flag.len() + 1..word.len()].clone() }
+                    if value.is_empty() { oracle_usage_error("empty value for ${blame}"); return .None }
+                    let parts = value.split("=")
+                    if parts.len() != 2 || !valid_watch_target_name(parts[0]) ||
+                        (parts[1] != "html" && parts[1] != "xhtml" && parts[1] != "html4-strict") {
+                        oracle_usage_error("invalid value for ${blame}")
+                        return .None
+                    }
+                }
                 projection_flags.push(flag.clone())
                 continue(if word == flag { i + 2 } else { i + 1 })
             }
@@ -447,7 +462,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if flag == "--port" || (html_command && flag == "--theme") ||
-            ((watch_requested || context_requested || (html_command && publication_requested) || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
+            ((watch_requested || context_requested || llms_requested || (html_command && publication_requested) || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
             (html_command && (flag == "--target" || flag == "--target-layout")) {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
@@ -523,6 +538,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 .Ok(next) => continue(next),
                 .Err(message) => { oracle_usage_error(message); return .None },
             }
+        }
+        if (command == "graph" || command == "check" || command == "impact") && word == "--llms-path" {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
         }
         if command == "graph" {
             if word == "--html-dir" || word == "--html-layout" || word == "--static-dir" || word == "--incremental" || word == "--no-rag" || word == "--theme" || word == "--target" || word == "--html" || word == "--sitemap" || word == "--as-of" || word.starts_with("--as-of=") || word == "--max-age-days" || word.starts_with("--max-age-days=") || word == "--llms" || word == "--rss" || word == "--rag" || word == "--context" || word == "--rag-dir" || word == "--context-dir" || word.starts_with("--html-dir=") || word.starts_with("--html-layout=") || word.starts_with("--static-dir=") || word.starts_with("--theme=") || word.starts_with("--target=") || word.starts_with("--llms-path=") || word.starts_with("--rss-path=") || word.starts_with("--rag-dir=") || word.starts_with("--context-dir=") || word.starts_with("--fail-on-") {
@@ -832,7 +851,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("unexpected argument: proof (try --help)")
             return .None
         }
-        if (command == "build" || command == "validate") && (word == "--profile" || word.starts_with("--profile=")) {
+        if (command == "build" || command == "validate" || (command == "ir" && llms_requested)) && (word == "--profile" || word.starts_with("--profile=")) {
             if plan_profile_set { oracle_usage_error("duplicate option: ${command}"); return .None }
             if word == "--profile" && i + 1 >= args.len() { oracle_usage_error("missing value for ${command}"); return .None }
             plan_profile = if word == "--profile" { args[i + 1].clone() } else { word[10..word.len()].clone() }
@@ -957,8 +976,9 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         if !scale_args.input.is_empty() { input = scale_args.input }
         quiet = scale_args.quiet
     }
+    let wants_llms = projection_flags.contains("--llms") || projection_flags.contains("--llms-path")
     // --no-search is a legacy Blood extension outside the theme CLI.
-    if !theme.is_empty() && no_search && !watch {
+    if (!theme.is_empty() || wants_llms) && no_search && !watch {
         oracle_usage_error("unknown option: ${blame} (try --help)")
         return .None
     }
@@ -976,7 +996,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("${mode} conflicts with ${offender} (try --help)")
             return .None
         }
-        if scan || (command != "ir" && command != "build" && (command != "validate" || wants_rss)) {
+        if (wants_llms && (wants_map || wants_rss)) || scan || (command != "ir" && command != "build" && (command != "validate" || wants_rss)) {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
@@ -1037,7 +1057,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("proof verify conflicts with --jobs (try --help)")
             return .None
         }
-        if scan || !projection_flags.is_empty() || command == "validate" || command == "check" || command == "graph" || command == "recipe-scale" ||
+        if scan || (!wants_llms && !projection_flags.is_empty()) || command == "validate" || command == "check" || command == "graph" || command == "recipe-scale" ||
             (command == "impact" && impact_target_set) || out_set || no_rag {
             oracle_usage_error("conflicting options (try --help)")
             return .None
@@ -1055,9 +1075,33 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
     }
-    if projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
+    if wants_llms {
+        if plan_profile_set {
+            let selector = if projection_flags.contains("--llms") { "--llms" } else { "--llms-path" }
+            oracle_usage_error("${selector} conflicts with --profile (try --help)")
+            return .None
+        }
+        for option in projection_flags.view_of() {
+            if option != "--llms" && option != "--llms-path" { oracle_usage_error("conflicting options (try --help)"); return .None }
+        }
+        if policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
+            policy.fail_on_zero_includes || policy.fail_on_zero_relations || policy.fail_on_draft || policy.fail_on_stale ||
+            scan || command == "validate" || explicit_html || html_dir_set || html_layout_set ||
+            !theme.is_empty() || !targets.is_empty() || __static_dir_set || out_set || no_rag || !report.is_empty() {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
+        command = "llms"
+        out_dir = llms_path
+        // The oracle dispatches this as a one-shot export even with --watch.
+        if watch {
+            watch = false
+            serve = false
+            port = .None
+            watch_json = false
+        }
+    } else if projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
         if projection_flags.contains("--bundles-only") || projection_flags.contains("--complete") ||
-            projection_flags.contains("--llms") || projection_flags.contains("--llms-path") ||
             projection_flags.contains("--target-profile") || projection_flags.contains("--format") ||
             scan || watch || command == "validate" || explicit_html || html_dir_set || html_layout_set ||
             !theme.is_empty() || !targets.is_empty() || __static_dir_set || incremental || plan_profile_set ||
@@ -1201,7 +1245,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         return .None
     }
     if input.is_empty() { usage_error("--input requires a non-empty directory"); return .None }
-    if command == "ir" || command == "context" || command == "rag" {
+    if command == "ir" || command == "context" || command == "rag" || command == "llms" {
         if out_dir.is_empty() { usage_error("IR compilation requires --out=DIR"); return .None }
         if !html_dir.is_empty() || !html_layout.is_empty() { usage_error("--html-* options are only valid with build or validate"); return .None }
         if policy.fail_on_unreferenced || policy.fail_on_unlinked || policy.fail_on_flat_graph ||
@@ -2875,7 +2919,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     }
     let rag = config.command == "rag"
     let rss = config.command == "rss"
-    let projection = config.command == "context" || rag || rss
+    let projection = config.command == "llms" || config.command == "context" || rag || rss
     if projection {
         let status = validate_export_path(config)?
         if status != 0 { return status }
@@ -2941,6 +2985,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
     }
 
     if rag { return run_rag(config, compiled)? }
+    if config.command == "llms" { return run_llms(config, compiled) }
     if rss { return run_rss(config, compiled)? }
     if config.command == "context" { return run_context(config, compiled)? }
     if config.scale is .Some(request) { return run_recipe_scale(compiled, request)? }

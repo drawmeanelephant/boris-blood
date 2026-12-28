@@ -328,11 +328,15 @@ fn list_marker(src: [u8], v: View) -> Option<ListMarker> {
 
 fn is_thematic_break(src: [u8], v: View) -> bool {
     let indent: Indent = match block_indent(src, v) { .Some(value) => value, .None => return false }
-    if indent.at >= v.end { return false }
-    let marker: u8 = src[indent.at]
+    thematic_break_at(src, indent.at, v.end)
+}
+
+pub fn thematic_break_at(src: [u8], start: u64, end: u64) -> bool {
+    if start >= end { return false }
+    let marker: u8 = src[start]
     if marker != 45 && marker != 95 && marker != 42 { return false }
     let count: u64 = 0
-    for at in indent.at..v.end {
+    for at in start..end {
         if src[at] == marker { count += 1 } else if src[at] != 32 && src[at] != 9 { return false }
     }
     count >= 3
