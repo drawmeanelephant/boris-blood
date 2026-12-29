@@ -219,6 +219,11 @@ jobs:
         run: |
           set -o pipefail
           python3 tests/adapter_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/m5.txt"
+      - name: Portable ID collision parity and output preservation
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/unicode_id_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" 2>&1 | tee "$RUNNER_TEMP/reports/unicode-id.txt"
       - name: Watch authoring session against the pinned oracle
         run: python3 tests/watch_integration.py "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris"
       - name: Compare incremental JSON and Doctor caches after cold, warm and edited builds
@@ -228,6 +233,11 @@ jobs:
         run: |
           set -o pipefail
           python3 -B tests/context_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/context.txt"
+      - name: Independent hostile output invariants
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/hostile_invariants.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" 2>&1 | tee "$RUNNER_TEMP/reports/hostile-invariants.txt"
       - name: Sitemap and RSS export parity
         shell: bash
         run: |
@@ -243,11 +253,21 @@ jobs:
         run: |
           set -o pipefail
           python3 -B tests/target_profile_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/target-profile.txt"
+      - name: Layout selector parity
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/layout_selection_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/layout-selection.txt"
       - name: Full parity (required)
         shell: bash
         run: |
           set -o pipefail
           python3 scripts/parity.py --skip-cases spike-validate --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/full.txt"
+      - name: Strict CLI inventory (required)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B scripts/cli_inventory.py --strict --verbose --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" 2>&1 | tee "$RUNNER_TEMP/reports/cli-inventory.txt"
       - name: Upload parity reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

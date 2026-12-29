@@ -29,6 +29,18 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(cli.parity.InvalidRun):
             cli.verify_surface(self.help, [p for p in self.probes if p], set())
 
+    def test_contract_edge_cases_remain_in_inventory(self):
+        valid = cli.PROBES["valid"]
+        self.assertTrue({"scan", "scan --format json", "scan --format dot",
+                         "scan --out ir", "build --jobs 1", "build --jobs 4",
+                         "build --analysis-report analysis.json"} <= set(valid))
+        self.assertIn("scan --format json", cli.PROBES["missing-parent"])
+        self.assertTrue(any(p.startswith("--llms ") and "--pages-origin" in p
+                            and "--pages-base-path" in p for p in valid))
+        rss = cli.PROBES["rss-site"]
+        self.assertTrue(any("--pages-origin" in p and "--site-url https://example.test/" in p for p in rss))
+        self.assertTrue(any("--pages-origin" in p and "--site-url https://owner.github.io/project/" in p for p in rss))
+
     def test_retired_commands_never_run(self):
         for family in cli.RETIRED:
             with self.subTest(family=family), self.assertRaisesRegex(cli.parity.InvalidRun, "retired"):

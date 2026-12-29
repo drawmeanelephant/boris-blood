@@ -1,0 +1,211 @@
+import argparse
+import hashlib
+import importlib.util
+import json
+import platform
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+import benchmark_gate
+import benchmark_release
+
+PLATFORM = 'macos-arm64' if platform.system() == 'Darwin' else 'linux-x86_64'
+OTHER_PLATFORM = 'linux-x86_64' if PLATFORM == 'macos-arm64' else 'macos-arm64'
+
+
+class CollectionTests(unittest.TestCase):
+    def test_rehearsal_archives_and_never_qualifies(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / 'fixture'
+            (fixture / 'content/includes').mkdir(parents=True)
+            (fixture / 'content/leaf.md').write_text('leaf')
+            (fixture / 'content/includes/shared.md').write_text('shared')
+            leaf = root / 'leaf'
+            shared = root / 'shared'
+            leaf.write_text('edited leaf')
+            shared.write_text('edited shared')
+            binary = root / 'fake'
+            binary.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nimport shutil\np=Path("dist")\nshutil.rmtree(p, ignore_errors=True)\nshutil.copytree("content", p)\nproof=p / "_boris/proof"\nproof.mkdir(parents=True)\nfor name in ("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"): (proof / name).write_text(name)\n')
+            binary.chmod(0o755)
+            args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary,
+                archive=root / 'archive', leaf='content/leaf.md', shared='content/includes/shared.md',
+                leaf_bytes=leaf, shared_bytes=shared, candidate_sha='candidate', oracle_revision='oracle',
+                blood_toolchain='test', zig_toolchain='test', host_details='synthetic', proof_path='dist/_boris/proof', require_boris_proof=True)
+            expected = root / 'expected.json'
+            expected.write_text('{}')
+            args.expected_input_manifest = expected
+            with self.assertRaisesRegex(ValueError, 'pinned input manifest'):
+                benchmark_release.collect(args)
+            args.expected_input_manifest = None
+            pin = root / 'fixture-pin.json'
+            pin.write_text(json.dumps({'input_manifest': benchmark_release.manifest(fixture), 'edits': {
+                'leaf': {'path': args.leaf, 'sha256': hashlib.sha256(leaf.read_bytes()).hexdigest()},
+                'shared': {'path': args.shared, 'sha256': hashlib.sha256(shared.read_bytes()).hexdigest()}}}))
+            args.expected_fixture = pin
+            results = benchmark_release.collect(args)
+            self.assertEqual(set(results), {'cold', 'leaf', 'shared'})
+            samples = json.loads((args.archive / 'shared/set-01/samples.json').read_text())
+            self.assertEqual(len(samples), 10)
+            self.assertEqual([m['engine'] for m in samples[1]], ['blood', 'zig'])
+            self.assertTrue((args.archive / 'shared/set-01/pair-01/zig/clean-manifest.json').exists())
+            self.assertEqual(json.loads((args.archive / 'metadata.json').read_text())['mode'], 'rehearsal')
+            gate = benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')
+            self.assertEqual(gate['verdict'], 'pending')
+            self.assertEqual(benchmark_gate.verdict({OTHER_PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'wrong')['verdict'], 'fail')
+            archived_pin = args.archive / 'fixture-pin.json'
+            saved_pin = archived_pin.read_bytes()
+            archived_pin.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            archived_pin.write_bytes(saved_pin)
+            archived_input = args.archive / 'input-bytes/content/leaf.md'
+            saved_input = archived_input.read_bytes()
+            archived_input.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            archived_input.write_bytes(saved_input)
+            archived_edit = args.archive / 'edit-bytes/leaf'
+            saved_edit = archived_edit.read_bytes()
+            archived_edit.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            archived_edit.write_bytes(saved_edit)
+            metadata_path = args.archive / 'metadata.json'
+            metadata = json.loads(metadata_path.read_text())
+            metadata['build_records'] = True
+            metadata['build_record_sha256'] = {}
+            for engine, revision in (('zig', 'oracle'), ('blood', 'candidate')):
+                build = args.archive / 'builds' / engine
+                build.mkdir(parents=True)
+                (build / 'source.tar').write_bytes(b'synthetic source')
+                (build / 'artifact').write_bytes(binary.read_bytes())
+                for name in ('stdout', 'stderr'):
+                    (build / name).write_text('')
+                (build / 'exit-code').write_text('0\n')
+                record = {'mode': 'rehearsal', 'source_revision': revision, 'exit_code': 0,
+                    'argv': ['compiler', '--release'],
+                    'source_tar_sha256': hashlib.sha256(b'synthetic source').hexdigest(),
+                    'artifact_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()}
+                record_path = build / 'build.json'
+                record_path.write_text(json.dumps(record))
+                metadata['build_record_sha256'][engine] = hashlib.sha256(record_path.read_bytes()).hexdigest()
+            metadata_path.write_text(json.dumps(metadata))
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'pending')
+            record_path.write_text(record_path.read_text() + ' ')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            record_path.write_text(record_path.read_text().rstrip())
+            proof = args.archive / 'cold/set-01/pair-01/zig/proof-bytes/claims.json'
+            proof_data = proof.read_bytes()
+            proof.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            proof.write_bytes(proof_data)
+            archived = args.archive / 'cold/set-01/pair-01/zig/output-bytes/leaf.md'
+            original = archived.read_bytes()
+            archived.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            archived.write_bytes(original)
+            (args.archive / 'cold/set-01/pair-01/zig/measured/stdout').unlink()
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+
+    def test_noisy_scenario_retries_entire_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / 'fixture'
+            (fixture / 'content').mkdir(parents=True)
+            (fixture / 'content/leaf').write_text('leaf')
+            (fixture / 'content/shared').write_text('shared')
+            replacement = root / 'replacement'
+            replacement.write_text('changed')
+            zig, blood = root / 'zig', root / 'blood'
+            zig.write_text('zig')
+            blood.write_text('blood')
+            zig, blood = zig.resolve(), blood.resolve()
+            reasons = []
+            args = argparse.Namespace(fixture=fixture, zig=zig, blood=blood, archive=root / 'archive',
+                leaf='content/leaf', shared='content/shared', leaf_bytes=replacement, shared_bytes=replacement,
+                candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
+                host_details='synthetic', retry=lambda scenario: reasons.append(scenario) or 'load investigated')
+
+            def fake_run(binary, site, incremental, log):
+                output = site / 'dist'
+                output.mkdir(exist_ok=True)
+                (output / 'index').write_text('same')
+                pair = next((part for part in log.parts if part.startswith('pair-')), 'pair-01')
+                odd = int(pair[5:]) % 2
+                wall = (1.0 if odd else 1.8) if binary == blood and 'set-01' in log.parts else (1.2 if binary == blood else 1.0)
+                result = {'command': [], 'exit_code': 0, 'wall_seconds': wall,
+                          'peak_rss_bytes': 100, 'success': True, 'timed_out': False}
+                log.mkdir(parents=True)
+                (log / 'stdout').write_text('')
+                (log / 'stderr').write_text('')
+                (log / 'process.json').write_text(json.dumps(result))
+                return result
+
+            with mock.patch.object(benchmark_release, 'run', side_effect=fake_run):
+                result = benchmark_release.collect(args)
+            self.assertEqual(reasons, ['cold', 'leaf', 'shared'])
+            self.assertEqual(result['cold']['verdict'], 'pass')
+            self.assertEqual(len(result['cold']['sets']), 2)
+            for attempt in ('set-01', 'set-02'):
+                self.assertEqual(len(json.loads((args.archive / 'cold' / attempt / 'samples.json').read_text())), 10)
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'pending')
+
+    def test_proof_mismatch_rejects_warmup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / 'fixture'
+            (fixture / 'content').mkdir(parents=True)
+            (fixture / 'content/leaf.md').write_text('leaf')
+            (fixture / 'content/shared.md').write_text('shared')
+            replacement = root / 'replacement'
+            replacement.write_text('changed')
+            binaries = []
+            for name in ('zig', 'blood'):
+                binary = root / name
+                binary.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nPath("dist").mkdir(exist_ok=True)\nPath("dist/index").write_text("same")\nPath("proof").mkdir(exist_ok=True)\nPath("proof/data").write_text(' + repr(name) + ')\n')
+                binary.chmod(0o755)
+                binaries.append(binary)
+            args = argparse.Namespace(fixture=fixture, zig=binaries[0], blood=binaries[1],
+                archive=root / 'archive', leaf='content/leaf.md', shared='content/shared.md',
+                leaf_bytes=replacement, shared_bytes=replacement, candidate_sha='candidate',
+                oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
+                host_details='synthetic', proof_path='proof')
+            with self.assertRaisesRegex(ValueError, 'output mismatch'):
+                benchmark_release.collect(args)
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+
+    def test_archive_edit_targets_are_distinct_and_change_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'input-bytes').mkdir()
+            (root / 'edit-bytes').mkdir()
+            for name in ('leaf', 'shared'):
+                (root / 'input-bytes' / name).write_bytes(b'original')
+                (root / 'edit-bytes' / name).write_bytes(b'changed')
+            entry = lambda name: {'path': name, 'sha256': hashlib.sha256(b'changed').hexdigest()}
+            metadata = {'fixture_manifest': {'leaf': {}, 'shared': {}},
+                        'edits': {'leaf': entry('leaf'), 'shared': entry('shared')}}
+            benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = 'leaf'
+            with self.assertRaisesRegex(ValueError, 'distinct'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = '../outside'
+            with self.assertRaisesRegex(ValueError, 'invalid edit path'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = 'shared'
+            (root / 'edit-bytes' / 'leaf').write_bytes(b'original')
+            metadata['edits']['leaf']['sha256'] = hashlib.sha256(b'original').hexdigest()
+            with self.assertRaisesRegex(ValueError, 'does not change'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+
+    def test_missing_archive_is_pending_and_invalid_archive_fails(self):
+        self.assertEqual(benchmark_gate.verdict({}, 'sha')['verdict'], 'pending')
+        self.assertEqual(benchmark_gate.verdict({'linux-x86_64': '/no/such/archive'}, 'sha')['verdict'], 'fail')
+
+
+if __name__ == '__main__':
+    unittest.main()

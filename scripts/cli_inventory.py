@@ -35,10 +35,15 @@ PROBES = {
         "build --static-dir static", "build --theme themes/boris",
         "build --incremental", "build --refresh-evidence", "build --jobs 2",
         "build -j 2", "build -j 1", "build -j 0", "build -j 2 --jobs 2", "build --timings", "build --allow-markdown-links",
+        "build --jobs 1", "build --jobs 4",
         "build --target a=one --target b=two",
         "build --target a=one --target-layout a=themes/boris/layouts/main.html",
         "build --target-profile default=xhtml",
         "build --layout-rule default id:home themes/boris/layouts/main.html",
+        "build --layout-rule default glob:nested/* themes/boris/layouts/main.html",
+        "build --layout-rule default role:satellite themes/boris/layouts/main.html",
+        "validate --layout-rule default role:trunk themes/boris/layouts/main.html",
+        "validate --layout-rule default glob:** themes/boris/layouts/main.html",
         "build --pages-base-url https://owner.github.io/boris/ --pages-origin https://owner.github.io/ --pages-base-path /boris/",
         "build --sitemap --site-url https://example.test/",
         "build --sitemap-path map.xml --site-url https://example.test/",
@@ -50,6 +55,7 @@ PROBES = {
         "scan --report report.json", "scan --input missing",
         "graph", "graph --format dot --out graph.dot", "impact home",
         "check", "check --analysis-report analysis.json", "impact home --analysis-report analysis.json",
+        "scan --out ir", "build --analysis-report analysis.json",
         "check --as-of 2026-06-01 --max-age-days 90 --fail-on-stale",
         "check --as-of 2026-02-30 --max-age-days 90",
         "init --help", "init starter",
@@ -57,6 +63,8 @@ PROBES = {
         "--rag-dir packs --bundles-only --split-size 262144 --scope home",
         "--context", "--context-dir bundle --scope home", "--llms", "--llms-path ai.txt",
         "--llms --pages-base-url https://owner.github.io/boris/ --pages-origin https://owner.github.io/ --pages-base-path /boris/",
+        "--llms --pages-base-url https://owner.github.io/project/",
+        "--llms --pages-base-url https://owner.github.io/project/ --pages-origin https://owner.github.io/ --pages-base-path /project/",
     ] + ["check --fail-on-" + policy for policy in
          "unreferenced unlinked flat-graph zero-includes zero-relations draft".split()]
       + ["init starter --type " + kind for kind in
@@ -68,11 +76,15 @@ PROBES = {
         "impact includes/shared.md --format human --report source.txt",
         "impact ../escape --format json --report invalid.json",
     ],
-    "missing-parent": ["validate --report invalid.json", "check --format json --report invalid.json", "scan"],
+    "missing-parent": ["validate --report invalid.json", "check --format json --report invalid.json", "scan", "scan --format json"],
+
     "html4-strict": ["build --theme themes/html4-strict --target-profile default=html4-strict",
                      "validate --target-profile default=html4-strict --report invalid.json"],
     "rss-site": [flag + " --site-url https://example.test/ --rss-title News --rss-description Updates --rss-limit 10"
-                 for flag in ("--rss", "--rss-path news.xml")],
+                 for flag in ("--rss", "--rss-path news.xml",
+                              "--rss --pages-base-url https://owner.github.io/project/",
+                              "--rss --pages-base-url https://owner.github.io/project/ --pages-origin https://owner.github.io/ --pages-base-path /project/")]
+        + ["--rss --pages-base-url https://owner.github.io/project/ --pages-origin https://owner.github.io/ --pages-base-path /project/ --site-url https://owner.github.io/project/ --rss-title News --rss-description Updates --rss-limit 10"],
     "minimal": ["plan --profile profile.json", "build --profile profile.json",
                 "validate --profile profile.json"],
     "proof": ["proof verify", "proof verify --max-errors 0 --max-warnings 0",

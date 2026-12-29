@@ -71,13 +71,7 @@ struct PriorPage {
     digest: str
 }
 
-struct RenderFallback {
-    source: str
-    tail: std.bytes.Bytes
-}
-
 struct RenderCache {
-    fallback: Map<str, RenderFallback> = Map.new<str, RenderFallback>()
     keys: Vec<str> = []
     harvest: Vec<str> = []
     verified: Map<str, str> = Map.new<str, str>()
@@ -120,7 +114,7 @@ fn verified_html(root: str, route: str, layout: str, key: str, prior: PriorPage)
     .Some(html)
 }
 
-fn cache_content(id: str, source: str, sources: Map<str, str>, titles: Map<str, str>,
+fn cache_content(id: str, source: str, input_format: boris.core.InputFormat, sources: Map<str, str>, titles: Map<str, str>,
     graph: Map<str, Vec<boris.core.Edge>>) -> std.bytes.Bytes {
     let includes: Vec<str> = []
     let refs: Vec<str> = []
@@ -134,12 +128,18 @@ fn cache_content(id: str, source: str, sources: Map<str, str>, titles: Map<str, 
                     includes.push(target.clone())
                     pending.push("source:${target}")
                 }
-                if edge.kind == "reference" && !refs.contains(target) { refs.push(target.clone()) }
             }
         }
         at += 1
     }
     includes.sort_by(|a, b| boris.core.cmp_str(a, b))
+    let wiki_sources: Vec<str> = [source.clone()]
+    for path in includes.view_of() { wiki_sources.push(sources.get(path) ?? "") }
+    for raw in wiki_sources.view_of() {
+        for target in boris.core.source_reference_targets(raw).view_of() {
+            if !refs.contains(target) { refs.push(target.clone()) }
+        }
+    }
     refs.sort_by(|a, b| boris.core.cmp_str(a, b))
     let wiki = std.bytes.Bytes.new()
     for target in refs.view_of() {
@@ -160,7 +160,12 @@ fn cache_content(id: str, source: str, sources: Map<str, str>, titles: Map<str, 
         boris.core.cache_field(mut content, raw)
     }
     boris.core.cache_field(mut content, wiki.view_of())
-    boris.core.cache_field(mut content, "")
+    let adapter = match input_format {
+        .Markdown => "",
+        .Textile => boris.core.TEXTILE_ADAPTER_IDENTITY,
+        .Cook => boris.core.COOKLANG_SEAM_IDENTITY,
+    }
+    boris.core.cache_field(mut content, adapter)
     content
 }
 
@@ -184,26 +189,17 @@ fn relation_material(pages: Vec<boris.core.Page>, current: u64, layout: boris.co
     out
 }
 
-fn cache_fingerprint(config: CliConfig, page: boris.core.Page, source: str, content: std.bytes.Bytes, layout: str,
-    tail: std.bytes.Bytes, output_digest: str, fallback: bool, relations: [u8], doclinks: [u8]) -> str {
+fn cache_fingerprint(config: CliConfig, content: std.bytes.Bytes, layout: str,
+    tail: std.bytes.Bytes, relations: [u8], doclinks: [u8], head: str) -> str {
     let key = std.bytes.Bytes.new()
     key.push_str(CACHE_VERSION)
     boris.core.cache_field(mut key, config.target)
     boris.core.cache_field(mut key, layout)
-    // Adapter and head material still require the rendered fallback.
-    if fallback {
-        key.push_str("blood-rendered-v1")
-        boris.core.cache_field(mut key, page.id)
-        boris.core.cache_field(mut key, source)
-        boris.core.cache_field(mut key, output_digest)
-    } else {
-        cache_digest(mut key, "boris-page:content", content.view_of())
-        // Relation material, output profile, then head metadata.
-        boris.core.cache_field(mut key, relations)
-        boris.core.cache_field(mut key, if config.html4 { "html4-strict" } else if config.xhtml { "xhtml" } else { "" })
-        boris.core.cache_field(mut key, "")
-        if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
-    }
+    cache_digest(mut key, "boris-page:content", content.view_of())
+    boris.core.cache_field(mut key, relations)
+    boris.core.cache_field(mut key, if config.html4 { "html4-strict" } else if config.xhtml { "xhtml" } else { "" })
+    boris.core.cache_field(mut key, head)
+    if doclinks.len() > 0 { cache_constant(mut key, DOCLINK_DOMAIN, doclinks) }
     key.push_bytes(tail.view_of())
     boris.core.sha256_hex(key.view_of())
 }
@@ -234,7 +230,8 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
     }
     for rewrite in preflight.rewritten.view_of() {
         let page = preflight.pages[rewrite.page]
-        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let layout = selected_layout(config, preflight, page)
+        let selected = if layout.path == config.html_layout && !config.layout_label.is_empty() { config.layout_label.clone() } else { layout.path.clone() }
         let tail = match tails.lookup(layout.path) {
             .Some(value) => value,
             .None => {
@@ -247,27 +244,24 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
             .Some(text) => text,
             .None => return false,
         }
-        let content = cache_content(page.id, raw, sources, titles, graph)
-        if !rewrite.heading_ids.is_empty() && config.input_format == .Markdown {
+        let content = cache_content(page.id, raw, config.input_format, sources, titles, graph)
+        if !rewrite.heading_ids.is_empty() {
             cache.harvest.push(heading_cache_row(page.id, content, rewrite.doclinks.material.view_of(), rewrite.heading_ids))
         }
-        let fallback = config.input_format != .Markdown || config.head_url.is_some()
-        let key = if fallback {
-            cache.fallback.insert(page.id.clone(), RenderFallback { source: raw.clone(), tail: tail.clone() })
-            ""
-        } else {
-            let material = if relations { relation_material(preflight.pages, rewrite.page, layout) } else { std.bytes.Bytes.new() }
-            cache_fingerprint(config, page, raw, content, layout.path, tail, "", false, material.view_of(), rewrite.doclinks.material.view_of())
-        }
+        let material = if relations { relation_material(preflight.pages, rewrite.page, layout) } else { std.bytes.Bytes.new() }
+        let head = if config.head_url is .Some(base) {
+            if boris.core.is_draft(page) { "" } else { publication_head(config.html4, config.xhtml, base, page, config.rss) }
+        } else { "" }
+        let key = cache_fingerprint(config, content, selected, tail, material.view_of(), rewrite.doclinks.material.view_of(), head)
         cache.keys.push(key.clone())
-        if !fallback && prior.lookup(page.id) is .Some(entry) {
-            if verified_html(config.html_dir, html_route(page.id), layout.path, key, entry) is .Some(html) {
+        if prior.lookup(page.id) is .Some(entry) {
+            if verified_html(config.html_dir, html_route(page.id), selected, key, entry) is .Some(html) {
                 cache.verified.insert(page.id.clone(), html)
                 continue
             }
         }
         cache.dirty.insert(page.id.clone())
-        if !fallback { stats.changed_sources.insert(page.source_path.clone()) }
+        stats.changed_sources.insert(page.source_path.clone())
     }
     expand_dirty(compiled.edges, preflight, mut cache)
     true
@@ -319,16 +313,14 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
     for i in 0..pages.len() {
         let output = pages[i]
         let page = preflight.pages[preflight.rewritten[i].page]
-        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let layout = selected_layout(config, preflight, page)
+        let selected_layout = if layout.path == config.html_layout && !config.layout_label.is_empty() { config.layout_label.clone() } else { layout.path.clone() }
         let digest = boris.core.sha256_hex(output.html)
         let fingerprint = cache.keys[i].clone()
-        if cache.fallback.lookup(page.id) is .Some(input) {
-            fingerprint = cache_fingerprint(config, page, input.source, std.bytes.Bytes.new(), layout.path, input.tail, digest, true, [], [])
-        }
         let id = boris.core.watch_quote(page.id)
         let source = boris.core.watch_quote(output.source_path)
         let route = boris.core.watch_quote(output.route)
-        let selected = boris.core.watch_quote(layout.path)
+        let selected = boris.core.watch_quote(selected_layout)
         rows.push("    {\n      \"entity_id\": ${id},\n      \"source_path\": ${source},\n      \"fingerprint\": \"${fingerprint}\",\n      \"output_path\": ${route},\n      \"selected_layout\": ${selected},\n      \"output_size\": ${output.html.len()},\n      \"output_digest\": \"${digest}\"\n    }")
     }
     let entries = if rows.is_empty() { "" } else { "\n${std.text.join(rows, ",\n")}\n  " }
@@ -340,20 +332,29 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
     std.sys.write_text(std.path.join(stage, ".boris-cache/heading-harvest.json"), snapshot)?
 }
 
-fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Vec<str>) -> str {
+fn heading_cache_key(material: std.bytes.Bytes, doclinks: [u8]) -> str {
     let content = boris.core.sha256_hex(material.view_of())
-    let key = if doclinks.len() == 0 {
-        "00${content}0000000000000000000000000000000000000000000000000000000000000000"
-    } else {
-        let framed = std.bytes.Bytes.new()
-        framed.push_str(DOCLINK_DOMAIN)
-        boris.core.cache_field(mut framed, doclinks)
-        "01${content}${boris.core.sha256_hex(framed.view_of())}"
+    if doclinks.len() == 0 {
+        return "00${content}0000000000000000000000000000000000000000000000000000000000000000"
     }
+    let framed = std.bytes.Bytes.new()
+    framed.push_str(DOCLINK_DOMAIN)
+    boris.core.cache_field(mut framed, doclinks)
+    "01${content}${boris.core.sha256_hex(framed.view_of())}"
+}
+
+fn heading_cache_digest(id: str, key: str, ids: Vec<str>) -> str {
     let integrity = std.bytes.Bytes.new()
     integrity.push_str("boris-heading-harvest:ids")
     boris.core.cache_field(mut integrity, id)
     boris.core.cache_field(mut integrity, key)
+    boris.core.cache_size(mut integrity, ids.len())
+    for heading in ids.view_of() { boris.core.cache_field(mut integrity, heading) }
+    boris.core.sha256_hex(integrity.view_of())
+}
+
+fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Vec<str>) -> str {
+    let key = heading_cache_key(material, doclinks)
     let seen = Set.new<str>()
     let unique: Vec<str> = []
     for id in ids.view_of() {
@@ -361,14 +362,74 @@ fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Ve
         seen.insert(id.clone())
         unique.push(id.clone())
     }
-    boris.core.cache_size(mut integrity, unique.len())
     let quoted: Vec<str> = []
     for heading in unique.view_of() {
-        boris.core.cache_field(mut integrity, heading)
         quoted.push(boris.core.watch_quote(heading))
     }
-    let digest = boris.core.sha256_hex(integrity.view_of())
+    let digest = heading_cache_digest(id, key, unique)
     "    {\n      \"entity_id\": ${boris.core.watch_quote(id)},\n      \"harvest_key\": \"${key}\",\n      \"ids_digest\": \"${digest}\",\n      \"ids\": [${std.text.join(quoted, ", ")}]\n    }"
+}
+
+struct PriorHeadings {
+    key: str
+    ids: Vec<str>
+}
+
+fn prior_headings(root: str) -> Option<Map<str, PriorHeadings>> needs { std.sys.Fs } {
+    let data = watch_read_output(root, ".boris-cache/heading-harvest.json")?
+    let check = std.json.Cursor.new(data)
+    try { check.skip_value()? } catch { std.json.Bad { .. } => return .None }
+    if !check.at_end() { return .None }
+    let json = std.json.Cursor.new(data)
+    if pv_str(pv_field(json, "format")?)? != "boris-heading-harvest-v3" { return .None }
+    let rows = pv_field(json, "entries")?
+    if !pv_expect(rows, .Array) { return .None }
+    let prior = Map.new<str, PriorHeadings>()
+    while true {
+        let next = try { rows.next_elem()? } catch { std.json.Bad { .. } => return .None }
+        if next is .Some(row) {
+            let id = pv_str(pv_field(row, "entity_id")?)?
+            let key = pv_str(pv_field(row, "harvest_key")?)?
+            let digest = pv_str(pv_field(row, "ids_digest")?)?
+            let ids = pv_str_array(pv_field(row, "ids")?)?
+            if prior.lookup(id).is_some() || ids.is_empty() { return .None }
+            let seen = Set.new<str>()
+            for heading in ids.view_of() {
+                if seen.contains(heading) { return .None }
+                seen.insert(heading.clone())
+            }
+            if digest != heading_cache_digest(id, key, ids) { return .None }
+            prior.insert(id, PriorHeadings { key: key, ids: ids })
+        } else { break }
+    }
+    .Some(prior)
+}
+
+fn heading_keys(compiled: boris.core.Compiled, pages: Vec<boris.core.Page>, plans: Vec<boris.core.HtmlPagePlan>) -> Map<str, str> {
+    let graph = Map.new<str, Vec<boris.core.Edge>>()
+    for edge in compiled.edges.view_of() {
+        let key = "${edge.from.type_name}:${edge.from.value}"
+        let edges: Vec<boris.core.Edge> = graph.get(key) ?? []
+        edges.push(edge.clone())
+        graph.insert(key, edges)
+    }
+    let titles = Map.new<str, str>()
+    for page in pages.view_of() { titles.insert(page.id.clone(), page.title.clone() ?? "") }
+    let sources = Map.new<str, str>()
+    for input in compiled.sources.view_of() {
+        if input.text is .Some(text) {
+            sources.insert(boris.core.relative_source_path(input.path, input.root), text.clone())
+        }
+    }
+    let keys = Map.new<str, str>()
+    for i in 0..pages.len() {
+        let page = pages[i]
+        if sources.lookup(page.source_path) is .Some(raw) {
+            let content = cache_content(page.id, raw, .Markdown, sources, titles, graph)
+            keys.insert(page.id.clone(), heading_cache_key(content, plans[i].doclinks.material.view_of()))
+        }
+    }
+    keys
 }
 
 fn evidence_report(file: str, bytes: str) -> str {

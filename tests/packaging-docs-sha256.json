@@ -1,0 +1,15 @@
+{
+  "_boris/proof/artifacts.json": "4a3bfd1086047ad57a7669991264d8f6a2a6b407620659c96a63b72bfecff573",
+  "_boris/proof/checks.json": "268bb1a665ae011743055188b426dfe74a6d82458595d468822c82d773252b64",
+  "_boris/proof/claims.json": "9a091ccab70eaa0e05b4dd65df1a74b435537effc8c6145a3a5b7884de50cfe6",
+  "_boris/proof/index.html": "2114d9da48113bd2721e9efea4a29af58d1bf91ebec64e6375d11aa7dd645942",
+  "_boris/proof/proof-pack.json": "ff3a904afd7e227a88653f8cf9d31de548bc58258f382c1647f3059ed61f1e69",
+  "_boris/proof/touches.json": "97c428ae5f86b0363ade50c9af0ffb5ddd23efc025ba944a7dc7e8ffb119a85d",
+  "_boris/search/search-index.json": "fcf23187d432f52363da78d186f03fe4209ccedb1a9ab71b4a278ecd4ed2d7ab",
+  "assets/css/boris.css": "4cabce711e94e620b43374594cb6cb431108bc06486ea9db5fffc797e547c38f",
+  "assets/favicon.svg": "004284e7c9442f6effb191616822ee373afff34fb219df1edcf0f435b525996f",
+  "assets/search.html": "44d921df0ff3fb026c66a1a1278cf1448cb2a4d21694b3105c84c7fb6b77c0a5",
+  "guides/getting-started.html": "d2c5ce12c0cc70284f3f16279451d4ace80ae18ce9236abe4103632f17722f79",
+  "guides/publishing.html": "f6fa0fa8f647e3a245bc8169a0d7da4fbdd9784c36b75f3c06fe1c222c9026f2",
+  "index.html": "7488f329197baef56a325be990a8f5434c606c6e7225cb092d7b7203468f3ab4"
+}

@@ -1,0 +1,4 @@
+injected output mismatch and substituted executable plus mutated theme: detected
+restored oracle binary, themes and static together; clean build stdout/stderr and dist file hashes match baseline
+oracle binary sha256 bd2a6438b396e05f3fa35d61dab2543d45033bf085b6b34e22d6a3d64f7a38a9
+dist files 40

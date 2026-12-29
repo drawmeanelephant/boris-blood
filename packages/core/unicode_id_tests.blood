@@ -1,0 +1,43 @@
+namespace boris.core
+
+test "portable ID keys implement Unicode case folding and canonical equivalence" {
+    assert portable_id_key("guides/intro") == portable_id_key("GUIDES/INTRO")
+    assert portable_id_key("å") == portable_id_key("Å")
+    assert portable_id_key("å") == portable_id_key("å")
+    assert portable_id_key("ß") == portable_id_key("ss")
+    assert portable_id_key("ﬃ") == portable_id_key("ffi")
+    assert portable_id_key("ς") == portable_id_key("σ")
+    assert portable_id_key("K") == portable_id_key("k")
+    assert portable_id_key("İ") == portable_id_key("i̇")
+    assert portable_id_key("ı") == portable_id_key("I")
+    assert portable_id_key("가") == portable_id_key("가")
+    assert portable_id_key("á̧") == portable_id_key("á̧")
+    assert portable_id_key("İ") != portable_id_key("i")
+    assert portable_id_key("²") != portable_id_key("2")
+    assert portable_id_key("Ⅻ") != portable_id_key("XII")
+    assert portable_id_key("a") != portable_id_key("а")
+}
+
+test "exact ID duplicates take precedence after a portable collision" {
+    let c = compile([
+        inp("content/a.md", "---\nid: å\n---\n# A\n"),
+        inp("content/b.md", "---\nid: Å\n---\n# B\n"),
+        inp("content/c.md", "---\nid: Å\n---\n# C\n"),
+    ])
+    assert c.diagnostics.len() == 2
+    assert c.diagnostics[0].code == "EINVALIDPATH"
+    assert c.diagnostics[1].code == "EDUPLICATEID"
+    assert c.diagnostics[1].path == "c.md"
+    assert c.diagnostics[1].message == "duplicate id \"Å\" (also b.md)"
+}
+
+
+test "portable collision retains the page for topology diagnostics" {
+    let c = compile([
+        inp("content/a.md", "---\nid: å\n---\n# A\n"),
+        inp("content/b.md", "---\nid: Å\nparent: missing\n---\n# B\n"),
+    ])
+    assert c.diagnostics.len() == 2
+    assert c.diagnostics[0].code == "EINVALIDPATH"
+    assert c.diagnostics[1].code == "EPARENTMISSING"
+}
