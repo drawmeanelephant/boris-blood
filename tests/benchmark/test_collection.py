@@ -39,6 +39,11 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'pinned input manifest'):
                 benchmark_release.collect(args)
             args.expected_input_manifest = None
+            pin = root / 'fixture-pin.json'
+            pin.write_text(json.dumps({'input_manifest': benchmark_release.manifest(fixture), 'edits': {
+                'leaf': {'path': args.leaf, 'sha256': hashlib.sha256(leaf.read_bytes()).hexdigest()},
+                'shared': {'path': args.shared, 'sha256': hashlib.sha256(shared.read_bytes()).hexdigest()}}}))
+            args.expected_fixture = pin
             results = benchmark_release.collect(args)
             self.assertEqual(set(results), {'cold', 'leaf', 'shared'})
             samples = json.loads((args.archive / 'shared/set-01/samples.json').read_text())
@@ -49,6 +54,21 @@ class CollectionTests(unittest.TestCase):
             gate = benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'wrong')['verdict'], 'fail')
+            archived_pin = args.archive / 'fixture-pin.json'
+            saved_pin = archived_pin.read_bytes()
+            archived_pin.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived_pin.write_bytes(saved_pin)
+            archived_input = args.archive / 'input-bytes/content/leaf.md'
+            saved_input = archived_input.read_bytes()
+            archived_input.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived_input.write_bytes(saved_input)
+            archived_edit = args.archive / 'edit-bytes/leaf'
+            saved_edit = archived_edit.read_bytes()
+            archived_edit.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived_edit.write_bytes(saved_edit)
             metadata_path = args.archive / 'metadata.json'
             metadata = json.loads(metadata_path.read_text())
             metadata['build_records'] = True
