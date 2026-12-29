@@ -36,7 +36,11 @@ The archive directory must not already exist. Cold refers to a clean output and
 state, not a cleared OS cache. Never benchmark an untrusted fixture or executable.
 
 If `--proof-path` is provided, the collector also compares that site-relative
-proof directory byte for byte between engines and against clean rebuilds. The evaluator uses
+proof directory byte for byte between engines and against clean rebuilds.
+`--require-boris-proof` instead selects `dist/_boris/proof` and requires the
+six standard files used by the default publication proof output; any additional
+files are also compared. This is not a complete inventory for all targets and
+options. The evaluator uses
 the median of ten paired ratios, inclusive ceilings, and MAD/median > 0.15 as
 inconclusive. With `--interactive-retry`, a noisy set prompts for a load
 investigation reason and then runs one entire replacement set, retaining both.
@@ -113,3 +117,27 @@ Polling process RSS can miss short-lived children or peaks, and summing individu
 lifetime maxima can combine peaks from different times. A validated mechanism
 covering all descendants and the agreed RSS semantics is still needed on both
 platforms. Until then, `/usr/bin/time` is retained only as rehearsal evidence.
+
+## Process-creation experiments
+
+`python3 scripts/benchmark_process_probe.py` runs untimed Darwin canaries under
+`/usr/bin/sandbox-exec` with `process-fork` denied. On the local Apple M4
+rehearsal machine, fork and `posix_spawn` were denied and a thread succeeded.
+The script always reports qualification pending. The canaries do not run or
+monitor the benchmark binary and do not prove coverage of every process-creation
+path, successful sandbox installation for a future run, or unchanged benchmark
+behavior. Chromium notes that Apple does not provide an official SBPL
+specification, and `sandbox-exec` is deprecated; neither makes this a supported
+qualifying method. [Chromium sandbox design](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/sandbox/mac/seatbelt_sandbox_design.md),
+[Apple containerization issue](https://github.com/apple/containerization/issues/737).
+
+On Linux, a seccomp filter could reject process creation before it occurs, but
+thread creation and process creation share `clone`, and `clone3` passes its flags
+through a pointer. [Kernel seccomp BPF documentation](https://docs.kernel.org/6.11/userspace-api/seccomp_filter.html)
+says filters cannot dereference pointers; rejecting `clone3` outright can also
+reject thread creation and change or invalidate a run. A correct implementation
+would need validated syscall coverage, fail-closed behavior, target-host testing,
+and evidence that restrictions do not silently alter either compiler. No Linux
+filter is implemented or claimed here. Neither proposed restriction proves a
+benchmark can run unchanged with zero descendants, so the single-process RSS
+shortcut remains unavailable.

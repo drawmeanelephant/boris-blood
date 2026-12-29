@@ -27,12 +27,12 @@ class CollectionTests(unittest.TestCase):
             leaf.write_text('edited leaf')
             shared.write_text('edited shared')
             binary = root / 'fake'
-            binary.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nimport shutil\np=Path("dist")\nshutil.rmtree(p, ignore_errors=True)\nshutil.copytree("content", p)\n')
+            binary.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nimport shutil\np=Path("dist")\nshutil.rmtree(p, ignore_errors=True)\nshutil.copytree("content", p)\nproof=p / "_boris/proof"\nproof.mkdir(parents=True)\nfor name in ("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"): (proof / name).write_text(name)\n')
             binary.chmod(0o755)
             args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary,
                 archive=root / 'archive', leaf='content/leaf.md', shared='content/includes/shared.md',
                 leaf_bytes=leaf, shared_bytes=shared, candidate_sha='candidate', oracle_revision='oracle',
-                blood_toolchain='test', zig_toolchain='test', host_details='synthetic', proof_path='dist/includes')
+                blood_toolchain='test', zig_toolchain='test', host_details='synthetic', proof_path='dist/_boris/proof', require_boris_proof=True)
             expected = root / 'expected.json'
             expected.write_text('{}')
             args.expected_input_manifest = expected
@@ -73,7 +73,7 @@ class CollectionTests(unittest.TestCase):
             record_path.write_text(record_path.read_text() + ' ')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
             record_path.write_text(record_path.read_text().rstrip())
-            proof = args.archive / 'cold/set-01/pair-01/zig/proof-bytes/shared.md'
+            proof = args.archive / 'cold/set-01/pair-01/zig/proof-bytes/claims.json'
             proof_data = proof.read_bytes()
             proof.write_bytes(b'tampered')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')

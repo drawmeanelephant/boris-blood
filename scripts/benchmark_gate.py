@@ -6,7 +6,7 @@ import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
-from benchmark_release import digest, manifest, trees_equal
+from benchmark_release import digest, manifest, trees_equal, verify_proof_inventory
 
 
 def read_json(path):
@@ -32,6 +32,8 @@ def validate_archive(path, metadata):
             record = verify(build_dir, revision, build_dir / 'artifact')
             if record['artifact_sha256'] != metadata['binaries'][engine]['sha256']:
                 raise ValueError('measured executable does not match build')
+    if metadata.get('require_boris_proof') and metadata.get('proof_path') != 'dist/_boris/proof':
+        raise ValueError('invalid Boris proof path')
     for scenario in ('cold', 'leaf', 'shared'):
         directory = path / scenario
         recorded = read_json(directory / 'verdict.json')
@@ -53,6 +55,8 @@ def validate_archive(path, metadata):
                         raise ValueError('missing or changed output bytes')
                     if metadata.get('proof_path'):
                         proof[engine] = read_json(log / 'proof-manifest.json')
+                        if metadata.get('require_boris_proof'):
+                            verify_proof_inventory(proof[engine])
                         if not proof[engine] or manifest(log / 'proof-bytes') != proof[engine]: raise ValueError('missing or changed proof bytes')
                     for stage in (('measured',) if scenario == 'cold' else ('prime', 'measured', 'clean')):
                         process = read_json(log / stage / 'process.json')

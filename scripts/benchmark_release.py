@@ -16,6 +16,7 @@ import time
 from benchmark_budget import InvalidSample, evaluate_attempts
 
 SCENARIOS = ("cold", "leaf", "shared")
+PROOF_FILES = frozenset(("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"))
 TIMEOUT = 120
 
 
@@ -35,6 +36,12 @@ def manifest(root):
     if not result:
         raise ValueError(f"empty tree: {root}")
     return result
+
+
+def verify_proof_inventory(inventory):
+    missing = PROOF_FILES - inventory.keys()
+    if missing:
+        raise ValueError('missing Boris proof files: ' + ', '.join(sorted(missing)))
 
 
 def trees_equal(left, right):
@@ -70,6 +77,8 @@ def clean_revision(repo, expected):
             raise ValueError('checkout revision mismatch')
         if git('status', '--porcelain', '--untracked-files=all'):
             raise ValueError('checkout is not clean')
+        if any(line.startswith('160000 ') for line in git('ls-tree', '-r', expected).splitlines()):
+            raise ValueError('Git submodules are not captured by the source export')
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f'cannot verify checkout: {exc}') from exc
     return expected
@@ -132,15 +141,25 @@ def edit(root, relative, replacement):
 def host_observation():
     """Record observable host facts; they do not prove approved isolation."""
     info = {'system': platform.system(), 'machine': platform.machine(),
-            'kernel': platform.release(), 'cpu': None, 'ram_bytes': None}
+            'kernel': platform.release(), 'cpu': None, 'ram_bytes': None,
+            'logical_cpu_ids': None, 'physical_cores_allocated': None}
     try:
         if info['system'] == 'Darwin':
             info['cpu'] = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
             info['ram_bytes'] = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True).strip())
+            info['physical_cores_allocated'] = int(subprocess.check_output(['sysctl', '-n', 'hw.physicalcpu'], text=True).strip())
         elif info['system'] == 'Linux':
             cpuinfo = Path('/proc/cpuinfo').read_text()
             match = re.search(r'^model name\s*:\s*(.+)$', cpuinfo, re.M)
             info['cpu'] = match.group(1) if match else None
+            info['logical_cpu_ids'] = sorted(os.sched_getaffinity(0))
+            cores = set()
+            for section in cpuinfo.strip().split('\n\n'):
+                fields = dict(line.split(':', 1) for line in section.splitlines() if ':' in line)
+                fields = {key.strip(): value.strip() for key, value in fields.items()}
+                if fields.get('processor', '').isdigit() and int(fields['processor']) in info['logical_cpu_ids'] and 'physical id' in fields and 'core id' in fields:
+                    cores.add((fields['physical id'], fields['core id']))
+            info['physical_cores_allocated'] = len(cores) or None
             mem = re.search(r'^MemTotal:\s*(\d+)\s+kB', Path('/proc/meminfo').read_text(), re.M)
             info['ram_bytes'] = int(mem.group(1)) * 1024 if mem else None
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -161,6 +180,8 @@ def screen_host(info):
         if machine and machine not in ('x86_64', 'amd64'): reasons.append('Linux architecture is not x86-64')
         if cpu and ('intel' not in cpu.lower() or 'xeon' not in cpu.lower()):
             reasons.append('Linux CPU is not Intel Xeon')
+        cores = info.get('physical_cores_allocated')
+        if cores is not None and cores != 4: reasons.append('Linux allocation is not four physical cores')
         # MemTotal excludes reserved memory; it cannot establish installed RAM.
     else:
         reasons.append('unsupported operating system')
@@ -187,7 +208,12 @@ def collect(args):
     if candidate_repo:
         clean_revision(candidate_repo, args.candidate_sha)
         clean_revision(oracle_repo, args.oracle_revision)
+    require_proof = getattr(args, 'require_boris_proof', False)
     proof_path = getattr(args, 'proof_path', None)
+    if require_proof:
+        if proof_path and proof_path != 'dist/_boris/proof':
+            raise ValueError('Boris proof inventory must be at dist/_boris/proof')
+        proof_path = 'dist/_boris/proof'
     if proof_path and (Path(proof_path).is_absolute() or '..' in Path(proof_path).parts):
         raise ValueError('proof path must be relative to the site')
     if (source / 'dist').exists() or (source / '.boris').exists():
@@ -234,7 +260,7 @@ def collect(args):
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
                 'rss_method': '/usr/bin/time maximum resident set size; child-tree accounting unverified',
                 'checkouts': {'candidate': str(candidate_repo.resolve()), 'oracle': str(oracle_repo.resolve())} if candidate_repo else None,
-                'proof_path': proof_path, 'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
+                'proof_path': proof_path, 'require_boris_proof': require_proof, 'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     verdicts = {}
     with tempfile.TemporaryDirectory(prefix='boris-bench-') as temp:
@@ -267,6 +293,8 @@ def collect(args):
                         shutil.copytree(root / 'dist', log / 'output-bytes')
                         if proof_path:
                             proofs[engine] = manifest(root / proof_path)
+                            if require_proof:
+                                verify_proof_inventory(proofs[engine])
                             shutil.copytree(root / proof_path, log / 'proof-bytes')
                             (log / 'proof-manifest.json').write_text(json.dumps(proofs[engine], indent=2, sort_keys=True) + '\n')
                         (log / 'output-manifest.json').write_text(json.dumps(trees[engine], indent=2, sort_keys=True) + '\n')
@@ -331,6 +359,7 @@ def main():
     p.add_argument('--candidate-repo', type=Path)
     p.add_argument('--oracle-repo', type=Path)
     p.add_argument('--expected-input-manifest', type=Path, help='require an exact JSON input manifest')
+    p.add_argument('--require-boris-proof', action='store_true', help='require six standard Boris proof files in dist')
     p.add_argument('--proof-path', help='relative proof output directory to compare')
     p.add_argument('--interactive-retry', action='store_true', help='ask for load investigation before a noisy-set retry')
     args = p.parse_args()
