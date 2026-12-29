@@ -1119,7 +1119,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             std.sys.Stdio.eprintln("usage: boris <command> [options] (run boris --help for the full option list)")
             return .None
         }
-        if command == "ir" || no_rag || out_set || projection_flags.contains("--rag") || projection_flags.contains("--rag-dir") || projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
+        if (command == "ir" && !wants_llms) || no_rag || out_set || projection_flags.contains("--rag") || projection_flags.contains("--rag-dir") || projection_flags.contains("--context") || projection_flags.contains("--context-dir") {
             oracle_usage_error("conflicting options (try --help)")
             return .None
         }
@@ -1217,7 +1217,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         out_dir = rag_dir
     } else if scan {
         if check_format_set && check_format != "json" {
-            oracle_usage_error("invalid value for --format (scan supports only json)")
+            oracle_usage_error("invalid value for scan")
             return .None
         }
         if watch || watch_json || serve || port.is_some() || explicit_html || html_dir_set || html_layout_set || !theme.is_empty() ||

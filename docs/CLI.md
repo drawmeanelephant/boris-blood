@@ -1,6 +1,6 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **121 matches and 0 gaps** on
+The [reviewed matrix](cli-matrix.md) records **133 matches and 0 gaps** on
 macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
@@ -39,9 +39,9 @@ It never executes commands extracted from help, contracts or release scripts.
 
 - Every advertised mode and option has a probe or an explicit retirement.
   Bare invocation builds HTML. Help omits `scan`, but the pinned CLI and
-  source-model contracts specify it and Zig emits JSON. Resolve the conflict
+  source-model contracts specify it and both implementations emit JSON. Resolve the conflict
   with the internal scanning policy in [REPLACEMENT.md](REPLACEMENT.md)
-  before closing #32. Blood exits 2. The inventory also probes `--build-info`,
+  before closing #32. The inventory also probes `--build-info`,
   `--allow-markdown-links`, init types and proof policy flags missing from
   top-level help. Both programs reject the contract's `--analysis-report`
   spelling. Blood-only spike and bloodmark routes are outside Zig parity.
@@ -114,7 +114,7 @@ hostile inputs and failed publication against the pinned compiler.
 
 Run `boris --llms` to write a local documentation index to `llms.txt`, or
 `boris --llms-path offline/ai.txt` to choose a file. Links use root-relative
-paths. Hosted Pages URLs remain open. Blood preserves existing directories
+paths. Hosted Pages URLs use the declared Pages base. Blood preserves existing directories
 and rejects trailing slashes. The pinned oracle crashes on a trailing slash,
 so the suite checks both directory cases separately from parity.
 

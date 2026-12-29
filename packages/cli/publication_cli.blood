@@ -22,6 +22,10 @@ fn sitemap_collision(config: CliConfig) -> u8 needs { std.sys.Stdio } {
 fn run_rss(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let site = match config.site { .Some(value) => value, .None => return 2 }
     let feed = match config.rss { .Some(value) => value, .None => return 2 }
+    if !config.pages_base_url.is_empty() && site.url.clone() != .Some(config.pages_base_url.clone()) {
+        std.sys.Stdio.eprintln("error: RSS publication URL does not match the declared Pages location")
+        return 1
+    }
     let xml = render_rss(site, site.url.clone() ?? "", compiled.pages, feed.limit)
     for cp in xml.chars() {
         if (cp < 32 && cp != 9 && cp != 10 && cp != 13) || cp == 65534 || cp == 65535 {
