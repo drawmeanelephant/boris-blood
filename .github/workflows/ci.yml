@@ -233,6 +233,8 @@ jobs:
         run: |
           set -o pipefail
           python3 -B tests/context_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/context.txt"
+      - name: Independent hostile output invariants
+        run: python3 -B tests/hostile_invariants.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src"
       - name: Sitemap and RSS export parity
         shell: bash
         run: |
