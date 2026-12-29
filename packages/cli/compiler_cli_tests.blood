@@ -267,7 +267,7 @@ test "jobs flag accepted and deterministic diagnostics" {
     }
 }
 
-test "parallel builds: single vs multi-worker identical dist and stable diagnostics" {
+test "job settings produce identical dist and compiler diagnostics are stable" {
     provide { std.sys.Host } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-parallel")?
         defer tmp.close()?
@@ -302,7 +302,7 @@ test "parallel builds: single vs multi-worker identical dist and stable diagnost
         assert list1b.len() == list1.len()
         for i in 0..list1b.len() { assert list1b[i] == list1[i] }
 
-        // failing build diagnostics stable across jobs
+        // The diagnostic helper compiles directly and does not exercise jobs.
         std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
         let d1: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?
         let d4: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?

@@ -88,6 +88,13 @@ mv content/index.md output"""
         with self.assertRaisesRegex(cli.parity.InvalidRun, "candidate read-only command wrote"):
             self.run_pair(":", "rm dist/last-good-sentinel", "validate")
 
+    def test_scan_io_failure_probes_cover_formats_and_paths(self):
+        probes = cli.PROBES["valid"]
+        for probe in ("scan --input missing", "scan --input content/trunk-root.md",
+                      "scan --input missing --textile", "scan --input missing --cooklang",
+                      'scan --input missing"quoted'):
+            self.assertIn(probe, probes)
+
     def test_reviewed_gaps_and_drift(self):
         reviewed = cli.MATRIX.read_text()
         argv = ["inventory", "--oracle", ".", "--candidate", ".", "--corpus", "."]

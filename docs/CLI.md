@@ -5,6 +5,17 @@ macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Blood stores jobs but does not schedule parallel work. Serial-versus-parallel
 execution remains a release blocker. This inventory cannot authorize cutover.
 
+The pinned Zig CLI specifies a bounded 1–64 worker count for HTML rendering.
+Blood's `render_preflight_html` runs its page loop serially and interleaves
+rendering with cache decisions, ordered progress messages, diagnostics and
+filesystem-backed reuse checks. Blood 0.0.25 provides native task pools, but
+their parallel callbacks require shareable services and portable results.
+Matching the worker bound and preserving first-failure diagnostics, progress
+order, cache accounting and staged-publication guarantees requires extracting
+and validating an isolated per-page render operation and an ordered coordinator.
+The existing jobs test compares outputs of two serial paths; its diagnostic
+helper does not exercise either job setting. It does not prove parallelism.
+
 ## Reproduce
 
 Set `Z` to the clean export of `b19bccc3b3acb8be20692d6c7c32750affc982be`
@@ -44,8 +55,10 @@ It never executes commands extracted from help, contracts or release scripts.
   Bare invocation builds HTML. Help omits `scan`, but the pinned CLI and
   source-model contracts expose it as a read-only public command. It is
   retained; [REPLACEMENT.md](REPLACEMENT.md) now reflects that policy.
-  Valid and missing-parent scan match; missing input exits 3 in both, but
-  Zig emits partial JSON while Blood emits none. This remains a #32 blocker. The inventory also probes `--build-info`,
+  Valid and missing-parent scan match. For a missing or non-directory input,
+  both exit 3 and emit the partial JSON model with one EIO diagnostic. The
+  probes include Markdown, Textile, Cooklang and a quoted input path. The
+  inventory also probes `--build-info`,
   `--allow-markdown-links`, init types and proof policy flags missing from
   top-level help. Both programs reject the contract's `--analysis-report`
   spelling for check, impact and build. The pinned parser accepts `--report`
@@ -169,8 +182,8 @@ mismatch as a failure; explicitly skipping it does not make it a match.
 
 ## Release blockers in priority order
 
-1. **Complete scan and scheduling parity.** Missing-input scan JSON and actual
-   parallel scheduling remain open.
+1. **Implement parallel scheduling.** `--jobs` currently parses but does not
+   control page rendering as described above.
 2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.
