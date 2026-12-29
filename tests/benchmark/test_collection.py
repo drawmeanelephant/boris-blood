@@ -178,6 +178,30 @@ class CollectionTests(unittest.TestCase):
                 benchmark_release.collect(args)
             self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
 
+    def test_archive_edit_targets_are_distinct_and_change_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'input-bytes').mkdir()
+            (root / 'edit-bytes').mkdir()
+            for name in ('leaf', 'shared'):
+                (root / 'input-bytes' / name).write_bytes(b'original')
+                (root / 'edit-bytes' / name).write_bytes(b'changed')
+            entry = lambda name: {'path': name, 'sha256': hashlib.sha256(b'changed').hexdigest()}
+            metadata = {'fixture_manifest': {'leaf': {}, 'shared': {}},
+                        'edits': {'leaf': entry('leaf'), 'shared': entry('shared')}}
+            benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = 'leaf'
+            with self.assertRaisesRegex(ValueError, 'distinct'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = '../outside'
+            with self.assertRaisesRegex(ValueError, 'invalid edit path'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+            metadata['edits']['shared']['path'] = 'shared'
+            (root / 'edit-bytes' / 'leaf').write_bytes(b'original')
+            metadata['edits']['leaf']['sha256'] = hashlib.sha256(b'original').hexdigest()
+            with self.assertRaisesRegex(ValueError, 'does not change'):
+                benchmark_gate.validate_archived_edits(root, metadata)
+
     def test_missing_archive_is_pending_and_invalid_archive_fails(self):
         self.assertEqual(benchmark_gate.verdict({}, 'sha')['verdict'], 'pending')
         self.assertEqual(benchmark_gate.verdict({'linux-x86_64': '/no/such/archive'}, 'sha')['verdict'], 'fail')
