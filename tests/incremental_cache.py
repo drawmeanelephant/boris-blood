@@ -106,6 +106,80 @@ def compare(candidate, root, case):
         print(f"{case}: diagnostics, render counters and full trees match across {len(steps)} builds")
 
 
+
+
+def compare_adapted(candidate, root, mode):
+    """Exercise pre-render reuse and compare every publication with a cold build."""
+    with tempfile.TemporaryDirectory() as tmp:
+        site = Path(tmp)
+        shutil.copytree(root / "themes", site / "themes")
+        shutil.copytree(root / "static", site / "static")
+        (site / "content").mkdir()
+        layout = site / "themes/boris/layouts/main.html"
+        layout.write_text('<html><head><title>Site</title>{{head}}</head><body>{{content}}</body></html>\n')
+        if mode == "head":
+            ext, body, flag = "md", "# Home\n", []
+            profile = {"format": "boris-publication-profile", "schema_version": 1,
+                       "targets": [{"name": "default", "output": "dist", "theme": "themes/boris",
+                                    "head": {"enabled": True, "base_url": "https://example.test", "ogp": "optional"}}]}
+            (site / "profile.json").write_text(json.dumps(profile))
+            flag = ["--profile", "profile.json"]
+        else:
+            ext, body = ("textile", "h1. Home\n") if mode == "textile" else ("cook", "Add @salt{1%g}.\n")
+            flag = ["--" + mode]
+        page = site / f"content/index.{ext}"
+        page.write_text(f"---\ntitle: Home\nsummary: Original\n---\n{body}")
+        (site / f"content/other.{ext}").write_text(f"---\ntitle: Other\n---\n{body}")
+        if mode == "cooklang":
+            page.write_text(page.read_text() + "\nServe with @./other{1%g}.\n")
+        args = ["build", "--incremental", "--timings", *flag]
+        for step in ("cold", "warm", "metadata", "adapter", "target", "profile", "xhtml", "html", "refusal"):
+            if step == "metadata":
+                page.write_text(page.read_text().replace("summary: Original", "summary: Updated"))
+            if step == "adapter":
+                page.write_text(page.read_text() + ("\nMore text.\n" if mode != "cooklang" else "\nAdd @pepper{2%g}.\n"))
+            if step == "target" and mode == "cooklang":
+                other = site / "content/other.cook"
+                other.write_text(other.read_text().replace("title: Other", "title: Changed"))
+            if step == "profile" and mode == "head":
+                profile["targets"][0]["head"]["base_url"] = "https://changed.test"
+                (site / "profile.json").write_text(json.dumps(profile))
+            if step in ("xhtml", "html") and mode == "head":
+                profile["targets"][0]["html_profile"] = step
+                (site / "profile.json").write_text(json.dumps(profile))
+            if step == "refusal":
+                page.write_text(page.read_text().replace("title: Home", "parentEntry: forbidden"))
+            results = []
+            for binary, out in ((root / "zig-out/bin/boris", "zig"), (candidate, "blood")):
+                if step != "cold":
+                    (site / out).rename(site / "dist")
+                before = snapshot(site / "dist") if (site / "dist").exists() else None
+                result = subprocess.run([binary, *args], cwd=site, capture_output=True, timeout=15)
+                if step == "refusal":
+                    assert result.returncode != 0 and snapshot(site / "dist") == before
+                    results.append((result.returncode, result.stderr))
+                else:
+                    assert result.returncode == 0, result.stderr.decode()
+                    counters = json.loads(result.stdout)["counters"]
+                    if step == "warm":
+                        assert counters["cached_page_skips"] == 2, (mode, counters)
+                    if step in ("metadata", "adapter"):
+                        assert counters["cached_page_skips"] == 1, (mode, step, counters)
+                    results.append((result.returncode, result.stderr, counters["cached_page_skips"]))
+                (site / "dist").rename(site / out)
+            assert results[0] == results[1], (mode, step, results)
+            assert snapshot(site / "zig") == snapshot(site / "blood"), (mode, step)
+            if step != "refusal":
+                clean = subprocess.run([candidate, *args], cwd=site, capture_output=True, timeout=15)
+                assert clean.returncode == 0, clean.stderr.decode()
+                published = lambda tree: {p: data for p, data in tree.items() if ".boris-cache" not in p.parts}
+                assert published(snapshot(site / "dist")) == published(snapshot(site / "blood")), (mode, step, "clean")
+                shutil.rmtree(site / "dist")
+        print(f"{mode}: warm reuse, edits, profile and refusal match Zig and clean publications")
+
+
 if __name__ == "__main__":
     for fixture in ("valid", "theme", "starter", "fragment", "include", "semantic-relations", "wiki-heading-fragments"):
         compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), fixture)
+    for mode in ("textile", "cooklang", "head"):
+        compare_adapted(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), mode)
