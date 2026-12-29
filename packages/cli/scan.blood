@@ -230,7 +230,7 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
     sj_indent(mut b, 1); b.push_str("\"contentRoot\": "); boris.core.w_q(mut b, config.input.clone()); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"inputFormat\": "); boris.core.w_q(mut b, scan_input_format_name(config.input_format)); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"ok\": "); b.push_str(if error_count == 0 { "true" } else { "false" }); b.push_str(",\n")
-    sj_indent(mut b, 1); b.push_str("\"graphFrozen\": true,\n")
+    sj_indent(mut b, 1); b.push_str(if error_count == 0 { "\"graphFrozen\": true,\n" } else { "\"graphFrozen\": false,\n" })
     sj_indent(mut b, 1); b.push_str("\"pageCount\": "); b.push_u64(compiled.pages.len()); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"errorCount\": "); b.push_u64(error_count); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"pages\": [\n")
@@ -379,5 +379,6 @@ fn run_scan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let text: str = render_source_model(config, compiled.clone(), discovery.inputs.clone())
     std.sys.Stdio.write_out(text)?
     let failed: bool = !compiled.diagnostics.is_empty()
+    if failed { std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))? }
     if failed { 1 } else { 0 }
 }
