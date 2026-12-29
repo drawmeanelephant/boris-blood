@@ -9,7 +9,18 @@ fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, 
         std.sys.Fs.make_dir_all(route_parent(dest))?
         let live = std.path.join(config.html_dir, page.route)
         if config.incremental && !changed_sources.contains(page.source_path) && reuse_page(live, dest, page.html) { continue }
-        std.sys.write_text(dest, page.html)?
+        // The page is private until commit_tree. Avoid syncing each staged
+        // file and its parent while retaining atomic replacement and close errors.
+        let file = std.sys.AtomicFile.create(dest, 384u32)?
+        try {
+            std.sys.AtomicFile.write_all(file, std.bytes.of_str(page.html))?
+        } catch {
+            err => {
+                std.sys.AtomicFile.abort(move file)
+                fail err
+            }
+        }
+        std.sys.AtomicFile.commit(move file)?
         written += 1
     }
     written
