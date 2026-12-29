@@ -145,3 +145,16 @@ and evidence that restrictions do not silently alter either compiler. No Linux
 filter is implemented or claimed here. Neither proposed restriction proves a
 benchmark can run unchanged with zero descendants, so the single-process RSS
 shortcut remains unavailable.
+
+### Reproducing the RSS blocker
+
+`python3 scripts/benchmark_rss_probe.py` runs a synthetic parent and child,
+each holding a 128 MiB allocation while the other is alive. It records their
+individual `getrusage` maxima and `/usr/bin/time`'s result. On the local M4
+rehearsal machine, the parent reported 149,372,928 bytes, the child 146,489,344
+bytes, and time reported 149,389,312 bytes. This demonstrates that the reported
+number is not the sum of those two individual process maxima. Individual peaks
+are not a measured simultaneous aggregate and shared pages complicate summing
+RSS; the experiment is evidence against assuming `/usr/bin/time` provides the
+requested tree metric, not a substitute for one. The diagnostic always reports
+qualification pending and is not a benchmark or qualifying run.
