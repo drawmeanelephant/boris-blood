@@ -131,10 +131,19 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22.24.0
+      - name: Compare all six starter sites and overwrite refusals
+        run: python3 scripts/init_parity.py "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" "$RUNNER_TEMP/boris-blood"
       - name: Exercise the pinned editor client and host against Blood
         run: |
+          node tests/editor_integration.mjs "$RUNNER_TEMP/boris-blood" oracle-src --standalone
           (cd oracle-src && zig build --build-file editor/build.zig)
           node tests/editor_integration.mjs "$RUNNER_TEMP/boris-blood" oracle-src
+      - name: Exercise the mounted Svelte editor without Zig
+        run: |
+          ui="$RUNNER_TEMP/editor-ui"
+          cp -R oracle-src/editor/ui "$ui"
+          (cd "$ui" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && ./node_modules/.bin/playwright install chromium --only-shell)
+          node tests/editor_ui.mjs "$RUNNER_TEMP/boris-blood" oracle-src "$ui"
       - name: Verify Blood Worker Wasm exports against pinned Zig
         shell: bash
         env:

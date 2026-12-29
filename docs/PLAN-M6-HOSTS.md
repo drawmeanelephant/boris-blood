@@ -122,11 +122,32 @@ The test drives the requests made by `App.svelte`, `problems.svelte.ts` and
   preserves the last good generation, HTML and manifest. Repeat the byte
   comparisons and route lookup after recovery.
 
-**Remaining blockers.** The pinned Zig host still owns launch, authentication,
-safe writes, daemon supervision and preview delivery. Replace it behind the
-same contract and run the mounted Svelte shell and host conformance suite
-without Zig. The Node test exercises the client's transport and startup file
-selection and mirrors the preview pane's route lookup. Fingerprint parity
+**Standalone editor session (#29).** The same transport test also runs
+against a Node loopback host with Blood as its only subprocess. It checks
+stale write conflicts, invalid paths and missing tokens. The standalone
+reference builds use the same Blood CLI in isolation. The pinned-host test
+above retains independent Zig comparisons.
+
+Run these commands after exporting the pinned source into a clean temporary
+directory named by `work`. No Zig build is needed. Only the UI copy uses
+the existing editor lockfile and Playwright dependency.
+
+```sh
+blood build boris.main -o "$work/boris-blood"
+node tests/editor_integration.mjs "$work/boris-blood" "$work" --standalone
+ui="$work/editor/ui"
+(cd "$ui" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && ./node_modules/.bin/playwright install chromium --only-shell)
+node tests/editor_ui.mjs "$work/boris-blood" "$work" "$ui"
+```
+
+The mounted Chromium test opens the fixture in the pinned Svelte shell,
+saves an invalid parent field, checks the visible EFRONTMATTER diagnostic,
+repairs the page and checks the new text inside the preview frame.
+The host supports a private, trusted, single-writer Markdown working copy
+and serves only manifest pages on the separate preview origin. It uses
+one-shot validation. Persistent daemon supervision, recovery snapshots,
+general project management and full editor-host conformance remain outside
+this fixture demonstration. Fingerprint parity
 covers the editor fixture. Pages with rewritten dependencies, documentation
 link candidates, relation chrome, head configuration or adapters use a
 Blood-specific key including the rendered digest. Profile and adapter sessions remain unverified.
@@ -169,8 +190,10 @@ heading IDs before rendering. Missing wiki targets fail graph validation in
 both hosts. Run `blood test` for direct compiler cases.
 
 Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
-pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The Zig control
-uses its original adapter. Blood stages the same host with the bounded
+pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The probe runs both modules through the unmodified pinned Worker and ABI
+adapter. It compares HTTP status, response JSON (excluding elapsed time),
+and R2 keys, metadata and bytes for every case. A third run exercises
+Blood through the same host staged with the bounded
 adapter in `hosts/cloudflare-worker/abi.mjs`. To assemble that Worker locally,
 run `node hosts/cloudflare-worker/stage.mjs "$BORIS_ZIG_ROOT" module.wasm new-directory`.
 The adapter checks the artifact count and sums all lengths before copying

@@ -8,8 +8,12 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
+import { startSession } from '../hosts/editor/session.mjs';
+
+const standalone = process.argv[4] === '--standalone';
 const binary = resolve(process.argv[2]);
 const root = resolve(process.argv[3]);
+const referenceBinary = standalone ? binary : join(root, 'zig-out/bin/boris');
 const work = mkdtempSync(join(tmpdir(), 'boris-editor-'));
 const site = join(work, 'site');
 const oracle = join(work, 'oracle');
@@ -47,11 +51,20 @@ async function session(location) {
     return data;
   }
 
-  assert.equal((await request('version')).supported.validate_watch, true);
+  assert.equal((await request('version')).supported.validate_watch, !standalone);
   const { files, last_open } = await request('files');
   assert.equal(defaultLaunchPath(files, last_open), 'content/index.md');
   const path = 'content/guides/intro.md';
   let buffer = await request('files/open', { path });
+  if (standalone) {
+    assert.equal((await fetch('/api/files')).status, 403);
+    const invalid = await api('/api/files/open', {
+      method: 'POST', body: JSON.stringify({ path: 'content/../boris.json' }),
+    });
+    assert.equal(invalid.response.status, 400);
+    const stale = await request('files/save', { path, content: 'wrong', fingerprint: 'expired' });
+    assert.equal(stale.status, 'conflict');
+  }
   const initial = buffer.content;
   assert.equal(initial, read(path));
   async function save(content) {
@@ -66,7 +79,7 @@ async function session(location) {
     const state = await request('validate-state');
     assert.ok(state.cycle > cycle);
     cycle = state.cycle;
-    // Compare the supervised daemon with an independent one-shot invocation.
+    // Compare the host session with an independent one-shot invocation.
     const direct = `.boris/direct-${cycle}.json`;
     const cli = spawnSync(binary, ['validate', '--input', 'content', '--report', direct],
       { cwd: site, encoding: 'utf8', timeout: 15000 });
@@ -90,10 +103,10 @@ async function session(location) {
 
   const manifest = '.boris-cache/manifest.json';
   function checkManifest(preview) {
-    const zig = spawnSync(join(root, 'zig-out/bin/boris'),
+    const reference = spawnSync(referenceBinary,
       ['build', '--input', 'content', '--incremental', '--html-dir', 'oracle-dist'],
       { cwd: site, encoding: 'utf8', timeout: 15000 });
-    assert.equal(zig.status, 0, zig.stderr);
+    assert.equal(reference.status, 0, reference.stderr);
     const bytes = read('dist/' + manifest);
     assert.equal(bytes, read('oracle-dist/' + manifest));
     const { entries } = JSON.parse(bytes);
@@ -113,6 +126,7 @@ async function session(location) {
     const route = preview.routes.find(entry => entry.source_path === path);
     assert.equal(route.output_path, 'guides/intro.html');
     url.pathname = '/' + route.output_path;
+    if (standalone) assert.equal((await fetch(url.origin + url.pathname)).status, 403);
     const response = await fetch(url);
     assert.equal(response.status, 200);
     const html = await response.text();
@@ -127,7 +141,7 @@ async function session(location) {
     checkReport(result, exit);
     // Isolate the reference build from both the host's report and its dist.
     cpSync(join(site, 'content'), join(oracle, 'content'), { recursive: true });
-    const reference = spawnSync(join(root, 'zig-out/bin/boris'),
+    const reference = spawnSync(referenceBinary,
       ['build', '--input', 'content', '--html-dir', 'dist', '--report', 'report.json'],
       { cwd: oracle, encoding: 'utf8', timeout: 15000 });
     assert.equal(reference.status, exit, reference.stderr);
@@ -178,6 +192,21 @@ try {
   for (const dir of ['themes', 'static']) {
     for (const project of [site, oracle]) cpSync(join(root, dir), join(project, dir), { recursive: true });
   }
+  if (standalone) {
+    const host = await startSession(site, binary);
+    try {
+      await session(host.location);
+    } finally {
+      host.close();
+    }
+  } else {
+    await pinnedSession();
+  }
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
+
+async function pinnedSession() {
   const host = spawn(join(root, 'editor/zig-out/bin/boris-editor'), [site, '--boris', binary], {
     env: { ...process.env, HOME: site, XDG_CACHE_HOME: site }, stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -194,7 +223,5 @@ try {
     clearTimeout(deadline);
     assert.equal(code, 0);
   }
-} finally {
-  rmSync(work, { recursive: true, force: true });
 }
 console.log('Editor client → host → CLI passed validation, Build HTML, invalid save, recovery and preview');
