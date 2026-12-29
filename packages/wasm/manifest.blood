@@ -1,5 +1,16 @@
 namespace boris.wasm
 
+const PROFILE: str = "embed-ir+html+evidence"
+
+const ISOLATE_MIB: u64 = 128
+
+@derive(std.Json)
+struct Limits {
+    isolate_memory_mib: u64 = ISOLATE_MIB
+    release_small_max_mib: u64 = 8
+    release_safe_max_mib: u64 = 16
+}
+
 @derive(std.Json)
 struct Message {
     severity: str
@@ -23,6 +34,7 @@ struct Manifest {
     profile: str
     features: Vec<str>
     unsupported: Vec<str>
+    limits: Limits = Limits {}
     diagnostics: Vec<Message>
     artifacts: Vec<Artifact>
 }
@@ -46,7 +58,8 @@ fn manifest(r: boris.core.EmbedResult) -> str {
     }
     std.json.encode(Manifest {
         ok: r.ok, compiler_id: r.compiler_id.clone(), schema_version: r.schema_version.clone(),
-        profile: "embed-ir", features: ["markdown", "closed-frontmatter", "graph", "ir"],
-        unsupported: ["html", "evidence", "custom-layouts"], diagnostics, artifacts
+        profile: PROFILE, features: ["markdown", "closed-frontmatter", "graph", "includes", "wiki", "html", "ir", "evidence"],
+        unsupported: ["threads", "watch", "jobs", "live-deploy", "textile", "cooklang", "untrusted-multi-tenant", "proof-pack", "wasi-filesystem"],
+        diagnostics, artifacts
     })
 }

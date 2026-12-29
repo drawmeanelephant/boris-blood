@@ -1661,26 +1661,6 @@ fn symlink_failure(input: str) -> boris.core.Compiled {
     }
 }
 
-fn layout_error_code(error: LayoutError) -> str {
-    match error {
-        .MissingContentMarker => "LayoutMissingMarker",
-        .DuplicateContentMarker => "LayoutDuplicateMarker",
-        .UnknownLayoutMarker => "LayoutUnknownMarker",
-        .UnsupportedLayoutMarker => "UnsupportedLayoutMarker",
-        .InvalidUtf8 => "LayoutInvalidUtf8",
-    }
-}
-
-fn layout_error_hint(error: LayoutError) -> str {
-    match error {
-        .MissingContentMarker => "Add the required {{content}} (and any other referenced slot) marker to the layout template",
-        .DuplicateContentMarker => "Keep exactly one marker per slot in the layout template",
-        .UnknownLayoutMarker => "Use only these markers, each at most once per layout: {{content}} (required), {{nav}}, {{breadcrumb}}, {{title}}, {{toc}}, {{children}}, {{metadata}}, {{relations}}, {{backlinks}}, {{footer}}, {{head}}; plus the {{asset-url PATH}} helper",
-        .UnsupportedLayoutMarker => "This build currently supports only the {{content}} layout marker",
-        .InvalidUtf8 => "Fix the layout template and retry the build",
-    }
-}
-
 struct BuildStats {
     checks: Vec<boris.core.ReportCheck> = []
     changed_sources: Set<str> = Set.new<str>()
@@ -1691,17 +1671,11 @@ struct BuildStats {
     verdict: str = ""
 }
 
-fn report_layout_error(config: CliConfig, error: LayoutError, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } {
-    let code = match error {
-        .MissingContentMarker => "ELAYOUTMISSINGMARKER",
-        .DuplicateContentMarker => "ELAYOUTDUPLICATEMARKER",
-        .UnknownLayoutMarker => "ELAYOUTUNKNOWNMARKER",
-        _ => "ELAYOUT",
-    }
+fn report_layout_error(config: CliConfig, error: boris.core.LayoutError, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } {
     stats.failure = "MultiTargetCompilationFailed"
-    stats.diagnostics.push(boris.core.make_diag(config.html_layout, code, 0, 0,
-        "failed to load layout ${config.html_layout}: ${layout_error_code(error)}", layout_error_hint(error)))
-    std.sys.Stdio.eprintln("error: target '${config.target}' failed to load layout ${config.html_layout}: ${layout_error_code(error)} [${layout_error_hint(error)}]")
+    let diagnostic = boris.core.layout_diagnostic(config.html_layout, error)
+    std.sys.Stdio.eprintln("error: target '${config.target}' ${diagnostic.message} [${diagnostic.hint}]")
+    stats.diagnostics.push(diagnostic)
     1
 }
 
@@ -1713,14 +1687,8 @@ struct HtmlPage {
     draft: bool
 }
 
-struct HtmlPagePlan {
-    doclinks: DocLinks
-    wiki: boris.core.WikiPlan
-    bootstrap: str
-}
-
 struct RewrittenPage {
-    doclinks: DocLinks
+    doclinks: boris.core.DocLinks
     heading_ids: Vec<str>
     page: u64
     text: str
@@ -1728,8 +1696,8 @@ struct RewrittenPage {
 
 struct HtmlPreflight {
     pages: Vec<boris.core.Page>
-    layout: LayoutPlan
-    layouts: Map<str, LayoutPlan>
+    layout: boris.core.LayoutPlan
+    layouts: Map<str, boris.core.LayoutPlan>
     footer: str
     assets: PageAssets
     /// In source order, the order in which errors are reported.
@@ -1752,12 +1720,12 @@ fn report_image_failure(config: CliConfig, diagnostic: boris.core.Diagnostic, mu
     target_failure("AssetFailed")
 }
 
-fn parse_html_layout(validating: bool, raw: str) -> Result<LayoutPlan, LayoutError> {
-    if validating { return parse_validation_layout(raw) }
-    parse_layout_plan(raw)
+fn parse_html_layout(validating: bool, raw: str) -> Result<boris.core.LayoutPlan, boris.core.LayoutError> {
+    if validating { return boris.core.parse_validation_layout(raw) }
+    boris.core.parse_layout_plan(raw)
 }
 
-fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<LayoutPlan, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<boris.core.LayoutPlan, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let bytes: Vec<u8> = try {
         std.sys.Fs.read(config.html_layout)?
     } catch {
@@ -1782,7 +1750,7 @@ fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<Layou
     } catch {
         std.Malformed { .. } => .None
     }
-    let layout: LayoutPlan = match raw {
+    let layout: boris.core.LayoutPlan = match raw {
         .None => return .Err(report_layout_error(config, .InvalidUtf8, mut stats)),
         .Some(text) => match parse_html_layout(config.command == "validate", text) {
             .Ok(parsed) => parsed,
@@ -1793,27 +1761,7 @@ fn load_content_layout(config: CliConfig, mut stats: BuildStats) -> Result<Layou
     .Ok(layout)
 }
 
-fn plan_html_pages(
-    pages: Vec<boris.core.Page>,
-    sources: Vec<boris.core.SourceInput>,
-) -> Result<Vec<HtmlPagePlan>, Vec<boris.core.Diagnostic>> {
-    let plans: Vec<HtmlPagePlan> = []
-    let ids: Map<str, str> = page_ids_by_source(pages)
-    for page in pages.view_of() {
-        let expanded: boris.core.ExpansionResult = boris.core.expand_page(page, sources)
-        if !expanded.diagnostics.is_empty() { return .Err(expanded.diagnostics) }
-        let doclinks = DocLinks {}
-        let linked = rewrite_doc_links(expanded, page, ids, mut doclinks)
-        let plan: boris.core.WikiPlan = boris.core.plan_wiki(linked, sources)
-        if !plan.diagnostics.is_empty() { return .Err(plan.diagnostics) }
-        let bootstrap: boris.core.WikiRewrite = boris.core.rewrite_wiki(plan, page, pages, [], false)
-        if !bootstrap.diagnostics.is_empty() { return .Err(bootstrap.diagnostics) }
-        plans.push(HtmlPagePlan { wiki: plan, bootstrap: bootstrap.text, doclinks: doclinks })
-    }
-    .Ok(plans)
-}
-
-fn is_fragment_target(plans: Vec<HtmlPagePlan>, page_id: str) -> bool {
+fn is_fragment_target(plans: Vec<boris.core.HtmlPagePlan>, page_id: str) -> bool {
     for plan in plans.view_of() {
         for link in plan.wiki.links.view_of() {
             if link.target == page_id && link.fragment.is_some() { return true }
@@ -1832,7 +1780,7 @@ fn source_order(pages: Vec<boris.core.Page>) -> Vec<u64> {
 
 fn harvest_html_headings(
     pages: Vec<boris.core.Page>,
-    plans: Vec<HtmlPagePlan>,
+    plans: Vec<boris.core.HtmlPagePlan>,
 ) -> Result<Vec<boris.core.HeadingPage>, Vec<boris.core.Diagnostic>> {
     let headings: Vec<boris.core.HeadingPage> = []
     for index in source_order(pages).view_of() {
@@ -1841,8 +1789,8 @@ fn harvest_html_headings(
         if is_fragment_target(plans, page.id.clone()) {
             // Heading discovery is shared across targets. Refuse raw HTML only
             // during target rendering so diagnostics follow page order.
-            match render_boris_body(plans[index].bootstrap.clone(), page.source_path, page.body_line_base, false, false, "") {
-                .Ok(html) => { ids = rendered_heading_ids(html) }
+            match boris.core.render_boris_body(plans[index].bootstrap.clone(), page.source_path, page.body_line_base, false, false, "") {
+                .Ok(html) => { ids = boris.core.rendered_heading_ids(html) }
                 .Err(diagnostics) => return .Err(diagnostics),
             }
         }
@@ -1924,11 +1872,15 @@ fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>, mut stats
 
 fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: BuildStats) -> Result<HtmlPreflight, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let pages: Vec<boris.core.Page> = compiled.pages.clone()
-    let plans: Vec<HtmlPagePlan> = match plan_html_pages(pages, compiled.sources) {
-        .Ok(planned) => planned,
-        .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
+    let plans: Vec<boris.core.HtmlPagePlan> = []
+    let ids = boris.core.page_ids_by_source(pages)
+    for page in pages.view_of() {
+        match boris.core.plan_html_page(page, pages, compiled.sources, ids) {
+            .Ok(plan) => plans.push(plan),
+            .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
+        }
     }
-    let layout: LayoutPlan = match load_content_layout(config, mut stats)? {
+    let layout: boris.core.LayoutPlan = match load_content_layout(config, mut stats)? {
         .Ok(loaded) => loaded,
         .Err(code) => return .Err(code),
     }
@@ -1959,7 +1911,7 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
             }
         }
     }
-    let layouts: Map<str, LayoutPlan> = Map.new<str, LayoutPlan>()
+    let layouts: Map<str, boris.core.LayoutPlan> = Map.new<str, boris.core.LayoutPlan>()
     for rule in config.layout_rules.view_of() {
         let selected = config.clone()
         selected.html_layout = rule.layout.clone()
@@ -2011,7 +1963,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
             stats.cached_pages += 1
             if !config.quiet { std.sys.Stdio.eprintln("  cached ${config.html_dir}/${route}") }
             rendered_pages.push(HtmlPage { analysis: restore_doctor(analyses, route, html), source_path: page.source_path.clone(),
-                draft: is_draft(page), route: route, html: html })
+                draft: boris.core.is_draft(page), route: route, html: html })
             continue
         }
         let text: str = match rewrite_images(rewritten.text, page, preflight.assets) {
@@ -2020,7 +1972,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
         }
         let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
         let selected = if layout.path == config.html_layout && !config.layout_label.is_empty() { config.layout_label.clone() } else { layout.path.clone() }
-        let body: str = match render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, config.html4, route) {
+        let body: str = match boris.core.render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, config.html4, route) {
             .Ok(html) => html,
             .Err(diagnostics) => {
                 if !diagnostics.is_empty() && diagnostics[0].code == "EHTML4STRICT" {
@@ -2029,11 +1981,11 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
                 return .Err(report_diagnostics(diagnostics, mut stats)?)
             }
         }
-        let slots = build_slot_values(preflight.pages, index, body, preflight.footer, layout, config.html4)
+        let slots = boris.core.build_slot_values(preflight.pages, index, body, preflight.footer, layout, config.html4)
         if config.head_url is .Some(base) {
-            if !is_draft(page) { slots.head = publication_head(config.html4, base, page, config.rss) }
+            if !boris.core.is_draft(page) { slots.head = publication_head(config.html4, base, page, config.rss) }
         }
-        let html: str = render_plan(layout, slots)
+        let html: str = boris.core.render_layout(layout, slots)
         if config.html4 && strict_document_error(html) is .Some(reason) {
             return .Err(report_diagnostics([strict_failure(page, selected, reason)], mut stats)?)
         }
@@ -2104,7 +2056,7 @@ fn static_path_unsafe(rel: str) -> bool {
         if segment.is_empty() || segment == "." || segment == ".." { return true }
         if segment == "_boris" || segment == ".boris-cache" { return true }
         if segment.starts_with("_boris-") || segment.starts_with(".boris-") { return true }
-        let lower: str = lower_str(segment)
+        let lower: str = boris.core.lower_str(segment)
         if lower == "_boris" || lower == ".boris-cache" { return true }
         if lower.starts_with("_boris-") || lower.starts_with(".boris-") { return true }
     }
@@ -2446,10 +2398,10 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let tm_deps: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
     if config.sitemap is .Some(map) {
-        let path = lower_str(map.path)
+        let path = boris.core.lower_str(map.path)
         if watch_overlap(path, "_boris/proof") { return sitemap_collision(config) }
         for page in preflight.pages.view_of() {
-            if watch_overlap(path, lower_str(html_route(page.id))) { return sitemap_collision(config) }
+            if watch_overlap(path, boris.core.lower_str(html_route(page.id))) { return sitemap_collision(config) }
         }
     }
     let prior_static = Map.new<str, str>()
@@ -2562,18 +2514,18 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         return target_failure("LinkAuditFailed")
     }
     tm_prev = std.sys.Clock.now()
-    let records: Vec<ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
+    let records: Vec<boris.core.ArtifactRecord> = build_inventory(pages, theme_assets, static_assets, preflight.assets.files, search.json)
     if config.rss.is_some() || config.sitemap.is_some() {
         if config.sitemap is .Some(map) {
             for record in records.view_of() {
-                if watch_overlap(lower_str(map.path), lower_str(record.path)) { return sitemap_collision(config) }
+                if watch_overlap(boris.core.lower_str(map.path), boris.core.lower_str(record.path)) { return sitemap_collision(config) }
             }
         }
         if !stage_projections(config, stage, preflight.pages, mut records)? {
             return target_failure("ProjectionFailed")
         }
     }
-    let artifacts: str = artifacts_json(config.target, records)
+    let artifacts: str = boris.core.artifacts_json(config.target, records)
     let tm_inventory: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
     let proof_dir: str = std.path.join(stage, "_boris/proof")

@@ -15,7 +15,7 @@ struct State {
 
 fn state() -> u64 needs { Slot } {
     if Slot.get() == 0 {
-        let version = "${boris.core.COMPILER_ID};ir=${boris.core.SCHEMA_VERSION};profile=embed-ir"
+        let version = "${boris.core.COMPILER_ID};ir=${boris.core.SCHEMA_VERSION};profile=${PROFILE}"
         Slot.set(std.hot.box_new<State>(State { version: std.text.into_bytes(move version) }))
     }
     Slot.get()
@@ -43,6 +43,10 @@ pub fn alloc(n: u32) -> u32 needs { Slot } {
     let h = state()
     let s = std.hot.box_take<State>(h)
     defer { std.hot.box_put<State>(h, move s) }
+    // Refuse requests that cannot fit even before runtime and output overhead.
+    let requested = n.to_u64()
+    for input in s.inputs.view_of() { requested += input.len() }
+    if requested >= ISOLATE_MIB * 1024 * 1024 { return 0 }
     s.inputs.push(std.bytes.Bytes.zeroed(n.to_u64()))
     Slot.address(s.inputs[s.inputs.len() - 1].view_of())
 }
@@ -60,12 +64,10 @@ pub fn free(ptr: u32, n: u32) needs { Slot } {
     }
 }
 
-fn read(s: State, ptr: u32, n: u32) -> Option<str> needs { Slot } {
-    if n == 0 { return .Some("") }
+fn read(s: State, ptr: u32, n: u32) -> Option<std.bytes.Bytes> needs { Slot } {
+    if n == 0 { return .Some(std.bytes.Bytes.new()) }
     for b in s.inputs.view_of() {
-        if b.len() == n.to_u64() && Slot.address(b.view_of()) == ptr {
-            return try { .Some(std.bytes.to_str(b.view_of())?) } catch { std.Malformed { .. } => .None }
-        }
+        if b.len() == n.to_u64() && Slot.address(b.view_of()) == ptr { return .Some(b.clone()) }
     }
     .None
 }
@@ -96,15 +98,16 @@ pub fn compile(ptr: u32, n: u32) -> u32 needs { Slot } {
     defer { std.hot.box_put<State>(h, move s) }
     s.outputs.clear()
     s.status = -2
-    let .Some(json) = read(s, ptr, n) else { return 0 }
+    let .Some(request) = read(s, ptr, n) else { return 0 }
+    let json = try { request.to_str()? } catch { std.Malformed { .. } => return 0 }
     let req = try { std.json.decode<Request>(json)? } catch { std.json.Bad { .. } => return 0 }
     s.status = -3
-    let files: Vec<boris.core.EmbedSource> = []
+    let files: Vec<boris.core.BundleFile> = []
     for f in req.files.view_of() {
-        let .Some(text) = read(s, f.ptr, f.len) else { return 0 }
-        files.push(boris.core.EmbedSource { path: f.path.clone(), text })
+        let .Some(bytes) = read(s, f.ptr, f.len) else { return 0 }
+        files.push(boris.core.BundleFile { path: f.path.clone(), bytes })
     }
-    let result = boris.core.compile_bundle(files, boris.core.EmbedConfig {
+    let result = boris.core.compile_bytes(files, boris.core.EmbedConfig {
         html: req.html, evidence: req.evidence, layout_path: req.layout_path.clone()
     })
     if result.artifacts.is_empty() {
@@ -113,7 +116,7 @@ pub fn compile(ptr: u32, n: u32) -> u32 needs { Slot } {
     }
     s.status = if result.ok { 0 } else { 1 }
     s.outputs.push(std.text.into_bytes(manifest(result)))
-    for a in result.artifacts.view_of() { s.outputs.push(std.text.into_bytes(a.bytes.clone())) }
+    for a in result.artifacts.view_of() { s.outputs.push(a.bytes.clone()) }
     1
 }
 

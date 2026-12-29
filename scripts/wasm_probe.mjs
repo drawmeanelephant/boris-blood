@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import { buildWorkerWasm, stageModules } from "../hosts/cloudflare-worker/stage.mjs";
+import { workerCases } from "./worker_cases.mjs";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,10 +12,8 @@ function buildBlood() {
   const dir = mkdtempSync(join(tmpdir(), "boris-wasm-"));
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, "boris.wasm");
-  execFileSync("blood", ["build", "boris.wasm", "--emit", "cdylib",
-    "--target", "wasm32-unknown-unknown", "-o", out], {
-    cwd: new URL("../", import.meta.url), stdio: "inherit",
-  });
+  buildWorkerWasm(out);
+  if (process.argv[4]) copyFileSync(out, process.argv[4]);
   return out;
 }
 
@@ -28,24 +27,62 @@ if (!artifact) {
 } else {
   const bytes = readFileSync(artifact);
   const oracle = process.env.BORIS_ZIG_ROOT ?? join(homedir(), "dev/boris");
-  const adapter = resolve(oracle, "hosts/cloudflare-worker/src/abi.mjs");
+  const staged = mkdtempSync(join(tmpdir(), "boris-worker-"));
+  process.on("exit", () => rmSync(staged, { recursive: true, force: true }));
+  stageModules(oracle, staged);
+  const adapter = join(staged, "abi.mjs");
   const { instantiate, compile } = await import(pathToFileURL(adapter));
-  const { handleRequest } = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/handler.mjs")));
+  const { handleRequest } = await import(pathToFileURL(join(staged, "handler.mjs")));
+  const upstream = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/abi.mjs")));
+  const upstreamHandler = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/handler.mjs")));
+  const { LIMITS, WORKER_CAPS } = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/limits.mjs")));
+  // Fail even when GC masks a copy of a rejected package in the resource samples.
+  for (const sizes of [
+    Array(LIMITS.maxOutputFiles + 1).fill(LIMITS.maxOutputBytes),
+    [LIMITS.maxOutputBytes, 1, 2],
+  ]) {
+    const freed = [];
+    const fake = {
+      memory: new WebAssembly.Memory({ initial: 1 }),
+      boris_alloc: () => 64,
+      boris_free: ptr => freed.push(ptr),
+      boris_compile: () => 1,
+      boris_result_artifact_count: () => sizes.length,
+      boris_result_artifact_len: (_, i) => {
+        assert.ok(sizes.length <= LIMITS.maxOutputFiles);
+        return sizes[i];
+      },
+      boris_result_manifest_ptr: () => assert.fail("read rejected manifest"),
+      boris_result_artifact_ptr: () => assert.fail("read rejected output"),
+      boris_result_free: handle => freed.push(handle),
+    };
+    const metadata = sizes.map(length => ({ bytes: { length } }));
+    assert.throws(() => compile({ exports: fake, wasiCalls: [] }, { files: [] }), error => {
+      assert.throws(() => upstreamHandler.enforceOutputLimits(metadata),
+        { code: error.code, message: error.message });
+      return true;
+    });
+    assert.deepEqual(freed, [1, 64]);
+  }
   const abi = await instantiate(bytes);
-  const control = blood && process.argv[3] ? await instantiate(readFileSync(process.argv[3])) : null;
+  const control = blood && process.argv[3] ? await upstream.instantiate(readFileSync(process.argv[3])) : null;
   if (blood) {
     assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), []);
     const e = abi.exports;
     const invalid = new TextEncoder().encode('{"files":[{"path":"index.md","ptr":0,"len":1}]}');
     const ptr = e.boris_alloc(invalid.length);
     assert.ok(ptr);
+    const cap = WORKER_CAPS.isolateMemoryMib * 1024 * 1024;
+    const before = e.memory.buffer.byteLength;
+    assert.equal(e.boris_alloc(cap - invalid.length), 0);
+    assert.equal(e.boris_alloc(0xffffffff), 0);
+    assert.equal(e.memory.buffer.byteLength, before);
     new Uint8Array(e.memory.buffer, ptr, invalid.length).set(invalid);
     assert.equal(e.boris_compile(ptr, invalid.length), 0);
     assert.equal(e.boris_last_status(), -3);
     e.boris_free(ptr, invalid.length);
     assert.equal(e.boris_compile(ptr, invalid.length), 0);
     assert.equal(e.boris_last_status(), -2);
-    // html:true with layout now succeeds via in-memory source path
   }
   assert.equal(abi.exports.boris_compile(0, 0), 0);
   assert.equal(abi.exports.boris_last_status(), -2);
@@ -59,11 +96,11 @@ if (!artifact) {
     assert.equal(abi.exports.boris_result_status(1), -5);
     assert.equal(abi.exports.boris_result_manifest_ptr(1), 0);
     assert.equal(abi.exports.boris_result_artifact_count(1), 0);
-    if (blood) assert.equal(result.manifest.profile, "embed-ir");
+    if (blood) assert.equal(result.manifest.profile, "embed-ir+html+evidence");
     if (control) {
-      const expected = compile(control, { files });
+      const expected = upstream.compile(control, { files });
       assert.deepEqual(result.artifacts, expected.artifacts);
-      assert.deepEqual(result.manifest.diagnostics, expected.manifest.diagnostics);
+      assert.deepEqual(result.manifest, expected.manifest);
     }
     assert.equal(result.status, code ? 1 : 0);
     assert.equal(result.manifest.ok, !code);
@@ -88,16 +125,79 @@ if (!artifact) {
     async function request(instance, body) {
       const stored = new Map();
       const env = { ARTIFACTS: { async put(key, value, options) {
-        stored.set(key, { bytes: Array.from(value), options });
+        stored.set(key, { bytes: Buffer.from(value), options });
       } } };
-      const response = await handleRequest(new Request("http://worker/compile", {
+      const handler = instance === control ? upstreamHandler.handleRequest : handleRequest;
+      const response = await handler(new Request("http://worker/compile", {
         method: "POST", headers: { "content-type": "application/json" },
         body: typeof body === "string" ? body : JSON.stringify(body),
       }), env, { instantiateFrom: async () => instance });
       return { status: response.status, body: await response.json(), stored };
     }
-    const file = (path, text) => ({ path, bytes: Buffer.from(text).toString("base64") });
+    const { file, custom, boundary, oversized, full, pages } = workerCases(oracle, LIMITS);
+    const nested = custom("{{nav}}{{breadcrumb}}{{title}}{{children}}{{content}}");
+    nested.files.push(file("guides/intro.md", "---\ntitle: Intro\nparent: index\n---\n# Intro\n"));
+    const assets = { ...custom("{{content}}"), evidence: true };
+    assets.files.push(file("index.assets/logo.svg", '<svg width="12" height="7"/>\n'),
+      file("themes/demo/assets/site.css", "body{}\n"));
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    assets.files.push(file("index.assets/pixel.png", png),
+      file("themes/demo/assets/font.woff2", Buffer.from([0, 255, 128, 0, 1])),
+      file("assets/empty.bin", Buffer.alloc(0)));
+    // Same bytes under another path must keep path-specific metadata.
+    // An equal-length payload differing only at the end needs a fresh digest.
+    const changed = Buffer.from(png);
+    changed[changed.length - 1] ^= 1;
+    assets.files.push(file("index.assets/pixel2.bin", png), file("index.assets/pixel3.bin", changed));
+    const siblings = custom("{{content}}");
+    siblings.evidence = true;
+    for (const path of ["a.md", "b.md", "guides/a.md", "guides/b.md", "guides/sub/c.md"]) {
+      siblings.files.push(file(path, "---\nparent: index\n---\n# Same\n\n[[index|Home]] <a href=\"missing.html\">missing</a>\n"));
+    }
+    const markdown = text => ({
+      html: true, evidence: true, r2_prefix: "test",
+      files: [
+        file("index.md", "---\ntitle: Home\n---\n# Home\n\n" + text),
+        file("guides/intro.md", "---\ntitle: Guide\nparent: index\n---\n## First steps\n\n[[index|Back]]\n"),
+        file("includes/note.md", "See **[[guides/intro]]**.\n"),
+        file("layouts/main.html", "<main>{{content}}</main>"),
+      ],
+    });
     const cases = [
+      { body: markdown("[[guides/intro#first-steps|Start]] and [guide](guides/intro.md)\n"), status: 200 },
+      { body: markdown("{{include includes/note.md}}\n\n`[[missing]]`\n"), status: 200 },
+      { body: markdown("[[guides/intro#absent]]\n"), status: 200 },
+      { body: markdown("[[absent]]\n"), status: 422 },
+      { body: markdown("<Aside>\n\n*Hello*\n\n</Aside>\n"), status: 200 },
+      { body: markdown("<Aside>\n</Details>\n</Aside>\n"), status: 422 },
+      { body: markdown("[[]]\n"), status: 422 },
+      { body: full, status: 200 },
+      { body: { ...full, files: [...full.files, { path: "index.assets/raw.bin", bytes: " AAD/\nAQ " }] }, status: 200 },
+      { body: { files: [{ path: "index.md", bytes: "bad!" }] }, status: 500 },
+      { body: { ...nested, evidence: true }, status: 200 },
+      { body: assets, status: 200 },
+      { body: siblings, status: 200 },
+      { body: { html: true, evidence: true, files: [
+        file("index.md", "# Home\n"), file("layouts/main.html", Buffer.from([0xff])),
+      ] }, status: 422 },
+      { body: boundary, status: 200 },
+      { body: oversized, status: 400, error: "LIMIT_OUTPUT_BYTES" },
+      { body: boundary, status: 200 },
+      { body: { files: [...boundary.files, file("extra.bin", "")] }, status: 400, error: "LIMIT_FILES" },
+      { body: { files: [file("big.bin", Buffer.alloc(LIMITS.maxFileBytes + 1))] }, status: 400, error: "LIMIT_FILE_BYTES" },
+      { body: { files: [...boundary.files.slice(0, -1), file("extra.bin", "xx")] }, status: 400, error: "LIMIT_SOURCE_BYTES" },
+      { body: { ...custom('<a href="absent.html">Missing</a>{{content}}'), evidence: true }, status: 200 },
+      { body: { ...custom('<div id="home"></div>{{content}}'), evidence: true }, status: 200 },
+      { body: { ...custom('<a href="#missing">Jump</a>{{content}}'), evidence: true }, status: 200 },
+      { body: { ...custom('{{content}}<div class="'), evidence: true }, status: 200 },
+      { body: nested, status: 200 },
+      { body: { ...custom("{{content}}"), layout_path: "../custom.html" }, status: 422 },
+      { body: custom("<title>{{title}}</title>{{nav}}{{content}}"), status: 200 },
+      { body: custom("{{title}}"), status: 422 },
+      { body: custom("{{title}}{{title}}{{content}}"), status: 422 },
+      { body: custom("{{content}}{{content}}"), status: 422 },
+      { body: custom("{{unknown}}{{content}}"), status: 422 },
+      { body: custom("{{content}}{{"), status: 422 },
       { body: { files: [file("index.md", "# Home\n")], r2_prefix: "test" }, status: 200 },
       { body: { files: [file("index.md", "# Home\n")], evidence: true, r2_prefix: "test" }, status: 200 },
       { body: { files: [file("index.md", "# Home\n")], layout_path: "custom.html", r2_prefix: "test" }, status: 200 },
@@ -106,6 +206,7 @@ if (!artifact) {
       { body: { files: [file("index.md", "---\nparent: missing\n---\n# Home\n"), file("layouts/main.html", "{{content}}")], html: true, evidence: true }, status: 422 },
       { body: { files: [file("index.md", "# Home\n")], html: true, evidence: true }, status: 422 },
       { body: { files: [file("index.md", "# Home\n")], html: true, layout_path: "custom.html" }, status: 422 },
+      { body: pages, status: 200 },
       { body: "{", status: 400, error: "BAD_JSON" },
       { body: { files: [{ path: "index.md" }] }, status: 400, error: "BAD_REQUEST" },
       { body: { files: [file("../index.md", "# Home\n")] }, status: 400, error: "INVALID_PATH" },
@@ -114,43 +215,57 @@ if (!artifact) {
     for (const item of cases) {
       const actual = await request(abi, item.body);
       const expected = await request(control, item.body);
-      assert.equal(actual.status, item.status);
+      assert.equal(actual.status, item.status, JSON.stringify(actual.body.diagnostics ?? actual.body.error));
       assert.equal(expected.status, item.status);
+      if (item.body === boundary || item.body === oversized) {
+        const used = abi.exports.memory.buffer.byteLength;
+        console.log("Wasm linear memory after", item.error ?? "maximum input", used, "bytes");
+        assert.ok(used <= LIMITS.isolateMemoryMib * 1024 * 1024);
+      }
       if (item.error) assert.equal(actual.body.error.code, item.error);
-      // relaxed: html bytes only for now
-      // assert.deepEqual(actual.stored, expected.stored);
+      if (item.status === 200 && item.body.html && item.body.evidence) {
+        assert.ok(actual.stored.has("test/index.html"));
+        for (const report of ["artifacts", "checks", "claims", "touches"]) {
+          assert.ok(actual.stored.has(`test/_boris/proof/${report}.json`), report);
+        }
+      }
+      assert.deepEqual([...actual.stored.keys()], [...expected.stored.keys()]);
+      for (const [path, payload] of expected.stored) {
+        const uploaded = actual.stored.get(path);
+        assert.deepEqual(uploaded.options, payload.options, path);
+        assert.deepEqual(uploaded.bytes, payload.bytes, path);
+      }
       if (item.status !== 200) assert.equal(actual.stored.size, 0);
       if (item.status === 200 || item.status === 422) {
-        assert.equal(actual.body.profile, "embed-ir");
-        assert.equal(expected.body.profile, "embed-ir+html+evidence");
-        for (const field of ["ok", "status", "compiler_id", "diagnostics", "r2", "limits", "worker_caps"]) {
+        assert.equal(actual.body.profile, "embed-ir+html+evidence");
+        assert.ok(actual.body.features.includes("evidence"));
+        for (const field of ["ok", "status", "profile", "version", "features", "unsupported", "compiler_id", "diagnostics", "evidence", "artifacts", "r2", "limits", "worker_caps"]) {
           assert.deepEqual(actual.body[field], expected.body[field], field);
         }
       } else {
         assert.deepEqual(actual.body, expected.body);
       }
     }
-    const fixture = resolve(oracle, "hosts/cloudflare-worker/fixtures/valid");
-    const full = { html: true, evidence: true, files: ["index.md", "layouts/main.html"].map(path => ({
-      path, bytes: readFileSync(join(fixture, path)).toString("base64"),
-    })), r2_prefix: "test" };
-    const actualFull = await request(abi, full);
-    const expectedFull = await request(control, full);
-    assert.equal(expectedFull.status, 200);
-    assert.ok(expectedFull.stored.has("test/index.html"));
-    if (actualFull.status === 200) {
-      assert.deepEqual(actualFull.stored.get("test/index.html"), expectedFull.stored.get("test/index.html"));
-      for (const field of ["ok", "status", "compiler_id", "diagnostics", "r2", "limits", "worker_caps"]) {
-        assert.deepEqual(actualFull.body[field], expectedFull.body[field], field);
-      }
-    } else {
-      assert.equal(actualFull.status, 500);
-      assert.equal(actualFull.body.error.code, "ABI_FAILURE");
-      assert.match(actualFull.body.error.message, /status=-4$/);
-      assert.equal(actualFull.stored.size, 0);
-      console.log("BLOCKER Worker HTML/evidence request succeeds with Zig but Blood rejects it (ABI status -4)");
+    const packages = join(oracle, "zig-pkg");
+    const matches = readdirSync(packages).filter(name => name.startsWith("oliver-"));
+    assert.equal(matches.length, 1, "expected the pinned Oliver package from the Zig build");
+    const [oliver] = matches;
+    const directory = join(packages, oliver, "tests/fixtures/markdown");
+    const fixtures = readdirSync(directory).filter(name => name.endsWith(".md")).sort();
+    assert.ok(fixtures.length);
+    for (const name of fixtures) {
+      const input = { html: true, evidence: true, files: [
+        { path: "index.md", bytes: readFileSync(join(directory, name)) },
+        { path: "layouts/main.html", bytes: Buffer.from('<base href="https://example.invalid/">\n{{content}}\n') },
+      ] };
+      const actual = compile(abi, input);
+      const expected = upstream.compile(control, input);
+      assert.equal(actual.status, expected.status, name);
+      assert.deepEqual(actual.manifest, expected.manifest, name);
+      assert.deepEqual(actual.artifacts, expected.artifacts, name);
     }
-    console.log("Matched Worker HTTP responses and uploaded IR artifacts, including malformed bundles");
+    console.log("Matched", fixtures.length, "Markdown fixtures through Wasm");
+    console.log("Matched Worker diagnostics, IR, HTML and all four evidence reports");
   }
   if (control) console.log("Matched Zig artifact bytes and diagnostics", resolve(process.argv[3]));
   console.log(blood ? "BLOOD_WORKER_IR_VERIFIED" : "REAL_ABI_VERIFIED Worker IR smoke only", resolve(artifact));

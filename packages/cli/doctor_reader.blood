@@ -1,7 +1,7 @@
 namespace boris
 
 struct DoctorAnalysis {
-    scan: ScannedPage
+    scan: boris.core.ScannedPage
     document: Option<SearchDocument>
 }
 
@@ -54,7 +54,7 @@ fn DoctorReader.location(mut r: DoctorReader, data: [u8]) -> Option<(u64, u64, u
 fn DoctorReader.entry(mut r: DoctorReader, data: [u8]) -> Option<DoctorAnalysis> {
     let flags = r.byte(data)?
     if flags != 2 && flags != 3 && flags != 4 && flags != 5 && flags != 10 && flags != 11 { return .None }
-    let scan = ScannedPage { route: "", valid: true, root: .None, ids: [], references: [] }
+    let scan = boris.core.ScannedPage { route: "", valid: true, root: .None, ids: [], references: [] }
     if flags % 2 == 1 {
         let start = r.large(data)?
         let end = r.large(data)?
@@ -65,14 +65,14 @@ fn DoctorReader.entry(mut r: DoctorReader, data: [u8]) -> Option<DoctorAnalysis>
     for _ in 0..ids {
         let value = r.string(data)?
         let (offset, line, col, owner) = r.location(data)?
-        scan.ids.push(PageId { value: value, offset: offset, line: line, col: col, owner: owner })
+        scan.ids.push(boris.core.PageId { value: value, offset: offset, line: line, col: col, owner: owner })
     }
     let refs = r.small(data)?
     for _ in 0..refs {
         let target = r.string(data)?
         let attribute = r.string(data)?
         let (offset, line, col, owner) = r.location(data)?
-        scan.references.push(PageReference { target: target, attribute: attribute, offset: offset,
+        scan.references.push(boris.core.PageReference { target: target, attribute: attribute, offset: offset,
             line: line, col: col, owner: owner })
     }
     if flags == 4 || flags == 5 { return .Some(DoctorAnalysis { scan: scan, document: .None }) }
@@ -118,7 +118,7 @@ fn read_doctor(config: CliConfig) -> Option<Map<str, DoctorAnalysis>> needs { st
 // Entries are keyed by HTML bytes. A single entry can serve multiple routes.
 fn restore_doctor(entries: Map<str, DoctorAnalysis>, route: str, html: str) -> Option<DoctorAnalysis> {
     if entries.is_empty() { return .None }
-    let entry = entries.lookup(sha256_hex(html))?.clone()
+    let entry = entries.lookup(boris.core.sha256_hex(html))?.clone()
     if entry.scan.root is .Some((_, end)) && end > html.len() { return .None }
     for id in entry.scan.ids.view_of() { if id.offset >= html.len() { return .None } }
     for ref in entry.scan.references.view_of() { if ref.offset >= html.len() { return .None } }

@@ -45,9 +45,9 @@ preflight with `build`, and never creates or changes output trees. Validation
 recognizes known optional slots in the shipped default theme.
 
 Rendering uses the Boris-owned Markdown parser and serializer
-(`packages/cli/markdown_*.blood`). On the pinned corpus
+(`packages/core/markdown_*.blood`). On the pinned corpus
 ([docs/ORACLE.md](docs/ORACLE.md)), full parity against the Zig oracle passes
-1027/1027 comparisons — default and explicit-layout builds, `validate`, IR
+1121/1121 comparisons — default and explicit-layout builds, `validate`, IR
 and `check` — excluding only the intentional spike-render mismatch.
 Bloodmark is Boris's structured page format that *is* Blood syntax: `.bmark` files declare typed `const DOCUMENT: Document = Document { ... }` / `const FRAGMENT: Fragment = Fragment { ... }` values (Heading/Paragraph/Include/Pony/etc.).
 It is available as `boris bloodmark inspect PAGE [FRAGMENT...]` or `--input DIR` (five-line canonical output), `boris bloodmark syntax FILE` (syntax tree with spans), and `boris bloodmark build --input DIR --out DIR` (per-page `body.json`/`provenance.json`/`dependencies.json`/`sources.json`/`body.html`).

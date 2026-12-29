@@ -46,12 +46,12 @@ fn is_void_name(name: str) -> bool {
 }
 
 /// Uppercase raw HTML headings are prose to the index.
-fn is_heading_tag(bs: [u8], start: u64, tag: HtmlTag) -> bool {
+fn is_heading_tag(bs: [u8], start: u64, tag: boris.core.HtmlTag) -> bool {
     if tag.name.len() != 2 || tag.name.byte(0) != 104 { return false }
     let digit: u8 = tag.name.byte(1)
     if digit < 49 || digit > 54 { return false }
     let at: u64 = start + 1
-    while bs[at] == 47 || is_html_space(bs[at]) { at += 1 }
+    while bs[at] == 47 || boris.core.is_html_space(bs[at]) { at += 1 }
     bs[at] == 104
 }
 
@@ -87,8 +87,8 @@ const COMPILER_CHROME: [ChromeSlot; 12] = [
     ChromeSlot { name: "div", class: "semantic-backlinks" },
 ]
 
-fn has_class_token(attributes: Vec<HtmlAttribute>, want: str) -> bool {
-    let classes: str = attribute_value(attributes, "class") ?? ""
+fn has_class_token(attributes: Vec<boris.core.HtmlAttribute>, want: str) -> bool {
+    let classes: str = boris.core.attribute_value(attributes, "class") ?? ""
     for token in classes.replace("\t", " ").replace("\n", " ").replace("\r", " ").split(" ") {
         if token == want { return true }
     }
@@ -97,88 +97,17 @@ fn has_class_token(attributes: Vec<HtmlAttribute>, want: str) -> bool {
 
 /// `whole_page` is true when the layout names no content root, so its header
 /// and aside chrome has to be skipped as well.
-fn is_excluded_tag(name: str, attributes: Vec<HtmlAttribute>, whole_page: bool) -> bool {
+fn is_excluded_tag(name: str, attributes: Vec<boris.core.HtmlAttribute>, whole_page: bool) -> bool {
     if is_always_excluded(name) || (whole_page && (name == "header" || name == "aside")) { return true }
     let markers: [str; 5] = ["data-boris-search-exclude", "data-boris-search-ignore", "data-boris-noindex", "hidden", "inert"]
     for marker in markers {
-        if has_attribute(attributes, marker) { return true }
+        if boris.core.has_attribute(attributes, marker) { return true }
     }
-    if attribute_value(attributes, "aria-hidden") == .Some("true") { return true }
+    if boris.core.attribute_value(attributes, "aria-hidden") == .Some("true") { return true }
     for slot in COMPILER_CHROME {
         if name == slot.name && has_class_token(attributes, slot.class) { return true }
     }
     false
-}
-
-fn append_codepoint(mut b: std.bytes.Bytes, cp: u64) {
-    if cp <= 0x7f {
-        b.push_byte(cp.to_u8())
-    } else if cp <= 0x7ff {
-        b.push_byte((0xc0 | (cp / 64)).to_u8())
-        b.push_byte((0x80 | (cp % 64)).to_u8())
-    } else if cp <= 0xffff {
-        b.push_byte((0xe0 | (cp / 4096)).to_u8())
-        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
-        b.push_byte((0x80 | (cp % 64)).to_u8())
-    } else if cp <= 0x10ffff {
-        b.push_byte((0xf0 | (cp / 262144)).to_u8())
-        b.push_byte((0x80 | ((cp / 4096) % 64)).to_u8())
-        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
-        b.push_byte((0x80 | (cp % 64)).to_u8())
-    }
-}
-
-fn append_entity(mut b: std.bytes.Bytes, e: str) -> bool {
-    if e == "amp" { b.push_byte(38); return true }
-    if e == "lt" { b.push_byte(60); return true }
-    if e == "gt" { b.push_byte(62); return true }
-    if e == "quot" { b.push_byte(34); return true }
-    if e == "apos" { b.push_byte(39); return true }
-    if e == "nbsp" { b.push_byte(32); return true }
-    let bs: [u8] = e
-    if bs.len() > 1 && bs[0] == 35 {
-        let digits: str = e[1..e.len()]
-        let base: u64 = 10
-        let dbs: [u8] = digits
-        if dbs.len() > 1 && (dbs[0] == 120 || dbs[0] == 88) {
-            base = 16
-            digits = e[2..e.len()]
-        }
-        if digits.is_empty() { return false }
-        let vbs: [u8] = digits
-        let value: u64 = 0
-        let ok: bool = true
-        for c in vbs {
-            let dval: u64 = if c >= 48 && c <= 57 { (c - 48).to_u64() }
-                else if base == 16 && c >= 97 && c <= 102 { (c - 87).to_u64() }
-                else if base == 16 && c >= 65 && c <= 70 { (c - 55).to_u64() }
-                else { ok = false; 0 }
-            if !ok { return false }
-            if dval >= base { return false }
-            value = value * base + dval
-            if value > 0x10ffff { value = 0x110000 }
-        }
-        append_codepoint(mut b, value)
-        return true
-    }
-    false
-}
-
-fn append_decoded(mut b: std.bytes.Bytes, text: str) {
-    let bs: [u8] = text
-    loop (i: u64 = 0) {
-        if i >= bs.len() { break }
-        if bs[i] == 38 {
-            match find_sub(bs, i + 1, ";") {
-                .Some(semi) => {
-                    if append_entity(mut b, text[i + 1..semi]) { continue(semi + 1) }
-                }
-                .None => {}
-            }
-        }
-        b.push_byte(bs[i])
-        continue(i + 1)
-    }
 }
 
 fn normalize_str(raw: str) -> str {
@@ -188,7 +117,7 @@ fn normalize_str(raw: str) -> str {
     loop (i: u64 = 0) {
         if i >= bs.len() { break }
         let c: u8 = bs[i]
-        if is_space_byte(c) { pending = true; continue(i + 1) }
+        if boris.core.html_space_byte(c) { pending = true; continue(i + 1) }
         if pending && !b.is_empty() { b.push_byte(32) }
         pending = false
         b.push_byte(c)
@@ -200,7 +129,7 @@ fn normalize_str(raw: str) -> str {
 fn whitespace_only(s: str) -> bool {
     let bs: [u8] = s
     for c in bs {
-        if !is_space_byte(c) { return false }
+        if !boris.core.html_space_byte(c) { return false }
     }
     true
 }
@@ -219,42 +148,42 @@ fn find_search_root(html: [u8]) -> Result<SearchRoot, str> {
     let article: Option<u64> = .None
     let role_main: Option<(u64, str)> = .None
     let body: Option<u64> = .None
-    let at: u64 = next_open_angle(html, 0)
+    let at: u64 = boris.core.next_open_angle(html, 0)
     while at < html.len() {
         let next: u64 = at + 1
-        if scan_tag(html, at) is .Tag(tag) {
+        if boris.core.scan_tag(html, at) is .Tag(tag) {
             next = tag.end
             if !tag.closing && !tag.self_closing {
-                let attributes: Vec<HtmlAttribute> = tag_attributes(html, at, tag)
-                if has_attribute(attributes, "data-boris-search-root") {
+                let attributes: Vec<boris.core.HtmlAttribute> = boris.core.tag_attributes(html, at, tag)
+                if boris.core.has_attribute(attributes, "data-boris-search-root") {
                     if marked.is_some() { return .Err("MultipleSearchRoots") }
                     marked = .Some(at)
                 } else if main.is_none() && tag.name == "main" {
                     main = .Some(at)
                 } else if article.is_none() && tag.name == "article" {
                     article = .Some(at)
-                } else if role_main.is_none() && lower_str(attribute_value(attributes, "role") ?? "") == "main" {
+                } else if role_main.is_none() && boris.core.lower_str(boris.core.attribute_value(attributes, "role") ?? "") == "main" {
                     role_main = .Some((at, tag.name.clone()))
                 } else if body.is_none() && tag.name == "body" {
                     body = .Some(at)
                 }
             }
         }
-        at = next_open_angle(html, next)
+        at = boris.core.next_open_angle(html, next)
     }
     let declared: bool = true
     let content: Option<(u64, u64)> = .None
     if marked is .Some(start) {
-        content = element_content(html, start, "main")
+        content = boris.core.element_content(html, start, "main")
     } else if main is .Some(start) {
-        content = element_content(html, start, "main")
+        content = boris.core.element_content(html, start, "main")
     } else if article is .Some(start) {
-        content = element_content(html, start, "article")
+        content = boris.core.element_content(html, start, "article")
     } else if role_main is .Some((start, name)) {
-        content = element_content(html, start, name)
+        content = boris.core.element_content(html, start, name)
     } else if body is .Some(start) {
         declared = false
-        content = element_content(html, start, "body")
+        content = boris.core.element_content(html, start, "body")
     } else {
         return .Ok(SearchRoot { start: 0, end: html.len(), declared: false })
     }
@@ -267,20 +196,20 @@ fn find_search_root(html: [u8]) -> Result<SearchRoot, str> {
 /// Keep a missing title distinct from a literal title equal to the route.
 fn document_title(html: str) -> Option<str> {
     let bs: [u8] = html
-    let at: u64 = next_open_angle(bs, 0)
+    let at: u64 = boris.core.next_open_angle(bs, 0)
     while at < bs.len() {
         let next: u64 = at + 1
-        if scan_tag(bs, at) is .Tag(tag) {
+        if boris.core.scan_tag(bs, at) is .Tag(tag) {
             next = tag.end
             if !tag.closing && tag.name == "title" {
-                if element_content(bs, at, "title") is .Some((start, end)) {
+                if boris.core.element_content(bs, at, "title") is .Some((start, end)) {
                     let text: std.bytes.Bytes = std.bytes.Bytes.new()
-                    append_decoded(mut text, html[start..end])
+                    boris.core.append_decoded(mut text, html[start..end])
                     return .Some(normalize_str(finish(mut text)))
                 }
             }
         }
-        at = next_open_angle(bs, next)
+        at = boris.core.next_open_angle(bs, next)
     }
     .None
 }
@@ -310,20 +239,20 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
     loop (i: u64 = root.start) {
         if i >= root.end { break }
         if bs[i] != 60 {
-            let end: u64 = next_open_angle(bs, i)
+            let end: u64 = boris.core.next_open_angle(bs, i)
             let text: str = html[i..end]
             if excluded > 0 {
-                if title_capture.is_some() { append_decoded(mut title_buf, text) }
+                if title_capture.is_some() { boris.core.append_decoded(mut title_buf, text) }
             } else if heading {
-                append_decoded(mut heading_buf, text)
+                boris.core.append_decoded(mut heading_buf, text)
             } else if code_depth > 0 {
-                append_decoded(mut code_buf, text)
+                boris.core.append_decoded(mut code_buf, text)
             } else {
-                append_decoded(mut prose_buf, text)
+                boris.core.append_decoded(mut prose_buf, text)
             }
             continue(end)
         }
-        let tag: HtmlTag = match scan_tag(bs, i) {
+        let tag: boris.core.HtmlTag = match boris.core.scan_tag(bs, i) {
             .Tag(found) => found,
             .NotATag => continue(i + 1),
             .Malformed => continue(i + 1),
@@ -332,7 +261,7 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
         if name == "!comment" { continue(tag.end) }
         let closing: bool = tag.closing
         let is_heading: bool = is_heading_tag(bs, i, tag)
-        let attributes: Vec<HtmlAttribute> = if closing { [] } else { tag_attributes(bs, i, tag) }
+        let attributes: Vec<boris.core.HtmlAttribute> = if closing { [] } else { boris.core.tag_attributes(bs, i, tag) }
         let opens: bool = !closing && !tag.self_closing && !is_void_name(name)
         if !closing {
             let excluded_name: bool = is_excluded_tag(name, attributes, !root.declared)
@@ -340,7 +269,7 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
                 if opens { excluded += 1 }
             }
             if excluded > 0 {
-                if title_capture.is_none() && opens && is_heading && attribute_value(attributes, "data-boris-search-title").is_some() {
+                if title_capture.is_none() && opens && is_heading && boris.core.attribute_value(attributes, "data-boris-search-title").is_some() {
                     title_capture = .Some(excluded)
                     title_buf.clear()
                 }
@@ -356,9 +285,9 @@ pub fn index_document(path: str, html: str) -> Result<SearchDocument, str> {
                 cur_level = (name.byte(1) - 48).to_u64()
                 level = cur_level
                 heading = true
-                heading_marked = attribute_value(attributes, "data-boris-search-title").is_some()
-                match attribute_value(attributes, "id") {
-                    .Some(idv) => append_decoded(mut fragment_buf, idv),
+                heading_marked = boris.core.attribute_value(attributes, "data-boris-search-title").is_some()
+                match boris.core.attribute_value(attributes, "id") {
+                    .Some(idv) => boris.core.append_decoded(mut fragment_buf, idv),
                     .None => {}
                 }
             } else if name == "code" || name == "pre" {

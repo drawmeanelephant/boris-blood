@@ -1,7 +1,7 @@
 namespace boris
 
-pub fn empty_values(content: str) -> SlotValues {
-    SlotValues {
+pub fn empty_values(content: str) -> boris.core.SlotValues {
+    boris.core.SlotValues {
         content: content.clone(), nav: "", breadcrumb: "", title: "", toc: "",
         children: "", metadata: "", tags: "", parent: "", page_status: "",
         relations: "", backlinks: "", footer: "", head: "", asset_hrefs: [],
@@ -9,69 +9,69 @@ pub fn empty_values(content: str) -> SlotValues {
 }
 
 test "layout plan splices content at the marker" {
-    match parse_layout_plan("<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n") {
+    match boris.core.parse_layout_plan("<!doctype html>\n<html>\n<body>\n{{content}}\n</body>\n</html>\n") {
         .Err(_) => assert false,
         .Ok(plan) => {
             let body = "<h1 id=\"home\">Home</h1>\n"
-            assert render_plan(plan, empty_values(body)) == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n\n</body>\n</html>\n"
+            assert boris.core.render_layout(plan, empty_values(body)) == "<!doctype html>\n<html>\n<body>\n<h1 id=\"home\">Home</h1>\n\n</body>\n</html>\n"
         }
     }
 }
 
 test "layout plan rejects missing duplicate unknown and unclosed markers" {
-    match parse_layout_plan("<html></html>\n") {
+    match boris.core.parse_layout_plan("<html></html>\n") {
         .Err(error) => assert error is .MissingContentMarker,
         .Ok(_) => assert false,
     }
-    match parse_layout_plan("{{content}}\n{{content}}\n") {
+    match boris.core.parse_layout_plan("{{content}}\n{{content}}\n") {
         .Err(error) => assert error is .DuplicateContentMarker,
         .Ok(_) => assert false,
     }
-    match parse_layout_plan("{{content}}\n{{wat}}\n") {
+    match boris.core.parse_layout_plan("{{content}}\n{{wat}}\n") {
         .Err(error) => assert error is .UnknownLayoutMarker,
         .Ok(_) => assert false,
     }
-    match parse_layout_plan("{{content}}\n{{") {
+    match boris.core.parse_layout_plan("{{content}}\n{{") {
         .Err(error) => assert error is .UnknownLayoutMarker,
         .Ok(_) => assert false,
     }
 }
 
 test "known optional layout markers parse into a slot plan" {
-    match parse_layout_plan("{{content}}\n{{title}}\n{{nav}}\n{{asset-url assets/x.css}}\n") {
+    match boris.core.parse_layout_plan("{{content}}\n{{title}}\n{{nav}}\n{{asset-url assets/x.css}}\n") {
         .Err(_) => assert false,
         .Ok(plan) => {
-            assert plan_has(plan, .Title)
-            assert plan_has(plan, .Nav)
-            assert plan_has(plan, .Content)
+            assert boris.core.plan_has(plan, .Title)
+            assert boris.core.plan_has(plan, .Nav)
+            assert boris.core.plan_has(plan, .Content)
         }
     }
 }
 
 test "page status can appear more than once" {
-    match parse_layout_plan("{{page-status}} {{content}} {{page-status}}") {
+    match boris.core.parse_layout_plan("{{page-status}} {{content}} {{page-status}}") {
         .Err(_) => assert false,
         .Ok(plan) => {
             let values = empty_values("body")
             values.page_status = "draft"
-            assert render_plan(plan, values) == "draft body draft"
+            assert boris.core.render_layout(plan, values) == "draft body draft"
         }
     }
 }
 
 test "relative hrefs between nested routes" {
-    assert rel_href("nested/deep/page.html", "nested/deep/page.html") == "page.html"
-    assert rel_href("nested/deep/page.html", "home.html") == "../../home.html"
-    assert rel_href("home.html", "nested/deep/page.html") == "nested/deep/page.html"
-    assert rel_href("a/b.html", "a/c.html") == "c.html"
+    assert boris.core.rel_href("nested/deep/page.html", "nested/deep/page.html") == "page.html"
+    assert boris.core.rel_href("nested/deep/page.html", "home.html") == "../../home.html"
+    assert boris.core.rel_href("home.html", "nested/deep/page.html") == "nested/deep/page.html"
+    assert boris.core.rel_href("a/b.html", "a/c.html") == "c.html"
 }
 
 test "validation layout accepts known optional markers but rejects unknown markers" {
-    match parse_validation_layout("{{title}}\n{{content}}\n{{nav}}\n") {
+    match boris.core.parse_validation_layout("{{title}}\n{{content}}\n{{nav}}\n") {
         .Ok(_) => {},
         .Err(_) => assert false,
     }
-    match parse_validation_layout("{{content}}\n{{wat}}\n") {
+    match boris.core.parse_validation_layout("{{content}}\n{{wat}}\n") {
         .Err(error) => assert error is .UnknownLayoutMarker,
         .Ok(_) => assert false,
     }

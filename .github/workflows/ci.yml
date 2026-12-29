@@ -158,8 +158,28 @@ jobs:
           "$BLOOD_CC" --print-targets | grep wasm32
           "$BLOOD_WASM_LD" --version
           report="$RUNNER_TEMP/reports/wasm-worker.txt"
-          node scripts/wasm_probe.mjs --blood "$BORIS_ZIG_ROOT/zig-out/bin/boris-embed-small.wasm" | tee "$report"
+          node scripts/wasm_probe.mjs --blood "$BORIS_ZIG_ROOT/zig-out/bin/boris-embed-small.wasm" "$RUNNER_TEMP/boris.wasm" | tee "$report"
           grep -q '^BLOOD_WORKER_IR_VERIFIED ' "$report"
+      - name: Measure local Worker CPU and memory
+        shell: bash
+        env:
+          BORIS_ZIG_ROOT: ${{ github.workspace }}/oracle-src
+        run: |
+          set -eo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            platform=darwin-arm64
+            digest=f91bfc8d2f648b415ab359df470694f1bd5e2a611596601b5f4c7365796d1472
+          else
+            platform=linux-64
+            digest=b0504de2040bb5abfd552f88cfb60b7965bf5aef67dd013202c39aa7054e9285
+          fi
+          runtime=$(mktemp -d)
+          package="workerd-$platform"
+          curl -fsSL --retry 3 "https://registry.npmjs.org/@cloudflare/$package/-/$package-1.20261223.1.tgz" -o "$runtime/workerd.tgz"
+          echo "$digest  $runtime/workerd.tgz" | shasum -a 256 -c -
+          tar -xzf "$runtime/workerd.tgz" -C "$runtime" package/bin/workerd
+          export WORKERD="$runtime/package/bin/workerd"
+          node scripts/worker_resources.mjs "$RUNNER_TEMP/boris.wasm" | tee "$RUNNER_TEMP/reports/worker-resources.txt"
       - name: Spike validate mismatch (required)
         shell: bash
         run: |

@@ -16,7 +16,7 @@ fn doctor_location(mut out: std.bytes.Bytes, offset: u64, line: u64, col: u64, o
     })
 }
 
-fn doctor_entry(mut out: std.bytes.Bytes, scan: ScannedPage, doc: Option<SearchDocument>) {
+fn doctor_entry(mut out: std.bytes.Bytes, scan: boris.core.ScannedPage, doc: Option<SearchDocument>) {
     let flags: u8 = if scan.root.is_some() { 1 } else { 0 }
     if doc is .Some(document) {
         flags += 2
@@ -56,7 +56,7 @@ struct DoctorKey {
     index: u64
 }
 
-fn doctor_cache(pages: Vec<HtmlPage>, scans: Vec<ScannedPage>, records: Vec<ArtifactRecord>,
+fn doctor_cache(pages: Vec<HtmlPage>, scans: Vec<boris.core.ScannedPage>, records: Vec<boris.core.ArtifactRecord>,
     documents: Vec<SearchDocument>) -> Option<std.bytes.Bytes> {
     let digests = Map.new<str, str>()
     for record in records.view_of() {
@@ -103,8 +103,8 @@ fn doctor_cache(pages: Vec<HtmlPage>, scans: Vec<ScannedPage>, records: Vec<Arti
     .Some(out)
 }
 
-fn stage_doctor_cache(stage: str, target: str, pages: Vec<HtmlPage>, scans: Vec<ScannedPage>,
-    records: Vec<ArtifactRecord>, documents: Vec<SearchDocument>) needs { std.sys.Fs } {
+fn stage_doctor_cache(stage: str, target: str, pages: Vec<HtmlPage>, scans: Vec<boris.core.ScannedPage>,
+    records: Vec<boris.core.ArtifactRecord>, documents: Vec<SearchDocument>) needs { std.sys.Fs } {
     if !valid_watch_target_name(target) { return }
     if doctor_cache(pages, scans, records, documents) is .Some(bytes) {
         let dir = std.path.join(stage, ".boris-cache/doctor-analysis")

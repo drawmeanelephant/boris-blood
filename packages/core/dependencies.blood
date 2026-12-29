@@ -321,8 +321,9 @@ fn reference_syntax(locus: str, body: str, offset: u64, line_base: u64, detail: 
     } else {
         "malformed wiki-link near \"${detail}\""
     }
-    with_page(make_diag(locus, "EREFERENCESYNTAX", line, col, message,
-        "Use [[entity-id]], [[entity-id|label]], [[entity-id#heading-id]], or [[entity-id#heading-id|label]]; heading-id must be non-empty"), detail)
+    let diagnostic = make_diag(locus, "EREFERENCESYNTAX", line, col, message,
+        "Use [[entity-id]], [[entity-id|label]], [[entity-id#heading-id]], or [[entity-id#heading-id|label]]; heading-id must be non-empty")
+    if detail.is_empty() { diagnostic } else { with_page(diagnostic, detail) }
 }
 
 fn reference_scan_error(
@@ -343,6 +344,7 @@ fn reference_scan_error(
 }
 
 fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
+    if !body.contains("[[") { return ScanResult { hits: [], diagnostic: .None } }
     let bs: [u8] = body
     let mask: Vec<u8> = active_mask(body)
     let hits: Vec<ScanHit> = []
@@ -429,6 +431,7 @@ fn include_syntax(locus: str, body: str, offset: u64, line_base: u64) -> Diagnos
 }
 
 fn scan_includes(body: str, locus: str, line_base: u64) -> ScanResult {
+    if !body.contains("{{include") { return ScanResult { hits: [], diagnostic: .None } }
     let bs: [u8] = body
     let mask: Vec<u8> = active_mask(body)
     let hits: Vec<ScanHit> = []

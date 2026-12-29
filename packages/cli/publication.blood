@@ -131,7 +131,7 @@ fn remove_empty_parents(out: str, rel: str, stop_at_assets: bool) needs { std.sy
     }
 }
 
-fn scrub_stale_outputs(config: CliConfig, records: Vec<ArtifactRecord>, prior_static: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn scrub_stale_outputs(config: CliConfig, records: Vec<boris.core.ArtifactRecord>, prior_static: Map<str, str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: str = std.path.normalize(config.html_dir)
     if !std.sys.Fs.exists(out)? { return }
     let live = Set.new<str>()
@@ -145,7 +145,7 @@ fn scrub_stale_outputs(config: CliConfig, records: Vec<ArtifactRecord>, prior_st
         let stale_asset = path_has_dot_assets_segment(rel) && !rel.ends_with(".html")
         if prior_static.lookup(rel) is .Some(digest) {
             let bytes = try { std.sys.Fs.read(std.path.join(out, rel))? } catch { std.sys.IoError { .. } => continue }
-            if sha256_hex(bytes.view_of()) != digest { continue }
+            if boris.core.sha256_hex(bytes.view_of()) != digest { continue }
         } else if !stale_page && !stale_asset { continue }
         let _ = try std.sys.Fs.remove(std.path.join(out, rel))
         remove_empty_parents(out, rel, path_has_dot_assets_segment(rel))

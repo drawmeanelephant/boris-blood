@@ -32,7 +32,7 @@ fn validate_export_path(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Std
         let absolute = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(cwd, path)) }
         let rel = std.path.relative(cwd, absolute)
         let problem = if rel == ".." || rel.starts_with("../") { "WorkspaceEscape" }
-            else if rel.is_empty() || rel == "." || watch_overlap(lower_str(root), lower_str(rel)) { "TargetOutputCollision" }
+            else if rel.is_empty() || rel == "." || watch_overlap(boris.core.lower_str(root), boris.core.lower_str(rel)) { "TargetOutputCollision" }
             else if target_path_linked(path) || (kind == "llms" && path == out && target_path_linked(config.out_dir)) { "TargetOutputSymlink" }
             else { "" }
         if !problem.is_empty() {
@@ -255,7 +255,7 @@ fn add_context_chunks(mut parts: ContextParts, page: boris.core.Page, body: str,
 }
 
 fn context_record(path: str, doc: str) -> str {
-    "    {\"path\":${boris.core.watch_quote(path)},\"sha256\":\"${sha256_hex(doc)}\"}"
+    "    {\"path\":${boris.core.watch_quote(path)},\"sha256\":\"${boris.core.sha256_hex(doc)}\"}"
 }
 
 fn context_manifest(config: CliConfig, total: u64, selected: u64, relations: u64, selected_relations: u64,
@@ -348,7 +348,7 @@ fn run_context(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { s
                 return 3
             }
         }
-        let hash = sha256_hex(source)
+        let hash = boris.core.sha256_hex(source)
         files.push(ContextFile { path: "pages/${page.id}.md", doc: context_page(page, source, hash, 0, 0) })
         if config.split_size > 0 && !add_context_chunks(mut parts, page, source[page.body_offset..source.len()], hash, config.split_size) {
             std.sys.Stdio.eprintln("error: export projection failed: OversizedBlock")

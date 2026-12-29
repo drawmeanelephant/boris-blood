@@ -10,7 +10,7 @@ fn valid_sitemap_path(path: str) -> bool {
     for cp in path.chars() {
         if cp < 32 || cp == 127 { return false }
     }
-    let key = lower_str(path)
+    let key = boris.core.lower_str(path)
     !watch_overlap(key, ".boris-cache") && !watch_overlap(key, "_boris/search")
 }
 
@@ -44,7 +44,7 @@ fn run_rss(config: CliConfig, compiled: boris.core.Compiled) -> u8 needs { std.s
 }
 
 fn deployment_url(raw: str) -> Option<str> {
-    if raw.len() > 2048 || decode_escapes(raw, true).is_none() { return .None }
+    if raw.len() > 2048 || boris.core.decode_escapes(raw, true).is_none() { return .None }
     let base = boris.core.normalize_url(raw)?
     let authority = base.split("/")[2]
     let parts = authority.split(":")

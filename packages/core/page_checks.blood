@@ -1,0 +1,322 @@
+/// The rendered-html publication check: duplicate ids, broken links and
+/// markup that cannot be inspected on committed pages.
+namespace boris.core
+
+struct PageId {
+    value: str
+    offset: u64
+    line: u64
+    col: u64
+    owner: str
+}
+
+struct PageReference {
+    target: str
+    attribute: str
+    offset: u64
+    line: u64
+    col: u64
+    owner: str
+}
+
+pub struct ScannedPage {
+    pub route: str
+    /// False when the markup is unterminated somewhere, so nothing else about
+    /// the page is known.
+    pub valid: bool
+    root: Option<(u64, u64)>
+    ids: Vec<PageId>
+    references: Vec<PageReference>
+}
+
+struct Malformed {
+    kind: str
+    offset: u64
+}
+
+pub fn ScannedPage.has_id(page: ScannedPage, wanted: str) -> bool {
+    for id in page.ids.view_of() {
+        if id.value == wanted { return true }
+    }
+    false
+}
+
+/// Names the structure that swallows the rest of the page from `start`.
+fn malformed_tag(html: [u8], start: u64) -> Malformed {
+    if start + 4 <= html.len() && html[start + 1] == 33 && html[start + 2] == 45 && html[start + 3] == 45 {
+        return Malformed { kind: "unterminated_comment", offset: start }
+    }
+    let quote: u8 = 0
+    let quote_start: u64 = 0
+    for at in start..html.len() {
+        let b: u8 = html[at]
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == 34 || b == 39 {
+            quote = b
+            quote_start = at
+        }
+    }
+    if quote != 0 { return Malformed { kind: "unterminated_quoted_attribute", offset: quote_start } }
+    Malformed { kind: "unterminated_tag", offset: start }
+}
+
+fn find_malformed(html: [u8]) -> Option<Malformed> {
+    let at: u64 = next_open_angle(html, 0)
+    while at < html.len() {
+        let next: u64 = at + 1
+        match scan_tag(html, at) {
+            .NotATag => {},
+            .Malformed => return .Some(malformed_tag(html, at)),
+            .Tag(tag) => {
+                next = tag.end
+                if !tag.closing && !tag.self_closing && is_raw_text_element(tag.name) {
+                    match raw_text_end(html, tag.end, tag.name) {
+                        .Some(end) => { next = end }
+                        .None => return .Some(Malformed { kind: "unterminated_raw_text", offset: at }),
+                    }
+                }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    .None
+}
+
+/// Content range of the page's only marked `<main>`. Anything outside it
+/// belongs to the theme; without one, ownership is unknown.
+fn content_range(html: [u8]) -> Option<(u64, u64)> {
+    let found: Option<(u64, u64)> = .None
+    let count: u64 = 0
+    let at: u64 = next_open_angle(html, 0)
+    while at < html.len() {
+        let next: u64 = at + 1
+        if scan_tag(html, at) is .Tag(tag) {
+            next = tag.end
+            if !tag.closing && !tag.self_closing {
+                if tag.name == "main" && has_attribute(tag_attributes(html, at, tag), "data-boris-search-root") {
+                    count += 1
+                    found = element_content(html, at, "main")
+                } else if is_raw_text_element(tag.name) {
+                    next = raw_text_end(html, tag.end, tag.name) ?? html.len()
+                }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    if count == 1 { found } else { .None }
+}
+
+fn owner_at(content: Option<(u64, u64)>, offset: u64) -> str {
+    match content {
+        .Some((start, end)) => if offset >= start && offset < end { "content" } else { "theme" },
+        .None => "unknown",
+    }
+}
+
+fn scan_page(route: str, html: [u8]) -> ScannedPage {
+    let content: Option<(u64, u64)> = content_range(html)
+    let page = ScannedPage { route: route.clone(), valid: true, root: content, ids: [], references: [] }
+    let cursor: SourceCursor = SourceCursor.new()
+    let at: u64 = next_open_angle(html, 0)
+    while at < html.len() {
+        let next: u64 = at + 1
+        if scan_tag(html, at) is .Tag(tag) {
+            next = tag.end
+            if !tag.closing && !tag.self_closing && is_raw_text_element(tag.name) {
+                next = raw_text_end(html, tag.end, tag.name) ?? html.len()
+            } else if !tag.closing && tag.name != "!comment" {
+                for attribute in tag_attributes(html, at, tag).view_of() {
+                    let value: str = attribute.value.clone() ?? ""
+                    let is_reference: bool = attribute.name == "href" || attribute.name == "src"
+                    if attribute.value.is_none() || !(is_reference || attribute.name == "id") { continue }
+                    cursor.advance(html, at)
+                    let owner: str = owner_at(content, at)
+                    if is_reference {
+                        page.references.push(PageReference {
+                            target: value,
+                            attribute: std.text.from_utf8_lossy(html[attribute.name_start..attribute.name_start + attribute.name.len()]),
+                            offset: at, line: cursor.line, col: cursor.col, owner: owner,
+                        })
+                    } else if !decoded_attribute(value).is_empty() {
+                        page.ids.push(PageId {
+                            value: decoded_attribute(value), offset: at, line: cursor.line, col: cursor.col, owner: owner,
+                        })
+                    }
+                }
+            }
+        }
+        at = next_open_angle(html, next)
+    }
+    page.ids.sort_by(|a: PageId, b: PageId| -> Ordering {
+        let by_value: Ordering = cmp_str(a.value, b.value)
+        if !(by_value is .Equal) { return by_value }
+        if a.line != b.line { return a.line.cmp(b.line) }
+        a.col.cmp(b.col)
+    })
+    page
+}
+
+fn fixability_for(owner: str) -> str {
+    if owner == "content" { return "source_edit" }
+    if owner == "theme" { return "layout_edit" }
+    "not_actionable"
+}
+
+fn html_page_finding(
+    code: str, page: str, owner: str, line: u64, col: u64,
+    observed: str, expected: str, move related: Vec<str>, remediation: str,
+) -> ProofFinding {
+    let severity: str = if code == "HTML_DUPLICATE_ID" { "warning" } else { "error" }
+    make_finding(code, "rendered_html", severity, owner, "page", page[0..page.len() - 5].clone(),
+        .Some(Loc { path: page.clone(), line: line, col: col }),
+        observed, expected, related, remediation, fixability_for(owner))
+}
+
+fn duplicate_id_findings(page: ScannedPage) -> Vec<ProofFinding> {
+    let findings: Vec<ProofFinding> = []
+    let start: u64 = 0
+    while start < page.ids.len() {
+        let end: u64 = start + 1
+        while end < page.ids.len() && page.ids[end].value == page.ids[start].value { end += 1 }
+        if end - start > 1 {
+            let owner: str = page.ids[start].owner.clone()
+            let related: Vec<str> = []
+            for index in start..end {
+                if page.ids[index].owner != owner { owner = "unknown" }
+                related.push("${page.route}:${page.ids[index].line}:${page.ids[index].col}")
+            }
+            related.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+            findings.push(html_page_finding("HTML_DUPLICATE_ID", page.route, owner, page.ids[start].line, page.ids[start].col,
+                "id=\"${page.ids[start].value}\" occurs ${end - start} times",
+                "one rendered element for each non-empty id", related,
+                "Give each rendered element a unique id; do not rely on an ambiguous fragment."))
+        }
+        start = end
+    }
+    findings
+}
+
+struct ReferenceProblem {
+    code: str
+    expected: str
+    remediation: str
+}
+
+fn malformed_url(part: str) -> Option<ReferenceProblem> {
+    .Some(ReferenceProblem {
+        code: "HTML_URL_MALFORMED", expected: "valid percent escapes in the rendered ${part}",
+        remediation: "Replace the malformed rendered URL with a valid local reference.",
+    })
+}
+
+fn reference_problem(
+    route: str, reference: PageReference, outputs: Set<str>, pages: Vec<ScannedPage>, page_index: Map<str, u64>,
+) -> Option<ReferenceProblem> {
+    let target: str = decoded_attribute(reference.target)
+    if is_external_url(target) { return .None }
+    let path: str = before_byte(before_byte(target, 35), 63)
+    if path.ends_with(".md") || path.ends_with(".mdx") { return .None }
+    if decode_escapes(target, true).is_none() { return malformed_url("URL") }
+    let resolved: str = match resolve_route(route, target, true) {
+        .Path(value) => value,
+        .MalformedEscape => return malformed_url("URL"),
+        .Escapes => return .Some(ReferenceProblem {
+            code: "HTML_LOCAL_ROUTE_ESCAPE", expected: "a rendered route contained by the publication root",
+            remediation: "Keep the rendered reference within the publication root.",
+        }),
+    }
+    if !outputs.contains(resolved) {
+        return .Some(ReferenceProblem {
+            code: "HTML_LOCAL_ROUTE_MISSING", expected: "a route in the intended publication manifest",
+            remediation: "Point the rendered reference at an intended publication route.",
+        })
+    }
+    let raw: str = url_fragment(target)?
+    if raw.is_empty() || !resolved.ends_with(".html") { return .None }
+    let fragment: str = match decode_url_fragment(raw) {
+        .Some(value) => value,
+        .None => return malformed_url("fragment"),
+    }
+    let index: u64 = page_index.lookup(resolved)?
+    if !pages[index].valid || pages[index].has_id(fragment) { return .None }
+    .Some(ReferenceProblem {
+        code: "HTML_FRAGMENT_MISSING", expected: "a fragment matching a rendered id on the target page",
+        remediation: "Point the rendered reference at an id present on the target page.",
+    })
+}
+
+fn compare_findings(a: ProofFinding, b: ProofFinding) -> Ordering {
+    if a.severity != b.severity { return if a.severity == "error" { .Less } else { .Greater } }
+    let by_page: Ordering = cmp_str(a.subject_id, b.subject_id)
+    if !(by_page is .Equal) { return by_page }
+    if a.output_location is .Some(left) {
+        if b.output_location is .Some(right) {
+            if left.line != right.line { return left.line.cmp(right.line) }
+            if left.col != right.col { return left.col.cmp(right.col) }
+        }
+    }
+    let by_code: Ordering = cmp_str(a.code, b.code)
+    if !(by_code is .Equal) { return by_code }
+    cmp_str(a.observed, b.observed)
+}
+
+pub struct PageChecks {
+    pub pages: Vec<ScannedPage>
+    pub findings: Vec<ProofFinding>
+}
+
+pub struct AuditPage {
+    pub route: str
+    pub html: str
+    pub cached: Option<ScannedPage> = .None
+}
+
+pub fn audit_pages(pages: Vec<AuditPage>, records: Vec<ArtifactRecord>) -> PageChecks {
+    let outputs: Set<str> = Set.new<str>()
+    for record in records.view_of() { outputs.insert(record.path.clone()) }
+    let scanned: Vec<ScannedPage> = []
+    let page_index: Map<str, u64> = Map.new<str, u64>()
+    let findings: Vec<ProofFinding> = []
+    for page in pages.view_of() {
+        let html: [u8] = page.html
+        page_index.insert(page.route.clone(), scanned.len())
+        if page.cached is .Some(entry) {
+            for finding in duplicate_id_findings(entry).view_of() { findings.push(finding.clone()) }
+            scanned.push(entry.clone())
+            continue
+        }
+        let i = scanned.len()
+        if i > 0 && pages[i - 1].cached.is_none() && scanned[i - 1].valid && pages[i - 1].html == page.html {
+            let scan = scanned[i - 1].clone()
+            scan.route = page.route.clone()
+            for finding in duplicate_id_findings(scan).view_of() { findings.push(finding.clone()) }
+            scanned.push(scan)
+            continue
+        }
+        match find_malformed(html) {
+            .Some(malformed) => {
+                let (line, col) = line_col_of(html, malformed.offset)
+                findings.push(html_page_finding("HTML_MALFORMED", page.route, "unknown", line, col,
+                    "${malformed.kind} at byte offset ${malformed.offset}", "bounded rendered HTML structures", [],
+                    "Correct the rendered source or layout structure, then regenerate."))
+                scanned.push(ScannedPage { route: page.route.clone(), valid: false, root: .None, ids: [], references: [] })
+            }
+            .None => {
+                let scan: ScannedPage = scan_page(page.route, html)
+                for finding in duplicate_id_findings(scan).view_of() { findings.push(finding.clone()) }
+                scanned.push(scan)
+            }
+        }
+    }
+    for page in scanned.view_of() {
+        for reference in page.references.view_of() {
+            if reference_problem(page.route, reference, outputs, scanned, page_index) is .Some(problem) {
+                findings.push(html_page_finding(problem.code, page.route, reference.owner, reference.line, reference.col,
+                    "${reference.attribute}=\"${reference.target}\"", problem.expected, [], problem.remediation))
+            }
+        }
+    }
+    findings.sort_by(|a: ProofFinding, b: ProofFinding| -> Ordering { compare_findings(a, b) })
+    PageChecks { pages: scanned, findings: findings }
+}

@@ -79,7 +79,7 @@ fn asset_root_state(content_root: str, asset_root: str) -> Option<std.sys.FileKi
 
 fn unsafe_svg_diagnostic(content_root: str, page_source: str, asset: ContentAsset, description: str) -> boris.core.Diagnostic needs { std.sys.Fs } fails { std.sys.IoError } {
     let source: Vec<u8> = std.sys.Fs.read(std.path.join(content_root, page_source))?
-    let mentioned: bool = find_sub(source, 0, asset.within_tree).is_some()
+    let mentioned: bool = boris.core.find_sub(source, 0, asset.within_tree).is_some()
     let note: str = if mentioned { "" } else { " (file not referenced by any page)" }
     asset_diagnostic(asset.source_rel, 1, 1,
         "content-local SVG contains active content: ${description}${note}", UNSAFE_SVG_HINT)
@@ -114,7 +114,7 @@ pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -
                 output_rel: "${page.id}.assets/${within}",
                 bytes: std.sys.Fs.read(std.path.join(content_root, source_rel))?,
             }
-            if within.len() > 4 && lower_str(within).ends_with(".svg") {
+            if within.len() > 4 && boris.core.lower_str(within).ends_with(".svg") {
                 match svg_violation(asset.bytes) {
                     .Some(description) => return .UnsafeSvg(
                         unsafe_svg_diagnostic(content_root, page.source_path, asset, description)?),
@@ -128,8 +128,8 @@ pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -
 }
 
 fn paths_overlap(left: str, right: str) -> bool {
-    let a: str = lower_str(left)
-    let b: str = lower_str(right)
+    let a: str = boris.core.lower_str(left)
+    let b: str = boris.core.lower_str(right)
     a == b || a.starts_with("${b}/") || b.starts_with("${a}/")
 }
 

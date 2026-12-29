@@ -1,0 +1,56 @@
+namespace boris.core
+
+struct PayloadDigests {
+    index: u64
+    expected: str
+    actual: str
+}
+
+/// Only published payloads enter the inventory. IR and proof reports are
+/// separate outputs, and an HTML file inside an asset tree is still an asset.
+fn emit_evidence(mut artifacts: Vec<EmbedArtifact>) {
+    let records: Vec<ArtifactRecord> = []
+    let pages: Vec<AuditPage> = []
+    let findings: Vec<ProofFinding> = []
+    // Reuse both independently computed digests only for byte-identical
+    // payloads in this build. Path, kind and dimensions remain per artifact.
+    let previous: Map<u64, PayloadDigests> = Map.new()
+    for i in 0..artifacts.len() {
+        let artifact = artifacts[i]
+        let path = artifact.path
+        let kind: PayloadKind = if is_content_asset(path) { .ContentAsset }
+            else if is_assets_path(path) { .ThemeAsset }
+            else if path.ends_with(".html") { .HtmlPage(.None) }
+            else { continue }
+        let bytes = artifact.bytes.view_of()
+        let cached = previous.lookup(bytes.len())
+        let digests = match cached {
+            .Some(pair) if std.bytes.common_prefix_len(artifacts[pair.index].bytes.view_of(), bytes) == bytes.len() => pair,
+            _ => {
+                let pair = PayloadDigests { index: i, expected: sha256_hex(bytes), actual: sha256_hex(bytes) }
+                previous.insert(bytes.len(), pair.clone())
+                pair
+            },
+        }
+        let record = payload_record_with_digest(path, bytes, kind, digests.expected)
+        verify_digest(record, bytes.len(), digests.actual, mut findings)
+        if kind is .HtmlPage(_) {
+            pages.push(AuditPage { route: path.clone(), html: std.text.from_utf8_lossy(artifact.bytes.view_of()) })
+        }
+        records.push(record)
+    }
+    records.sort_by(|a: ArtifactRecord, b: ArtifactRecord| -> Ordering { cmp_str(a.path, b.path) })
+    let inventory = artifacts_json("default", records)
+    let integrity_count = findings.len()
+    let audit = audit_pages(pages, records)
+    let html_valid = true
+    for page in audit.pages.view_of() { if !page.valid { html_valid = false } }
+    for finding in audit.findings.view_of() { findings.push(finding.clone()) }
+    let evidence = render_evidence("default", records, inventory, mut findings, AuditSummary {
+        integrity_count, html_eligible: pages.len(), html_valid, search_offset: findings.len(),
+    })
+    artifacts.push(json_artifact("_boris/proof/artifacts.json", inventory))
+    artifacts.push(json_artifact("_boris/proof/checks.json", evidence.checks))
+    artifacts.push(json_artifact("_boris/proof/claims.json", evidence.claims))
+    artifacts.push(json_artifact("_boris/proof/touches.json", evidence.touches))
+}

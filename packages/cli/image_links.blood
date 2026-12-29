@@ -203,7 +203,7 @@ fn is_allowed_data_url(destination: str) -> bool {
     let end: u64 = 5
     while end < bytes.len() && bytes[end] != 59 && bytes[end] != 44 { end += 1 }
     if end == bytes.len() { return false }
-    let media: str = lower_str(destination[5..end])
+    let media: str = boris.core.lower_str(destination[5..end])
     media == "image/png" || media == "image/jpeg" || media == "image/gif" || media == "image/webp" ||
         media == "image/avif"
 }

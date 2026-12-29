@@ -35,13 +35,6 @@ pub fn LinkAudit.new(outputs: Vec<str>) -> LinkAudit {
     LinkAudit { outputs: set, ids: Map.new<str, Set<str>>(), fragments: [], findings: [] }
 }
 
-fn decoded_attribute(value: str) -> str {
-    if !value.contains("&") { return value.clone() }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    append_decoded(mut out, value)
-    finish(mut out)
-}
-
 /// What relative links on a page resolve against.
 enum LinkBase {
     Page
@@ -59,16 +52,16 @@ fn LinkAudit.defer_fragment(
     mut audit: LinkAudit, source: str, target: str, resolved: str, fragment: str, line: u64, attribute: str,
 ) {
     if fragment.is_empty() || !resolved.ends_with(".html") { return }
-    let plain: str = decoded_attribute(fragment)
+    let plain: str = boris.core.decoded_attribute(fragment)
     audit.fragments.push(PendingFragment {
         source: source.clone(), target: target.clone(), resolved: resolved.clone(),
-        fragment: decode_url_fragment(plain) ?? plain.clone(), line: line, attribute: attribute.clone(),
+        fragment: boris.core.decode_url_fragment(plain) ?? plain.clone(), line: line, attribute: attribute.clone(),
     })
 }
 
 fn LinkAudit.set_base(mut audit: LinkAudit, source: str, target: str, line: u64) -> LinkBase {
-    if !target.is_empty() && is_external_url(target) { return .External }
-    match resolve_route(source, target, false) {
+    if !target.is_empty() && boris.core.is_external_url(target) { return .External }
+    match boris.core.resolve_route(source, target, false) {
         .Path(path) => .Local(path),
         .Escapes => {
             audit.add_finding("EROUTEESCAPE", source, target, line, "href")
@@ -83,18 +76,18 @@ fn LinkAudit.check_link(mut audit: LinkAudit, source: str, base: LinkBase, targe
     let resolve_from: str = source.clone()
     if base is .Local(path) {
         resolve_from = path.clone()
-        if !same_document && is_external_url(target) { return }
+        if !same_document && boris.core.is_external_url(target) { return }
     } else {
         if same_document {
-            audit.defer_fragment(source, target, source, url_fragment(target) ?? "", line, attribute)
+            audit.defer_fragment(source, target, source, boris.core.url_fragment(target) ?? "", line, attribute)
             return
         }
-        if is_external_url(target) { return }
+        if boris.core.is_external_url(target) { return }
     }
-    match resolve_route(resolve_from, target, false) {
+    match boris.core.resolve_route(resolve_from, target, false) {
         .Path(resolved) => {
             if audit.outputs.contains(resolved) {
-                audit.defer_fragment(source, target, resolved, url_fragment(target) ?? "", line, attribute)
+                audit.defer_fragment(source, target, resolved, boris.core.url_fragment(target) ?? "", line, attribute)
             } else if !audit.allow_markdown_links || !(resolved.ends_with(".md") || resolved.ends_with(".mdx")) {
                 audit.add_finding("EROUTEMISSING", source, target, line, attribute)
             }
@@ -110,21 +103,21 @@ pub fn LinkAudit.add_page(mut audit: LinkAudit, route: str, html: str) {
     let base: LinkBase = .Page
     let base_seen: bool = false
     let raw_text_depth: u64 = 0
-    let cursor: SourceCursor = SourceCursor.new()
-    let at: u64 = next_open_angle(bytes, 0)
+    let cursor: boris.core.SourceCursor = boris.core.SourceCursor.new()
+    let at: u64 = boris.core.next_open_angle(bytes, 0)
     while at < bytes.len() {
         let next: u64 = at + 1
-        if scan_tag(bytes, at) is .Tag(tag) {
+        if boris.core.scan_tag(bytes, at) is .Tag(tag) {
             next = tag.end
-            if is_raw_text_element(tag.name) {
+            if boris.core.is_raw_text_element(tag.name) {
                 if !tag.closing {
                     if !tag.self_closing { raw_text_depth += 1 }
                 } else if raw_text_depth > 0 {
                     raw_text_depth -= 1
                 }
             } else if raw_text_depth == 0 && !tag.closing && tag.name != "!comment" && !(base is .External) {
-                let attributes: Vec<HtmlAttribute> = tag_attributes(bytes, at, tag)
-                let href: Option<str> = attribute_value(attributes, "href")
+                let attributes: Vec<boris.core.HtmlAttribute> = boris.core.tag_attributes(bytes, at, tag)
+                let href: Option<str> = boris.core.attribute_value(attributes, "href")
                 cursor.advance(bytes, at)
                 if tag.name == "base" {
                     if !base_seen {
@@ -137,17 +130,17 @@ pub fn LinkAudit.add_page(mut audit: LinkAudit, route: str, html: str) {
                     for attribute in attributes.view_of() {
                         if attribute.name != "id" { continue }
                         if attribute.value is .Some(id) {
-                            if !id.is_empty() { ids.insert(decoded_attribute(id)) }
+                            if !id.is_empty() { ids.insert(boris.core.decoded_attribute(id)) }
                         }
                     }
                     if href is .Some(target) { audit.check_link(route, base, target, cursor.line, "href") }
-                    if attribute_value(attributes, "src") is .Some(target) {
+                    if boris.core.attribute_value(attributes, "src") is .Some(target) {
                         audit.check_link(route, base, target, cursor.line, "src")
                     }
                 }
             }
         }
-        at = next_open_angle(bytes, next)
+        at = boris.core.next_open_angle(bytes, next)
     }
     audit.ids.insert(route.clone(), ids)
 }

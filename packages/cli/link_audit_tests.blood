@@ -1,11 +1,11 @@
 namespace boris
 
 test "routes resolve the way a static host serves them" {
-    assert resolve_route("a/b.html", "../c.html?q#f", false) is .Path("c.html")
-    assert resolve_route("a/b.html", "sub/", false) is .Path("a/sub/index.html")
-    assert resolve_route("a/b.html", "#here", false) is .Path("a/b.html")
-    assert resolve_route("b.html", "%252e%252e/x.html", false) is .Escapes
-    assert resolve_route("b.html", "x%zz.html", true) is .MalformedEscape
+    assert boris.core.resolve_route("a/b.html", "../c.html?q#f", false) is .Path("c.html")
+    assert boris.core.resolve_route("a/b.html", "sub/", false) is .Path("a/sub/index.html")
+    assert boris.core.resolve_route("a/b.html", "#here", false) is .Path("a/b.html")
+    assert boris.core.resolve_route("b.html", "%252e%252e/x.html", false) is .Escapes
+    assert boris.core.resolve_route("b.html", "x%zz.html", true) is .MalformedEscape
 }
 
 test "the link audit fails missing routes and only warns on fragments" {

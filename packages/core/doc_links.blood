@@ -1,25 +1,13 @@
 /// Documentation links: inline Markdown links to another page's source file
 /// (`[Guide](../guide.md#part)`) become links to that page's output.
-namespace boris
+namespace boris.core
 
 const MAX_LINK_SEGMENT_BYTES: u64 = 256
 
-pub fn page_ids_by_source(pages: Vec<boris.core.Page>) -> Map<str, str> {
+pub fn page_ids_by_source(pages: Vec<Page>) -> Map<str, str> {
     let ids: Map<str, str> = Map.new<str, str>()
     for page in pages.view_of() { ids.insert(page.source_path.clone(), page.id.clone()) }
     ids
-}
-
-fn has_scheme(path: [u8]) -> bool {
-    let at: u64 = 0
-    while at < path.len() {
-        let b: u8 = path[at]
-        let letter: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
-        if b == 58 { return at > 0 }
-        if !letter && (at == 0 || !((b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46)) { return false }
-        at += 1
-    }
-    false
 }
 
 /// Percent-encoded separators or dot segments could escape the content root
@@ -49,13 +37,6 @@ fn hides_traversal(segment: str) -> bool {
 }
 
 /// Digit value, or 255 for a byte that is not a hex digit.
-fn hex_value(b: u8) -> u8 {
-    if b >= 48 && b <= 57 { return b - 48 }
-    if b >= 97 && b <= 102 { return b - 87 }
-    if b >= 65 && b <= 70 { return b - 55 }
-    255
-}
-
 fn has_unsafe_path_byte(path: [u8]) -> bool {
     for b in path {
         if b == 92 || b == 9 || b == 10 || b == 13 || b == 32 { return true }
@@ -71,8 +52,8 @@ fn resolve_source_link(source_path: str, path: str) -> Option<str> {
     let relative: str = path.clone()
     if path.starts_with("/") {
         relative = path[1..path.len()].clone()
-    } else if find_last_slash(source_path) is .Some(slash) {
-        parts = source_path[0..slash].clone().split("/")
+    } else if source_path.contains("/") {
+        parts = output_dir(source_path).split("/")
     }
     for segment in relative.split("/") {
         if segment.is_empty() || hides_traversal(segment) { return .None }
@@ -93,7 +74,7 @@ pub struct DocLinks {
     targets: Vec<str> = []
 }
 
-fn doc_link_href(destination: str, page: boris.core.Page, ids: Map<str, str>, mut links: DocLinks) -> Option<str> {
+fn doc_link_href(destination: str, page: Page, ids: Map<str, str>, mut links: DocLinks) -> Option<str> {
     let bytes: [u8] = destination
     let path_end: u64 = 0
     while path_end < bytes.len() && bytes[path_end] != 63 && bytes[path_end] != 35 { path_end += 1 }
@@ -107,13 +88,13 @@ fn doc_link_href(destination: str, page: boris.core.Page, ids: Map<str, str>, mu
     }
     links.targets.push(id.clone())
     links.material.push_byte(1)
-    cache_field(mut links.material, html_route(id))
-    let href: str = boris.core.relative_href(html_route(page.id), html_route(id))
+    cache_field(mut links.material, html_output_path(id))
+    let href: str = relative_href(html_output_path(page.id), html_output_path(id))
     .Some("${href}${destination[path_end..destination.len()]}")
 }
 
-fn is_page_text(expanded: boris.core.ExpansionResult, start: u64, end: u64) -> bool {
-    match expanded.locate(boris.core.ByteSpan { start: start, end: end }) {
+fn is_page_text(expanded: ExpansionResult, start: u64, end: u64) -> bool {
+    match expanded.locate(ByteSpan { start: start, end: end }) {
         .Some(located) => located.occurrence == 0,
         .None => false,
     }
@@ -130,13 +111,13 @@ fn label_end_of(body: [u8], start: u64, destination: u64) -> Option<u64> {
 }
 
 fn plan_doc_link(
-    expanded: boris.core.ExpansionResult,
-    page: boris.core.Page,
+    expanded: ExpansionResult,
+    page: Page,
     ids: Map<str, str>,
-    link: boris.core.ByteSpan,
-    destination: boris.core.ByteSpan,
+    link: ByteSpan,
+    destination: ByteSpan,
     mut links: DocLinks,
-) -> Option<boris.core.TextEdit> {
+) -> Option<TextEdit> {
     let bytes: [u8] = expanded.text
     let in_angles: bool = bytes[destination.start - 1] == 60
     let label_end: u64 = label_end_of(bytes, link.start, destination.start)?
@@ -144,32 +125,32 @@ fn plan_doc_link(
     if !is_page_text(expanded, link.start, link.start + 1) || !is_page_text(expanded, label_end, target_end) ||
         !is_page_text(expanded, link.end - 1, link.end) { return .None }
     let label: str = expanded.text[link.start + 1..label_end].clone()
-    if label.contains("\n") || label.contains("\r") || boris.core.has_wiki_token(label) { return .None }
+    if label.contains("\n") || label.contains("\r") || has_wiki_token(label) { return .None }
     let href: str = doc_link_href(expanded.text[destination.start..destination.end].clone(), page, ids, mut links)?
-    let replacement: str = boris.core.format_destination(href, in_angles)?
-    .Some(boris.core.TextEdit { span: destination, replacement: replacement })
+    let replacement: str = format_destination(href, in_angles)?
+    .Some(TextEdit { span: destination, replacement: replacement })
 }
 
 /// Links are found the way the renderer will see them: inside each component
 /// segment, after footnotes have moved. Only text written in the page itself
 /// is edited, so an include keeps its own relative links.
 pub fn rewrite_doc_links(
-    expanded: boris.core.ExpansionResult,
-    page: boris.core.Page,
+    expanded: ExpansionResult,
+    page: Page,
     ids: Map<str, str>,
     mut links: DocLinks,
-) -> boris.core.ExpansionResult {
+) -> ExpansionResult {
     if !expanded.text.contains("](") || !expanded.text.contains(".md") { return expanded.clone() }
-    let edits: Vec<boris.core.TextEdit> = []
-    let scan: boris.core.ComponentScan = boris.core.scan_components(expanded.text, page.source_path, 0)
-    for segment in boris.core.segment_texts(expanded.text, scan.segments).view_of() {
+    let edits: Vec<TextEdit> = []
+    let scan: ComponentScan = scan_components(expanded.text, page.source_path, 0)
+    for segment in segment_texts(expanded.text, scan.segments).view_of() {
         for link in boris.markdown.inline_links(segment.text).view_of() {
-            let whole: boris.core.ByteSpan = match segment.body_span(
-                boris.core.ByteSpan { start: link.span.start, end: link.span.end }) {
+            let whole: ByteSpan = match segment.body_span(
+                ByteSpan { start: link.span.start, end: link.span.end }) {
                 .Some(value) => value,
                 .None => continue,
             }
-            let destination: boris.core.ByteSpan = boris.core.ByteSpan {
+            let destination: ByteSpan = ByteSpan {
                 start: whole.start + link.destination.start - link.span.start,
                 end: whole.start + link.destination.end - link.span.start,
             }
@@ -178,4 +159,18 @@ pub fn rewrite_doc_links(
     }
     edits.sort_by(|a, b| a.span.start.cmp(b.span.start))
     expanded.with_edits(edits)
+}
+
+/// Zig cache.zig frames variable-length fields with little-endian u64 sizes.
+fn cache_field(mut buf: std.bytes.Bytes, data: [u8]) {
+    cache_size(mut buf, data.len())
+    buf.push_bytes(data)
+}
+
+fn cache_size(mut buf: std.bytes.Bytes, length: u64) {
+    let size = length
+    for _ in 0..8 {
+        buf.push_byte((size % 256).to_u8())
+        size = size / 256
+    }
 }
