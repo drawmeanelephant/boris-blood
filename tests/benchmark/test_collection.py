@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -31,7 +32,7 @@ class CollectionTests(unittest.TestCase):
             args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary,
                 archive=root / 'archive', leaf='content/leaf.md', shared='content/includes/shared.md',
                 leaf_bytes=leaf, shared_bytes=shared, candidate_sha='candidate', oracle_revision='oracle',
-                blood_toolchain='test', zig_toolchain='test', host_details='synthetic')
+                blood_toolchain='test', zig_toolchain='test', host_details='synthetic', proof_path='dist/includes')
             expected = root / 'expected.json'
             expected.write_text('{}')
             args.expected_input_manifest = expected
@@ -48,6 +49,40 @@ class CollectionTests(unittest.TestCase):
             gate = benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'wrong')['verdict'], 'fail')
+            metadata_path = args.archive / 'metadata.json'
+            metadata = json.loads(metadata_path.read_text())
+            metadata['build_records'] = True
+            metadata['build_record_sha256'] = {}
+            for engine, revision in (('zig', 'oracle'), ('blood', 'candidate')):
+                build = args.archive / 'builds' / engine
+                build.mkdir(parents=True)
+                (build / 'source.tar').write_bytes(b'synthetic source')
+                (build / 'artifact').write_bytes(binary.read_bytes())
+                for name in ('stdout', 'stderr'):
+                    (build / name).write_text('')
+                (build / 'exit-code').write_text('0\n')
+                record = {'mode': 'rehearsal', 'source_revision': revision, 'exit_code': 0,
+                    'argv': ['compiler', '--release'],
+                    'source_tar_sha256': hashlib.sha256(b'synthetic source').hexdigest(),
+                    'artifact_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()}
+                record_path = build / 'build.json'
+                record_path.write_text(json.dumps(record))
+                metadata['build_record_sha256'][engine] = hashlib.sha256(record_path.read_bytes()).hexdigest()
+            metadata_path.write_text(json.dumps(metadata))
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'pending')
+            record_path.write_text(record_path.read_text() + ' ')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            record_path.write_text(record_path.read_text().rstrip())
+            proof = args.archive / 'cold/set-01/pair-01/zig/proof-bytes/shared.md'
+            proof_data = proof.read_bytes()
+            proof.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            proof.write_bytes(proof_data)
+            archived = args.archive / 'cold/set-01/pair-01/zig/output-bytes/leaf.md'
+            original = archived.read_bytes()
+            archived.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived.write_bytes(original)
             (args.archive / 'cold/set-01/pair-01/zig/measured/stdout').unlink()
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
 

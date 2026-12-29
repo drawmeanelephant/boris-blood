@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 
 from benchmark_budget import evaluate_attempts
+from benchmark_build import verify
+from benchmark_release import digest, manifest, trees_equal
 
 
 def read_json(path):
@@ -22,6 +24,14 @@ def validate_archive(path, metadata):
             raise ValueError('missing metadata: ' + field)
     if not metadata['fixture_manifest'] or set(metadata['edits']) != {'leaf', 'shared'} or set(metadata['binaries']) != {'zig', 'blood'}:
         raise ValueError('incomplete input metadata')
+    if metadata.get('build_records'):
+        for engine, revision in (('zig', metadata['oracle_revision']), ('blood', metadata['candidate_sha'])):
+            build_dir = path / 'builds' / engine
+            if digest(build_dir / 'build.json') != metadata['build_record_sha256'][engine]:
+                raise ValueError('build record changed')
+            record = verify(build_dir, revision, build_dir / 'artifact')
+            if record['artifact_sha256'] != metadata['binaries'][engine]['sha256']:
+                raise ValueError('measured executable does not match build')
     for scenario in ('cold', 'leaf', 'shared'):
         directory = path / scenario
         recorded = read_json(directory / 'verdict.json')
@@ -39,11 +49,11 @@ def validate_archive(path, metadata):
                 for engine in ('zig', 'blood'):
                     log = pair / engine
                     output[engine] = read_json(log / 'output-manifest.json')
-                    if not isinstance(output[engine], dict) or not output[engine]:
-                        raise ValueError('missing output manifest')
+                    if not isinstance(output[engine], dict) or not output[engine] or manifest(log / 'output-bytes') != output[engine]:
+                        raise ValueError('missing or changed output bytes')
                     if metadata.get('proof_path'):
                         proof[engine] = read_json(log / 'proof-manifest.json')
-                        if not proof[engine]: raise ValueError('missing proof')
+                        if not proof[engine] or manifest(log / 'proof-bytes') != proof[engine]: raise ValueError('missing or changed proof bytes')
                     for stage in (('measured',) if scenario == 'cold' else ('prime', 'measured', 'clean')):
                         process = read_json(log / stage / 'process.json')
                         if process['success'] is not True or process['exit_code'] != 0 or process['timed_out'] is not False:
@@ -55,11 +65,11 @@ def validate_archive(path, metadata):
                             if any(sample[k] != process[k] for k in ('wall_seconds', 'peak_rss_bytes')):
                                 raise ValueError('sample differs from process')
                     if scenario != 'cold':
-                        if read_json(log / 'clean-manifest.json') != output[engine]:
+                        if read_json(log / 'clean-manifest.json') != output[engine] or not trees_equal(log / 'clean-output-bytes', log / 'output-bytes'):
                             raise ValueError('clean output mismatch')
-                        if metadata.get('proof_path') and read_json(log / 'clean-proof-manifest.json') != proof[engine]:
+                        if metadata.get('proof_path') and (read_json(log / 'clean-proof-manifest.json') != proof[engine] or not trees_equal(log / 'clean-proof-bytes', log / 'proof-bytes')):
                             raise ValueError('clean proof mismatch')
-                if output['zig'] != output['blood'] or (metadata.get('proof_path') and proof['zig'] != proof['blood']):
+                if not trees_equal(pair / 'zig/output-bytes', pair / 'blood/output-bytes') or (metadata.get('proof_path') and not trees_equal(pair / 'zig/proof-bytes', pair / 'blood/proof-bytes')):
                     raise ValueError('engine output mismatch')
         if evaluate_attempts(attempts, recorded.get('retry_reason')) != recorded:
             raise ValueError('recorded verdict mismatch')

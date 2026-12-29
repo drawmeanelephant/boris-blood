@@ -22,13 +22,14 @@ python3 scripts/benchmark_gate.py --candidate-sha SHA --macos NEW_DIRECTORY
 The collector copies the fixture into private working directories. It performs
 one warm-up and ten alternating pairs for each scenario, initializes separate
 incremental state for each edit run, compares complete `dist` directory structures and bytes between engines, and
-compares edit output with a clean rebuild of each engine. File manifests are
-archived, but the underlying output bytes are not yet archived for independent
-re-verification.
+compares edit output with a clean rebuild of each engine. Output and optional
+proof trees, including clean rebuilds, are archived and rechecked byte for byte
+by the archive validator. This can use substantial storage.
 The archive contains process stdout/stderr, exit status, commands, timings,
 RSS, SHA-256 manifests, input/edit and executable digests, declared toolchains,
 and per-scenario statistics. It observes CPU, RAM and kernel where supported,
-but these observations do not verify host eligibility or isolation. An optional
+and screens for observable mismatches, but a matching screen does not verify
+host eligibility or isolation. An optional
 `--expected-input-manifest` requires the fixture to match a previously pinned
 JSON manifest; fixture and executable digests are checked again at the end. A failed or partial run is not a passing archive.
 The archive directory must not already exist. Cold refers to a clean output and
@@ -48,8 +49,9 @@ Without it, a noisy result remains inconclusive. Any exceeded median is a failur
 - Define and pin the oracle fixture export and deterministic 1,999-page fixture,
   checked-in corpus and validate the expected fixture inventory. The version 1
   generator described below still needs oracle validation.
-- Verify complete output **and proof** inventories, including proof outputs outside
-  `dist` where applicable, and retain the clean and comparison evidence.
+- Establish complete output **and proof** inventories, including any proof
+  outputs outside `dist`; a supplied proof path is compared and retained but is
+  not yet known to cover every required proof artifact.
 - Validate process-tree peak RSS and the absence of renderer subprocesses on both
   platforms. `/usr/bin/time` RSS here has not been established to cover the
   process tree, so it cannot establish compliance.
@@ -76,3 +78,38 @@ Optional `--candidate-repo` and `--oracle-repo` require clean Git worktrees at
 the supplied full commit SHAs before and after collection. This verifies
 checkout state, not that either binary was built from that checkout, nor its
 build flags or toolchain. These limitations keep qualification blocked.
+
+## Rehearsal build provenance
+
+The optional `benchmark_build.py` command exports a clean Git revision to a
+temporary directory and builds there, leaving the checkout untouched. It stores
+the source tar, source revision and tree, command and flags, selected environment,
+build tool digest, logs and binary. For example (the artifact location depends on
+the toolchain):
+
+```sh
+python3 scripts/benchmark_build.py --repo BLOOD_CHECKOUT --revision FULL_SHA \
+  --artifact ARTIFACT_PATH --archive BLOOD_BUILD_RECORD -- blood build boris.main --release
+```
+
+Use both `--candidate-build-record` and `--oracle-build-record` with the
+collector, pointing the binaries at the corresponding `artifact` files. Supply
+`--candidate-repo` and `--oracle-repo` to compare each saved source export with
+the clean checkout. The record is not an attestation: it does not capture all
+toolchain dependencies, prove the host or execution history, or prevent an
+operator from fabricating an archive. Qualifying provenance remains unimplemented.
+
+## Why RSS is not qualifying
+
+On Linux, [`getrusage(RUSAGE_CHILDREN)`](https://man7.org/linux/man-pages/man2/getrusage.2.html)
+reports the maximum of individual children, not the peak for the process tree.
+The [cgroup memory controller](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html)
+accounts categories including file cache and kernel allocations; its peak is not
+therefore the requested process-tree RSS. On macOS, the local `getrusage(2)`
+manual describes the current process or terminated children and does not
+establish a simultaneous tree peak. Apple describes
+[`task_info` as measuring a single task](https://developer.apple.com/forums/thread/712940).
+Polling process RSS can miss short-lived children or peaks, and summing individual
+lifetime maxima can combine peaks from different times. A validated mechanism
+covering all descendants and the agreed RSS semantics is still needed on both
+platforms. Until then, `/usr/bin/time` is retained only as rehearsal evidence.

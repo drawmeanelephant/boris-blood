@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import benchmark_build
 import benchmark_fixture
 import benchmark_release
 
@@ -47,6 +48,38 @@ class ProvenanceTests(unittest.TestCase):
             (root / 'file').write_text('changed')
             with self.assertRaisesRegex(ValueError, 'not clean'):
                 benchmark_release.clean_revision(root, revision)
+
+    def test_host_screen_never_approves_unverified_host(self):
+        m2 = {'system': 'Darwin', 'machine': 'arm64', 'cpu': 'Apple M2', 'ram_bytes': 16 * 1024 ** 3}
+        self.assertEqual(benchmark_release.screen_host(m2)['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4'})['status'], 'ineligible')
+        linux = {'system': 'Linux', 'machine': 'x86_64', 'cpu': 'Intel Xeon', 'ram_bytes': None}
+        self.assertEqual(benchmark_release.screen_host(linux)['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**linux, 'cpu': 'AMD Ryzen'})['status'], 'ineligible')
+
+    def test_build_record_binds_source_command_and_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / 'repo'
+            repo.mkdir()
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(repo), *args], stderr=subprocess.PIPE, text=True).strip()
+            git('init', '-q')
+            git('config', 'user.email', 'test@example.invalid')
+            git('config', 'user.name', 'Test')
+            (repo / 'source').write_text('source data')
+            git('add', 'source')
+            git('commit', '-qm', 'fixture')
+            revision = git('rev-parse', 'HEAD')
+            archive = root / 'build'
+            command = [sys.executable, '-c', 'from pathlib import Path; Path("built").write_bytes(Path("source").read_bytes())']
+            record = benchmark_build.build(repo, revision, 'built', archive, command)
+            self.assertEqual(record['argv'][1:], command[1:])
+            self.assertEqual(benchmark_build.verify(archive, revision, archive / 'artifact', repo), record)
+            self.assertFalse((repo / 'built').exists())
+            (archive / 'artifact').write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'provenance mismatch'):
+                benchmark_build.verify(archive, revision, archive / 'artifact')
 
     def test_fixture_is_deterministic_and_has_shared_include(self):
         with tempfile.TemporaryDirectory() as tmp:

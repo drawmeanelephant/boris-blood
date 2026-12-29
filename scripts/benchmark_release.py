@@ -149,6 +149,26 @@ def host_observation():
     return info
 
 
+def screen_host(info):
+    """Reject observable contradictions; a match never proves eligibility."""
+    system, machine, cpu, ram = (info.get(k) for k in ('system', 'machine', 'cpu', 'ram_bytes'))
+    reasons = []
+    if system == 'Darwin':
+        if machine and machine != 'arm64': reasons.append('macOS architecture is not arm64')
+        if cpu and cpu != 'Apple M2': reasons.append('macOS CPU is not Apple M2')
+        if ram and ram != 16 * 1024 ** 3: reasons.append('macOS RAM is not 16 GiB')
+    elif system == 'Linux':
+        if machine and machine not in ('x86_64', 'amd64'): reasons.append('Linux architecture is not x86-64')
+        if cpu and ('intel' not in cpu.lower() or 'xeon' not in cpu.lower()):
+            reasons.append('Linux CPU is not Intel Xeon')
+        # MemTotal excludes reserved memory; it cannot establish installed RAM.
+    else:
+        reasons.append('unsupported operating system')
+    return {'status': 'ineligible' if reasons else 'unverified', 'reasons': reasons,
+            'unverified': ['dedicated host and core allocation', 'installed RAM where not observable',
+                           'filesystem and local SSD', 'power settings and competing workload']}
+
+
 def validate_fixture_pin(pin, input_manifest, edits):
     if pin['input_manifest'] != input_manifest:
         raise ValueError('fixture does not match pinned input manifest')
@@ -188,14 +208,27 @@ def collect(args):
         if path.is_symlink() or not path.is_file() or source not in path.resolve().parents or path.read_bytes() == content:
             raise ValueError(f'{scenario}: edit must replace an existing fixture file with different bytes')
     binaries = {'zig': args.zig.resolve(), 'blood': args.blood.resolve()}
+    build_paths = {'zig': getattr(args, 'oracle_build_record', None), 'blood': getattr(args, 'candidate_build_record', None)}
+    if bool(build_paths['zig']) != bool(build_paths['blood']):
+        raise ValueError('both build records must be provided together')
+    if build_paths['zig']:
+        from benchmark_build import verify
+        verify(build_paths['zig'], args.oracle_revision, binaries['zig'], oracle_repo)
+        verify(build_paths['blood'], args.candidate_sha, binaries['blood'], candidate_repo)
     archive = args.archive.resolve()
     if archive == source or source in archive.parents:
         raise ValueError('archive must be outside fixture')
     archive.mkdir(parents=True, exist_ok=False)
+    if build_paths['zig']:
+        for engine in ('zig', 'blood'):
+            shutil.copytree(build_paths[engine], archive / 'builds' / engine)
+    observed_host = host_observation()
     metadata = {'mode': 'rehearsal', 'qualification': 'pending', 'collection_status': 'incomplete', 'platform': platform.platform(),
-                'machine': platform.machine(), 'observed_host': host_observation(), 'candidate_sha': args.candidate_sha,
+                'machine': platform.machine(), 'observed_host': observed_host, 'host_screen': screen_host(observed_host), 'candidate_sha': args.candidate_sha,
                 'oracle_revision': args.oracle_revision, 'blood_toolchain': args.blood_toolchain,
                 'zig_toolchain': args.zig_toolchain, 'host_details': args.host_details,
+                'build_records': bool(build_paths['zig']),
+                'build_record_sha256': {engine: digest(archive / 'builds' / engine / 'build.json') for engine in ('zig', 'blood')} if build_paths['zig'] else None,
                 'fixture_pin_sha256': digest(fixture_pin) if fixture_pin else None,
                 'fixture_manifest': source_manifest, 'edits': {s: {'path': p, 'sha256': hashlib.sha256(b).hexdigest()} for s, (p, b) in edits.items()},
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
@@ -231,8 +264,10 @@ def collect(args):
                         if not result['success']:
                             raise ValueError(f'{scenario} {engine}: build failed or timed out')
                         trees[engine] = manifest(root / 'dist')
+                        shutil.copytree(root / 'dist', log / 'output-bytes')
                         if proof_path:
                             proofs[engine] = manifest(root / proof_path)
+                            shutil.copytree(root / proof_path, log / 'proof-bytes')
                             (log / 'proof-manifest.json').write_text(json.dumps(proofs[engine], indent=2, sort_keys=True) + '\n')
                         (log / 'output-manifest.json').write_text(json.dumps(trees[engine], indent=2, sort_keys=True) + '\n')
                         if scenario != 'cold':
@@ -242,9 +277,13 @@ def collect(args):
                             edit(clean, *edits[scenario])
                             clean_result = run(binaries[engine], clean, True, log / 'clean')
                             clean_tree = manifest(clean / 'dist') if clean_result['success'] else None
+                            if clean_tree is not None:
+                                shutil.copytree(clean / 'dist', log / 'clean-output-bytes')
                             (log / 'clean-manifest.json').write_text(json.dumps(clean_tree, indent=2, sort_keys=True) + '\n')
                             clean_proof = manifest(clean / proof_path) if clean_result['success'] and proof_path else None
                             if proof_path:
+                                if clean_proof is not None:
+                                    shutil.copytree(clean / proof_path, log / 'clean-proof-bytes')
                                 (log / 'clean-proof-manifest.json').write_text(json.dumps(clean_proof, indent=2, sort_keys=True) + '\n')
                             if not clean_result['success'] or not trees_equal(clean / 'dist', root / 'dist') or (proof_path and not trees_equal(clean / proof_path, root / proof_path)):
                                 raise ValueError(f'{scenario} {engine}: clean rebuild mismatch')
@@ -272,6 +311,9 @@ def collect(args):
     if candidate_repo:
         clean_revision(candidate_repo, args.candidate_sha)
         clean_revision(oracle_repo, args.oracle_revision)
+    if build_paths['zig']:
+        verify(archive / 'builds/zig', args.oracle_revision, binaries['zig'], oracle_repo)
+        verify(archive / 'builds/blood', args.candidate_sha, binaries['blood'], candidate_repo)
     metadata['collection_status'] = 'complete'
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     return verdicts
@@ -283,6 +325,8 @@ def main():
         p.add_argument('--' + option, type=Path, required=True)
     for option in ('leaf', 'shared', 'candidate-sha', 'oracle-revision', 'blood-toolchain', 'zig-toolchain', 'host-details'):
         p.add_argument('--' + option, required=True)
+    p.add_argument('--candidate-build-record', type=Path)
+    p.add_argument('--oracle-build-record', type=Path)
     p.add_argument('--expected-fixture', type=Path, help='pin input manifest and both edit payloads')
     p.add_argument('--candidate-repo', type=Path)
     p.add_argument('--oracle-repo', type=Path)
