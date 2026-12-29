@@ -97,7 +97,7 @@ pub fn render_build_failed(phase: str, mode: str, targets: Vec<str>, changed: Op
         if i > 0 { b.push_byte(44) }
         let d = diagnostics[i]
         b.push_str("{\"severity\":")
-        w_q(mut b, if d.is_warning { "warning" } else { "error" })
+        w_q(mut b, if d.is_info { "info" } else if d.is_warning { "warning" } else { "error" })
         b.push_str(",\"code\":")
         w_q(mut b, d.code)
         b.push_str(",\"message\":")
@@ -143,7 +143,7 @@ test "build-succeeded carries pages_written" {
 
 fn watch_errors(diagnostics: Vec<Diagnostic>) -> u64 {
     let count: u64 = 0
-    for d in diagnostics.view_of() { if !d.is_warning { count += 1 } }
+    for d in diagnostics.view_of() { if !d.is_warning && !d.is_info { count += 1 } }
     count
 }
 

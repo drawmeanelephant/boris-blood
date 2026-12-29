@@ -510,7 +510,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             }
             let bytes: [u8] = path
             if !valid_watch_target_name(name) || name.starts_with("-") ||
-                !selector.starts_with("id:") || !boris.core.validate_entity_id(selector[3..selector.len()].clone()) ||
+                !boris.core.valid_selector(selector) ||
                 path.starts_with("-") || !boris.core.valid_plan_path(path) || (bytes.len() >= 2 && bytes[1] == 58) {
                 oracle_usage_error("invalid value for ${blame}")
                 return .None
@@ -1242,6 +1242,10 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
     if plan_profile_set && command != "plan" {
         let profile_driven = (theme.is_empty() && !has_target_selectors) || command == "validate" || watch
         let other_selector = explicit_html || html_layout_set || html_dir_set || __static_dir_set || (!theme.is_empty() && !targets.is_empty())
+        if (command == "validate" || watch) && !theme.is_empty() && !pending_rules.is_empty() {
+            oracle_usage_error("conflicting options (try --help)")
+            return .None
+        }
         if out_set || no_rag || (profile_driven && other_selector) {
             oracle_usage_error("conflicting options (try --help)")
             return .None
@@ -1254,7 +1258,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             oracle_usage_error("--profile conflicts with --target-profile (try --help)")
             return .None
         }
-        if !pending_rules.is_empty() {
+        if (command == "validate" || watch) && !pending_rules.is_empty() {
             oracle_usage_error("--profile conflicts with --layout-rule (try --help)")
             return .None
         }
@@ -1336,7 +1340,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
                 rules.push(pending.rule.clone())
                 applied += 1
             }
-            rules.sort_by(|a, b| boris.core.cmp_str(a.selector, b.selector))
+            rules.sort_by(|a, b| boris.core.compare_layout_rules(a, b))
             let profile = match target_profiles.lookup(t.name) {
                 .Some(value) => { applied += 1; value.clone() },
                 .None => "html",
@@ -1870,8 +1874,62 @@ fn load_content_assets(config: CliConfig, pages: Vec<boris.core.Page>, mut stats
     }
 }
 
+fn selected_rule(rules: Vec<boris.core.PlanLayoutRule>, page: boris.core.Page) -> Result<str, ()> {
+    for rule in rules.view_of() {
+        if rule.selector == "id:${page.id}" { return .Ok(rule.selector.clone()) }
+    }
+    let winner: str = ""
+    let best: u64 = 0
+    let tied = false
+    let segments = page.id.split("/")
+    for rule in rules.view_of() {
+        if !rule.selector.starts_with("glob:") { continue }
+        let pattern = rule.selector[5..rule.selector.len()].clone().split("/")
+        if pattern.len() != segments.len() { continue }
+        let matches = true
+        let literals: u64 = 0
+        for i in 0..pattern.len() {
+            if pattern[i] != "*" {
+                literals += 1
+                if pattern[i] != segments[i] { matches = false }
+            }
+        }
+        if !matches { continue }
+        if winner.is_empty() || literals > best {
+            winner = rule.selector.clone()
+            best = literals
+            tied = false
+        } else if literals == best { tied = true }
+    }
+    if tied { return .Err(()) }
+    if !winner.is_empty() { return .Ok(winner) }
+    let role = if boris.core.page_is_satellite(page) { "role:satellite" } else { "role:trunk" }
+    for rule in rules.view_of() {
+        if rule.selector == role { return .Ok(role) }
+    }
+    .Ok("")
+}
+
+fn selected_layout(config: CliConfig, preflight: HtmlPreflight, page: boris.core.Page) -> boris.core.LayoutPlan {
+    let selector = match selected_rule(config.layout_rules, page) {
+        .Ok(value) => value,
+        .Err(_) => "",
+    }
+    preflight.layouts.get(selector) ?? preflight.layout.clone()
+}
+
 fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: BuildStats) -> Result<HtmlPreflight, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let pages: Vec<boris.core.Page> = compiled.pages.clone()
+    for page in pages.view_of() {
+        if selected_rule(config.layout_rules, page) is .Err(_) {
+            std.sys.Stdio.eprintln("error: target '${config.target}' layout selection failed for '${page.id}': AmbiguousGlob")
+            let label = if config.layout_label.is_empty() { config.html_layout.clone() } else { config.layout_label.clone() }
+            stats.diagnostics.push(boris.core.with_page(boris.core.make_diag(label, "ELAYOUTRULE", 0, 0,
+                "layout selection failed for '${page.id}': AmbiguousGlob",
+                "Give each layout rule a unique, valid selector and stay under the per-target rule limit"), page.id))
+            return .Err(2)
+        }
+    }
     let plans: Vec<boris.core.HtmlPagePlan> = []
     let ids = boris.core.page_ids_by_source(pages)
     for page in pages.view_of() {
@@ -1958,6 +2016,18 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
     for rewritten in preflight.rewritten.view_of() {
         let index: u64 = rewritten.page
         let page: boris.core.Page = preflight.pages[index]
+        if !config.layout_rules.is_empty() {
+            let selector = match selected_rule(config.layout_rules, page) { .Ok(value) => value, .Err(_) => "" }
+            let layout = selected_layout(config, preflight, page)
+            let label = if !config.layout_label.is_empty() {
+                let root = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
+                std.path.relative(root, layout.path)
+            } else { layout.path.clone() }
+            let message = if selector.is_empty() { "layout fallback selected ${label}" } else { "layout rule ${selector} selected ${label}" }
+            let diagnostic = boris.core.with_page(boris.core.make_diag(page.source_path, "ILAYOUTSELECTED", 0, 0, message, ""), page.id)
+            diagnostic.is_info = true
+            stats.diagnostics.push(diagnostic)
+        }
         let route = html_route(page.id)
         if !cache.dirty.contains(page.id) && cache.verified.lookup(page.id) is .Some(html) {
             stats.cached_pages += 1
@@ -1970,7 +2040,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
             .Ok(value) => value,
             .Err(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
         }
-        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let layout = selected_layout(config, preflight, page)
         let selected = if layout.path == config.html_layout && !config.layout_label.is_empty() { config.layout_label.clone() } else { layout.path.clone() }
         let body: str = match boris.core.render_boris_body(text, page.source_path, page.body_line_base, config.xhtml, config.html4, route) {
             .Ok(html) => html,
@@ -2924,6 +2994,21 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 
 // Explicit HTML selection leaves the profile as a metadata request. Never
 // silently publish the profile's theme or output in place of the CLI selection.
+fn profile_rules_match(config: CliConfig, target: boris.core.PlanTarget, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if target.layout_rules.len() != config.layout_rules.len() { return false }
+    for expected in target.layout_rules.view_of() {
+        let found = false
+        for actual in config.layout_rules.view_of() {
+            if actual.selector == expected.selector && std.sys.Fs.resolve(actual.layout)? == std.path.join(root, expected.layout) {
+                found = true
+                break
+            }
+        }
+        if !found { return false }
+    }
+    true
+}
+
 fn check_layout_profile(config: CliConfig, plan: boris.core.PublicationPlan, root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let field: str = ""
     let name: str = ""
@@ -2938,7 +3023,7 @@ fn check_layout_profile(config: CliConfig, plan: boris.core.PublicationPlan, roo
         else if std.sys.Fs.resolve(config.html_dir)? != std.path.join(root, target.output) { field = "output" }
         else if std.sys.Fs.resolve(config.html_layout)? != std.path.join(root, layout) {
             field = if target.theme.is_some() { "theme" } else { "layout" }
-        } else if !target.layout_rules.is_empty() { field = "layout_rules" }
+        } else if !profile_rules_match(config, target, root)? { field = "layout_rules" }
         else if target.static_dir.is_some() != !config.static_dir.is_empty() ||
             (target.static_dir.is_some() && std.sys.Fs.resolve(config.static_dir)? != std.path.join(root, target.static_dir.clone() ?? "")) { field = "static" }
         else if target.sitemap.is_some() { field = "sitemap" }
@@ -3016,7 +3101,6 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     resolved.targets = [TargetSpec { html4: resolved.html4, xhtml: resolved.xhtml, name: resolved.target.clone(), html_dir: resolved.html_dir.clone(), html_layout: resolved.html_layout.clone() }]
     if target.static_dir is .Some(dir) { resolved.static_dir = std.path.join(root, dir) }
     for rule in target.layout_rules.view_of() {
-        if !rule.selector.starts_with("id:") { return oracle_usage_error("unsupported layout selector") }
         resolved.layout_rules.push(boris.core.PlanLayoutRule { selector: rule.selector.clone(), layout: std.path.join(root, rule.layout) })
     }
     let sources: Vec<str> = [resolved.input.clone(), resolved.html_layout.clone(), std.sys.Fs.resolve(config.plan_profile)?]
