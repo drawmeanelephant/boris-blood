@@ -14,6 +14,26 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
+def validate_archived_edits(path, metadata):
+    edits = {}
+    for scenario in ('leaf', 'shared'):
+        entry = metadata['edits'][scenario]
+        name = entry['path']
+        if not isinstance(name, str) or not name or Path(name).is_absolute() or '..' in Path(name).parts or Path(name).as_posix() != name:
+            raise ValueError('invalid edit path')
+        if name not in metadata['fixture_manifest']:
+            raise ValueError('edit target missing from input manifest')
+        data = (path / 'edit-bytes' / scenario).read_bytes()
+        if hashlib.sha256(data).hexdigest() != entry['sha256']:
+            raise ValueError('archived edit differs from digest')
+        if data == (path / 'input-bytes' / name).read_bytes():
+            raise ValueError('edit does not change input')
+        edits[scenario] = (name, data)
+    if edits['leaf'][0] == edits['shared'][0]:
+        raise ValueError('leaf and shared edits must be distinct')
+    return edits
+
+
 def validate_archive(path, metadata):
     """Validate rehearsal evidence integrity, without asserting provenance."""
     if metadata['mode'] != 'rehearsal' or metadata['qualification'] != 'pending' or metadata['collection_status'] != 'complete':
@@ -27,13 +47,7 @@ def validate_archive(path, metadata):
         raise ValueError('incomplete input metadata')
     if manifest(path / 'input-bytes') != metadata['fixture_manifest']:
         raise ValueError('archived fixture differs from input manifest')
-    edits = {}
-    for scenario in ('leaf', 'shared'):
-        data = (path / 'edit-bytes' / scenario).read_bytes()
-        entry = metadata['edits'][scenario]
-        if hashlib.sha256(data).hexdigest() != entry['sha256']:
-            raise ValueError('archived edit differs from digest')
-        edits[scenario] = (entry['path'], data)
+    edits = validate_archived_edits(path, metadata)
     if metadata.get('fixture_pin_sha256'):
         pin = path / 'fixture-pin.json'
         if digest(pin) != metadata['fixture_pin_sha256']:
