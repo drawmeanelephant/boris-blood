@@ -219,6 +219,8 @@ jobs:
         run: |
           set -o pipefail
           python3 tests/adapter_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" --keep "$RUNNER_TEMP/reports/failing-sites" | tee "$RUNNER_TEMP/reports/m5.txt"
+      - name: Portable ID collision parity and output preservation
+        run: python3 -B tests/unicode_id_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src"
       - name: Watch authoring session against the pinned oracle
         run: python3 tests/watch_integration.py "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris"
       - name: Compare incremental JSON and Doctor caches after cold, warm and edited builds

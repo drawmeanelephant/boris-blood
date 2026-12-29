@@ -1,0 +1,87 @@
+namespace boris.core
+
+// Unicode 17 NFD -> full case fold -> NFD. The generated tables are the
+// pinned oracle's recursively expanded mappings and canonical classes.
+fn id_seq(index: [u32], cp: u32) -> Option<(u64, u64)> {
+    let lo: u64 = 0
+    let hi: u64 = index.len() / 3
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if index[mid * 3] < cp { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < index.len() / 3 && index[lo * 3] == cp {
+        return .Some((index[lo * 3 + 1].to_u64(), index[lo * 3 + 2].to_u64()))
+    }
+    .None
+}
+
+fn id_ccc(cp: u32) -> u32 {
+    let lo: u64 = 0
+    let hi: u64 = ID_CCC_RANGES.len() / 3
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if ID_CCC_RANGES[mid * 3 + 1] < cp { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < ID_CCC_RANGES.len() / 3 && ID_CCC_RANGES[lo * 3] <= cp { return ID_CCC_RANGES[lo * 3 + 2] }
+    0
+}
+
+fn id_decompose(mut out: Vec<u32>, cp: u32) {
+    if cp >= 0xAC00 && cp <= 0xD7A3 {
+        let s = cp - 0xAC00
+        out.push(0x1100 + s / 588)
+        out.push(0x1161 + (s % 588) / 28)
+        if s % 28 != 0 { out.push(0x11A7 + s % 28) }
+    } else if id_seq(ID_DECOMP_INDEX, cp) is .Some((offset, len)) {
+        for i in offset..offset + len { out.push(ID_DECOMP_DATA[i]) }
+    } else { out.push(cp) }
+}
+
+fn id_order(mut values: Vec<u32>) {
+    for i in 1..values.len() {
+        let cp = values[i]
+        let class = id_ccc(cp)
+        if class == 0 { continue }
+        let at = i
+        while at > 0 && id_ccc(values[at - 1]) > class {
+            values[at] = values[at - 1]
+            at -= 1
+        }
+        values[at] = cp
+    }
+}
+
+fn id_push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 { out.push_byte(cp.to_u8()) }
+    else if cp < 0x800 {
+        out.push_byte((0xC0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte((0xE0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (cp >> 18)).to_u8())
+        out.push_byte((0x80 | ((cp >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    }
+}
+
+fn portable_id_key(id: str) -> str {
+    let first: Vec<u32> = []
+    for cp in id.chars() { id_decompose(mut first, cp) }
+    id_order(mut first)
+    let folded: Vec<u32> = []
+    for cp in first.view_of() {
+        if id_seq(ID_FOLD_INDEX, cp) is .Some((offset, len)) {
+            for i in offset..offset + len { folded.push(ID_FOLD_DATA[i]) }
+        } else { folded.push(cp) }
+    }
+    let last: Vec<u32> = []
+    for cp in folded.view_of() { id_decompose(mut last, cp) }
+    id_order(mut last)
+    let out = std.bytes.Bytes.new()
+    for cp in last.view_of() { id_push_utf8(mut out, cp) }
+    std.text.from_utf8_lossy(out.view_of())
+}
