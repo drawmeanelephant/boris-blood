@@ -43,13 +43,14 @@ def render_probe(root):
         (content / "includes").mkdir()
         (content / "start.md").write_text("# Start\n\n[[target#intro]] [[target#details]] [[target#intro]]\n")
         (content / "target.md").write_text("# Intro\n\n{{include includes/outer.md}}\n\n[Other](other.md)\n")
-        (content / "other.md").write_text("# Other\n")
+        (content / "other.md").write_text("# Other\n\n[[target#intro]]\n")
         (content / "includes/outer.md").write_text("{{include includes/inner.md}}\n")
         inner = content / "includes/inner.md"
         inner.write_text("## Details\n\n## Details\n")
         counts = {}
+        old_rows = {}
         for step in ("cold", "warm", "changed-heading", "warm-edited", "doclink-change",
-                     "bad-key", "bad-digest", "bad-json", "missing-cache", "removed-heading", "missing-fragment"):
+                     "stale-row", "bad-key", "bad-digest", "duplicate-row", "missing-row", "bad-json", "missing-cache", "removed-heading", "missing-fragment"):
             if step == "changed-heading":
                 inner.write_text("## Details\n\n## Details\n\n## Extra\n")
             if step == "doclink-change":
@@ -64,6 +65,10 @@ def render_probe(root):
                 if step != "cold":
                     (site / out).rename(site / "dist")
                 cache = site / "dist/.boris-cache/heading-harvest.json"
+                if step == "stale-row":
+                    data = json.loads(cache.read_text())
+                    data["entries"][0] = old_rows[out]
+                    cache.write_text(json.dumps(data))
                 if step == "bad-key":
                     data = json.loads(cache.read_text())
                     data["entries"][0]["harvest_key"] = "stale"
@@ -72,12 +77,20 @@ def render_probe(root):
                     data = json.loads(cache.read_text())
                     data["entries"][0]["ids_digest"] = "corrupt"
                     cache.write_text(json.dumps(data))
+                if step in ("duplicate-row", "missing-row"):
+                    data = json.loads(cache.read_text())
+                    if step == "duplicate-row":
+                        data["entries"].append(data["entries"][0])
+                    else:
+                        data["entries"] = []
+                    cache.write_text(json.dumps(data))
                 if step == "bad-json":
                     cache.write_text("{")
                 if step == "missing-cache":
                     cache.unlink()
                 before = snapshot(site / "dist") if step in ("removed-heading", "missing-fragment") else None
-                run = subprocess.run([compiler, "build", "--incremental"], cwd=site,
+                timings = [] if step in ("removed-heading", "missing-fragment") else ["--timings"]
+                run = subprocess.run([compiler, "build", "--incremental", *timings], cwd=site,
                                      capture_output=True, timeout=30)
                 if out == "blood":
                     counts[step] = run.stderr.count(marker)
@@ -92,16 +105,30 @@ def render_probe(root):
                     results.append((run.returncode, run.stdout, stderr, validate.returncode, validate.stdout, validate.stderr.replace(marker, b"")))
                 else:
                     assert run.returncode == 0, (out, step, stderr)
-                    results.append((run.returncode, run.stdout, stderr))
+                    counters = json.loads(run.stdout)["counters"]
+                    keys = ("dirty_pages", "cached_page_skips", "staged_page_writes", "unchanged_page_reuses")
+                    results.append((run.returncode, stderr, {key: counters[key] for key in keys}))
+                    if step == "warm":
+                        before = snapshot(site / "dist")
+                        validate = subprocess.run([compiler, "validate"], cwd=site, capture_output=True, timeout=30)
+                        assert validate.returncode == 0, validate.stderr
+                        assert snapshot(site / "dist") == before, (out, "validate wrote output")
+                if step == "cold":
+                    old_rows[out] = json.loads(cache.read_text())["entries"][0]
                 (site / "dist").rename(site / out)
             assert results[0] == results[1], (step, results)
             if step not in ("removed-heading", "missing-fragment"):
                 zig, blood = snapshot(site / "zig"), snapshot(site / "blood")
                 for path in sorted(zig.keys() | blood.keys()):
                     assert zig.get(path) == blood.get(path), (step, path)
+                clean = subprocess.run([binary, "build", "--incremental"], cwd=site, capture_output=True, timeout=30)
+                assert clean.returncode == 0, (step, clean.stderr)
+                published = lambda tree: {p: data for p, data in tree.items() if ".boris-cache" not in p.parts}
+                assert published(snapshot(site / "dist")) == published(blood), (step, "clean rebuild")
+                shutil.rmtree(site / "dist")
         expected = {"cold": 1, "warm": 0, "changed-heading": 1, "warm-edited": 0,
-                    "doclink-change": 1, "bad-key": 1, "bad-digest": 1,
-                    "bad-json": 1, "missing-cache": 1, "removed-heading": 1, "missing-fragment": 0}
+                    "doclink-change": 1, "stale-row": 1, "bad-key": 1, "bad-digest": 1,
+                    "duplicate-row": 1, "missing-row": 1, "bad-json": 1, "missing-cache": 1, "removed-heading": 1, "missing-fragment": 0}
         assert counts == expected, (counts, expected)
         print(f"preflight body renders: {counts}")
         print("probe byte parity: cold, warm, edited, damaged-cache and failing builds match Zig")

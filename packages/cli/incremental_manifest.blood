@@ -425,7 +425,7 @@ fn heading_keys(compiled: boris.core.Compiled, pages: Vec<boris.core.Page>, plan
     for i in 0..pages.len() {
         let page = pages[i]
         if sources.lookup(page.source_path) is .Some(raw) {
-            let content = cache_content(page.id, raw, sources, titles, graph)
+            let content = cache_content(page.id, raw, .Markdown, sources, titles, graph)
             keys.insert(page.id.clone(), heading_cache_key(content, plans[i].doclinks.material.view_of()))
         }
     }

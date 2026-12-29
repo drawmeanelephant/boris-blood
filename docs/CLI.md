@@ -153,13 +153,15 @@ stderr, four render counters and every output file across 63 builds.
 The seven sites cover the valid fixture, two experimental-theme sites,
 wiki fragments, nested includes, semantic relations and duplicate headings.
 Each runs cold, warm, refreshed, edited, with corrupt and missing HTML,
-then with damage to the manifest, Doctor cache and proof reports.
+then with damage to the manifest, Doctor cache and proof reports. A separate
+instrumented probe counts actual preflight body renders and checks heading-cache
+invalidation, failure diagnostics and clean rebuilds.
 
 ## Release blockers in priority order
 
-1. **Extend incremental reuse.** Adapter inputs and publication head metadata
-   still use rendered fingerprints. Fragment targets still render during
-   preflight to collect headings. The heading cache is written but not read.
+1. **Extend incremental reuse.** Fragment targets with adapter inputs still
+   render during preflight. Markdown fragment targets reuse verified heading
+   rows on warm incremental builds.
 2. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI and profile layout
