@@ -234,7 +234,7 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
     }
     for rewrite in preflight.rewritten.view_of() {
         let page = preflight.pages[rewrite.page]
-        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let layout = selected_layout(config, preflight, page)
         let tail = match tails.lookup(layout.path) {
             .Some(value) => value,
             .None => {
@@ -319,7 +319,7 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
     for i in 0..pages.len() {
         let output = pages[i]
         let page = preflight.pages[preflight.rewritten[i].page]
-        let layout = preflight.layouts.get("id:${page.id}") ?? preflight.layout.clone()
+        let layout = selected_layout(config, preflight, page)
         let digest = boris.core.sha256_hex(output.html)
         let fingerprint = cache.keys[i].clone()
         if cache.fallback.lookup(page.id) is .Some(input) {

@@ -243,6 +243,11 @@ jobs:
         run: |
           set -o pipefail
           python3 -B tests/target_profile_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/target-profile.txt"
+      - name: Layout selector parity
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B tests/layout_selection_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood" --corpus "$GITHUB_WORKSPACE/oracle-src" | tee "$RUNNER_TEMP/reports/layout-selection.txt"
       - name: Full parity (required)
         shell: bash
         run: |

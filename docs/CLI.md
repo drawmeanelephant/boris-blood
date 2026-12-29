@@ -1,7 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **117 matches and 0 gaps** on
-macOS arm64, Blood 0.0.25 at revision `07f9cd0`, against [the pinned Zig export](ORACLE.md).
+The [reviewed matrix](cli-matrix.md) records **121 matches and 0 gaps** on
+macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
 A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
 
 ## Reproduce
@@ -90,6 +90,19 @@ between HTML and XHTML.
 python3 -B tests/target_profile_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
 ```
 
+The layout selector comparison exercises ID, glob and role precedence, tied
+globs, malformed selectors, reports, profile conflicts, and incremental rule
+changes. It checks that successful and refused validation leave the complete
+tree untouched. Two explicitly excluded Standard.site verification metadata
+builds are checked separately: Zig publishes a well-known file and verification
+report while Blood refuses the profile without publishing. Standard.site and
+Nostr, including their offline metadata, are retired from Blood scope (#23/#24;
+see [replacement scope](REPLACEMENT.md)). These cases are not parity matches.
+
+```sh
+python3 -B tests/layout_selection_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
+```
+
 ## Offline exports
 
 Run `boris --context` for a full bundle or `boris --context-dir bundle --scope home`
@@ -148,10 +161,11 @@ then with damage to the manifest, Doctor cache and proof reports.
    preflight to collect headings. The heading cache is written but not read.
 2. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
-   explicit theme and target layout commands also match. CLI layout rules support
-   exact page IDs. Glob and role selectors and CLI rule combinations with
-   profiles remain unsupported. Explicit theme builds with profile
-   verification metadata remain unsupported.
+   explicit theme and target layout commands also match. CLI and profile layout
+   rules support exact IDs, segment globs and resolved graph roles. Exact IDs win
+   over globs, the most specific glob wins over roles, and equally specific
+   matching globs are refused. Explicit theme builds with profile verification
+   metadata remain unsupported.
 3. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. These probes
    compare bytes against Zig. Independent output checks remain open. Zig's deterministic
