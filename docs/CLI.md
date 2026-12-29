@@ -1,8 +1,20 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **133 matches and 0 gaps** on
+The [reviewed matrix](cli-matrix.md) records the reviewed comparisons on
 macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
-A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
+A match includes identical refusals. The `-j` probe checks argument parsing and output. Blood stores jobs but does not schedule parallel work. Serial-versus-parallel
+execution remains a release blocker. This inventory cannot authorize cutover.
+
+The pinned Zig CLI specifies a bounded 1–64 worker count for HTML rendering.
+Blood's `render_preflight_html` runs its page loop serially and interleaves
+rendering with cache decisions, ordered progress messages, diagnostics and
+filesystem-backed reuse checks. Blood 0.0.25 provides native task pools, but
+their parallel callbacks require shareable services and portable results.
+Matching the worker bound and preserving first-failure diagnostics, progress
+order, cache accounting and staged-publication guarantees requires extracting
+and validating an isolated per-page render operation and an ordered coordinator.
+The existing jobs test compares outputs of two serial paths; its diagnostic
+helper does not exercise either job setting. It does not prove parallelism.
 
 ## Reproduce
 
@@ -31,7 +43,9 @@ profile diagnostics and init instructions comparable without rewriting any
 output. Each process has closed stdin and a 15-second timeout.
 
 The runner compares raw stdout, stderr, exit status and
-the complete final tree by path, type and file digest. It checks the corpus
+the complete final tree by path, type and file digest. Scan and plain validate
+also must leave the entire site untouched, including a last-good dist sentinel.
+It checks the corpus
 pin, exact Zig help on stderr and [reference digests](cli-inputs.sha256).
 It never executes commands extracted from help, contracts or release scripts.
 
@@ -39,12 +53,16 @@ It never executes commands extracted from help, contracts or release scripts.
 
 - Every advertised mode and option has a probe or an explicit retirement.
   Bare invocation builds HTML. Help omits `scan`, but the pinned CLI and
-  source-model contracts specify it and both implementations emit JSON. Resolve the conflict
-  with the internal scanning policy in [REPLACEMENT.md](REPLACEMENT.md)
-  before closing #32. The inventory also probes `--build-info`,
+  source-model contracts expose it as a read-only public command. It is
+  retained; [REPLACEMENT.md](REPLACEMENT.md) now reflects that policy.
+  Valid and missing-parent scan match. For a missing or non-directory input,
+  both exit 3 and emit the partial JSON model with one EIO diagnostic. The
+  probes include Markdown, Textile, Cooklang and a quoted input path. The
+  inventory also probes `--build-info`,
   `--allow-markdown-links`, init types and proof policy flags missing from
   top-level help. Both programs reject the contract's `--analysis-report`
-  spelling. Blood-only spike and bloodmark routes are outside Zig parity.
+  spelling for check, impact and build. The pinned parser accepts `--report`
+  for check and impact. Blood-only spike and bloodmark routes are outside Zig parity.
 - The literal routes in Zig's `scripts/release-gate.sh`, `test/cli-contract.sh`
   and `test/validate-contract.sh` are checked against the inventory. Probes
   include explicit IR, watch help, report and policy cases, missing input,
@@ -116,11 +134,13 @@ Run `boris --llms` to write a local documentation index to `llms.txt`, or
 `boris --llms-path offline/ai.txt` to choose a file. Links use root-relative
 paths. Hosted Pages URLs use the declared Pages base. Blood preserves existing directories
 and rejects trailing slashes. The pinned oracle crashes on a trailing slash,
-so the suite checks both directory cases separately from parity.
+so the suite checks both directory cases separately from parity. A candidate
+refusal is a safety behavior, not a matching oracle result.
 
 The publication suite covers sitemap builds, standalone RSS exports and
 conflicting options. Blood rejects RSS filenames ending in `/` because the
-pinned Zig compiler crashes on that input. This case is outside the matrix.
+pinned Zig compiler crashes on that input. This refusal is outside the matrix
+and is not counted as parity.
 
 ```sh
 python3 -B tests/llms_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
@@ -157,19 +177,24 @@ then with damage to the manifest, Doctor cache and proof reports. A separate
 instrumented probe counts actual preflight body renders and checks heading-cache
 invalidation, failure diagnostics and clean rebuilds.
 
+The full parity runner reports the intentional Blood-only `spike-validate`
+mismatch as a failure; explicitly skipping it does not make it a match.
+
 ## Release blockers in priority order
 
-1. **Extend incremental reuse.** Fragment targets with adapter inputs still
+1. **Implement parallel scheduling.** `--jobs` currently parses but does not
+   control page rendering as described above.
+2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.
-2. **Restore the automation interface.** The minimal profile now
+3. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI and profile layout
    rules support exact IDs, segment globs and resolved graph roles. Exact IDs win
    over globs, the most specific glob wins over roles, and equally specific
    matching globs are refused. Explicit theme builds with profile verification
    metadata remain unsupported.
-3. **Complete independent evidence.** The five hostile trees now have
+4. **Complete independent evidence.** The five hostile trees now have
    fixture-specific independent checks in `tests/hostile_invariants.py`, in
    addition to Zig byte comparisons. Bounded parser, component and renderer
    tests and their remaining gaps are recorded in `docs/FUZZ-125.md`.

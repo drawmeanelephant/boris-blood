@@ -367,7 +367,13 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
 
 fn run_scan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if !content_root_readable(config.input) {
-        std.sys.Stdio.eprintln("error: EIO: content root \"${config.input}\" not found or not a directory [Create the content directory, pass --input=DIR, or run boris init for a starter site]")
+        let diagnostic = boris.core.make_diag("", "EIO", 0, 0,
+            "content root \"${config.input}\" not found or not a directory",
+            "Create the content directory, pass --input=DIR, or run boris init for a starter site")
+        let compiled = boris.core.Compiled { pages: [], edges: [], diagnostics: [diagnostic], sources: [],
+            parse_failed: false, discovered_count: 0, parsed_count: 0, invalid_path: .None, foreign: .None }
+        std.sys.Stdio.write_out(render_source_model(config, compiled.clone(), []))?
+        std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 3
     }
     let discovery: Discovery = discover_inputs(config.input)?

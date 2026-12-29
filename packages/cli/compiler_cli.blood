@@ -523,7 +523,7 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         if flag == "--port" || (html_command && flag == "--theme") ||
-            ((watch_requested || context_requested || llms_requested || (html_command && publication_requested) || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
+            ((scan || watch_requested || context_requested || llms_requested || (html_command && publication_requested) || command == "validate" || command == "build" || command == "check" || command == "impact") && flag == "--report") ||
             (html_command && (flag == "--target" || flag == "--target-layout")) {
             let separate = word == flag
             if separate && i + 1 >= args.len() { oracle_usage_error("missing value for ${blame}"); return .None }
