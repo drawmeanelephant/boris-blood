@@ -158,3 +158,6 @@ are not a measured simultaneous aggregate and shared pages complicate summing
 RSS; the experiment is evidence against assuming `/usr/bin/time` provides the
 requested tree metric, not a substitute for one. The diagnostic always reports
 qualification pending and is not a benchmark or qualifying run.
+
+The gate rejects archives supplied under a platform that contradicts the
+recorded OS or architecture. These recorded values are not a host attestation.

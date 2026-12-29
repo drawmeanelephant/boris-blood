@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +13,9 @@ SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import benchmark_gate
 import benchmark_release
+
+PLATFORM = 'macos-arm64' if platform.system() == 'Darwin' else 'linux-x86_64'
+OTHER_PLATFORM = 'linux-x86_64' if PLATFORM == 'macos-arm64' else 'macos-arm64'
 
 
 class CollectionTests(unittest.TestCase):
@@ -51,23 +55,24 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual([m['engine'] for m in samples[1]], ['blood', 'zig'])
             self.assertTrue((args.archive / 'shared/set-01/pair-01/zig/clean-manifest.json').exists())
             self.assertEqual(json.loads((args.archive / 'metadata.json').read_text())['mode'], 'rehearsal')
-            gate = benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')
+            gate = benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'wrong')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({OTHER_PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'wrong')['verdict'], 'fail')
             archived_pin = args.archive / 'fixture-pin.json'
             saved_pin = archived_pin.read_bytes()
             archived_pin.write_bytes(b'tampered')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             archived_pin.write_bytes(saved_pin)
             archived_input = args.archive / 'input-bytes/content/leaf.md'
             saved_input = archived_input.read_bytes()
             archived_input.write_bytes(b'tampered')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             archived_input.write_bytes(saved_input)
             archived_edit = args.archive / 'edit-bytes/leaf'
             saved_edit = archived_edit.read_bytes()
             archived_edit.write_bytes(b'tampered')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             archived_edit.write_bytes(saved_edit)
             metadata_path = args.archive / 'metadata.json'
             metadata = json.loads(metadata_path.read_text())
@@ -89,22 +94,22 @@ class CollectionTests(unittest.TestCase):
                 record_path.write_text(json.dumps(record))
                 metadata['build_record_sha256'][engine] = hashlib.sha256(record_path.read_bytes()).hexdigest()
             metadata_path.write_text(json.dumps(metadata))
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'pending')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'pending')
             record_path.write_text(record_path.read_text() + ' ')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             record_path.write_text(record_path.read_text().rstrip())
             proof = args.archive / 'cold/set-01/pair-01/zig/proof-bytes/claims.json'
             proof_data = proof.read_bytes()
             proof.write_bytes(b'tampered')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             proof.write_bytes(proof_data)
             archived = args.archive / 'cold/set-01/pair-01/zig/output-bytes/leaf.md'
             original = archived.read_bytes()
             archived.write_bytes(b'tampered')
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             archived.write_bytes(original)
             (args.archive / 'cold/set-01/pair-01/zig/measured/stdout').unlink()
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
 
     def test_noisy_scenario_retries_entire_set(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -147,7 +152,7 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(len(result['cold']['sets']), 2)
             for attempt in ('set-01', 'set-02'):
                 self.assertEqual(len(json.loads((args.archive / 'cold' / attempt / 'samples.json').read_text())), 10)
-            self.assertEqual(benchmark_gate.verdict({'linux-x86_64': args.archive}, 'candidate')['verdict'], 'pending')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'pending')
 
     def test_proof_mismatch_rejects_warmup(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -171,7 +176,7 @@ class CollectionTests(unittest.TestCase):
                 host_details='synthetic', proof_path='proof')
             with self.assertRaisesRegex(ValueError, 'output mismatch'):
                 benchmark_release.collect(args)
-            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
 
     def test_missing_archive_is_pending_and_invalid_archive_fails(self):
         self.assertEqual(benchmark_gate.verdict({}, 'sha')['verdict'], 'pending')
