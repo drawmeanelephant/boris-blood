@@ -25,6 +25,10 @@ incremental state for each edit run, compares complete `dist` directory structur
 compares edit output with a clean rebuild of each engine. Output and optional
 proof trees, including clean rebuilds, are archived and rechecked byte for byte
 by the archive validator. This can use substantial storage.
+The archive retains fixture and edit bytes and the optional fixture pin; the
+validator checks them against the recorded manifest and digests. Rehearsal
+archives made before these fields were added fail validation because they do
+not contain this evidence.
 The archive contains process stdout/stderr, exit status, commands, timings,
 RSS, SHA-256 manifests, input/edit and executable digests, declared toolchains,
 and per-scenario statistics. It observes CPU, RAM and kernel where supported,
