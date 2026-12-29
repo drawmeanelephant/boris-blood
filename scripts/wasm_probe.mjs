@@ -122,12 +122,13 @@ if (!artifact) {
   check("parent: missing\n", "EPARENTMISSING");
   check("");
   if (control) {
+    const originalHost = await upstream.instantiate(bytes);
     async function request(instance, body) {
       const stored = new Map();
       const env = { ARTIFACTS: { async put(key, value, options) {
         stored.set(key, { bytes: Buffer.from(value), options });
       } } };
-      const handler = instance === control ? upstreamHandler.handleRequest : handleRequest;
+      const handler = instance === abi ? handleRequest : upstreamHandler.handleRequest;
       const response = await handler(new Request("http://worker/compile", {
         method: "POST", headers: { "content-type": "application/json" },
         body: typeof body === "string" ? body : JSON.stringify(body),
@@ -215,6 +216,14 @@ if (!artifact) {
     for (const item of cases) {
       const actual = await request(abi, item.body);
       const expected = await request(control, item.body);
+      const original = await request(originalHost, item.body);
+      for (const { body } of [original, expected]) {
+        if ("elapsed_ms" in body) {
+          assert.ok(Number.isFinite(body.elapsed_ms) && body.elapsed_ms >= 0);
+          delete body.elapsed_ms;
+        }
+      }
+      assert.deepEqual(original, expected, "pinned Worker with Blood vs Zig");
       assert.equal(actual.status, item.status, JSON.stringify(actual.body.diagnostics ?? actual.body.error));
       assert.equal(expected.status, item.status);
       if (item.body === boundary || item.body === oversized) {
@@ -246,6 +255,7 @@ if (!artifact) {
         assert.deepEqual(actual.body, expected.body);
       }
     }
+    console.log("Matched", cases.length, "requests through the unmodified pinned Worker with Blood and Zig");
     const packages = join(oracle, "zig-pkg");
     const matches = readdirSync(packages).filter(name => name.startsWith("oliver-"));
     assert.equal(matches.length, 1, "expected the pinned Oliver package from the Zig build");

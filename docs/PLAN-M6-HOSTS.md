@@ -169,8 +169,10 @@ heading IDs before rendering. Missing wiki targets fail graph validation in
 both hosts. Run `blood test` for direct compiler cases.
 
 Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
-pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The Zig control
-uses its original adapter. Blood stages the same host with the bounded
+pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The probe runs both modules through the unmodified pinned Worker and ABI
+adapter. It compares HTTP status, response JSON (excluding elapsed time),
+and R2 keys, metadata and bytes for every case. A third run exercises
+Blood through the same host staged with the bounded
 adapter in `hosts/cloudflare-worker/abi.mjs`. To assemble that Worker locally,
 run `node hosts/cloudflare-worker/stage.mjs "$BORIS_ZIG_ROOT" module.wasm new-directory`.
 The adapter checks the artifact count and sums all lengths before copying
