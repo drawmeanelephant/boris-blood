@@ -44,7 +44,7 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.parity.InvalidRun, "preview"):
             cli.verify_surface(self.help, self.probes, {"preview"})
 
-    def run_pair(self, oracle, candidate):
+    def run_pair(self, oracle, candidate, probe=""):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             args = SimpleNamespace(oracle=root / "zig", candidate=root / "blood", corpus=root)
@@ -52,7 +52,7 @@ class InventoryTests(unittest.TestCase):
                 path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
                 path.chmod(0o755)
             case = dict(files=[("index.md", b"original")], omit_themes=True, omit_static=True)
-            return cli.compare_probe(args, case, "")
+            return cli.compare_probe(args, case, probe)
 
     def test_same_path_fresh_site(self):
         script = """pwd >&2
@@ -67,6 +67,14 @@ mv content/index.md output"""
         zig, blood, fields = self.run_pair('printf "%s" "$PWD" >&2', 'printf "%s " "$PWD" >&2')
         self.assertEqual(blood["stderr"], zig["stderr"] + b" ")
         self.assertEqual(fields, ["stderr"])
+
+    def test_scan_rejects_even_identical_writes(self):
+        with self.assertRaisesRegex(cli.parity.InvalidRun, "oracle read-only command wrote"):
+            self.run_pair("touch output", "touch output", "scan")
+        with self.assertRaisesRegex(cli.parity.InvalidRun, "candidate read-only command wrote"):
+            self.run_pair(":", "touch output", "scan --format json")
+        with self.assertRaisesRegex(cli.parity.InvalidRun, "candidate read-only command wrote"):
+            self.run_pair(":", "rm dist/last-good-sentinel", "validate")
 
     def test_reviewed_gaps_and_drift(self):
         reviewed = cli.MATRIX.read_text()

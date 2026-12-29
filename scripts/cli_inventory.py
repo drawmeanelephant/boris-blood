@@ -34,7 +34,7 @@ PROBES = {
         "build --html --html-dir site --html-layout themes/boris/layouts/main.html",
         "build --static-dir static", "build --theme themes/boris",
         "build --incremental", "build --refresh-evidence", "build --jobs 2",
-        "build -j 2", "build --timings", "build --allow-markdown-links",
+        "build -j 2", "build -j 1", "build -j 0", "build -j 2 --jobs 2", "build --timings", "build --allow-markdown-links",
         "build --target a=one --target b=two",
         "build --target a=one --target-layout a=themes/boris/layouts/main.html",
         "build --target-profile default=xhtml",
@@ -46,15 +46,17 @@ PROBES = {
         "validate", "validate --report report.json", "validate --input missing --report io.json",
         "validate --target a=one --target b=two", "validate --theme themes/boris",
         "watch --help", "watch --watch-json --serve --port invalid",
-        "validate --watch --html-dir dist", "scan --format json",
+        "validate --watch --html-dir dist", "scan", "scan --format json", "scan --format dot",
+        "scan --report report.json", "scan --input missing",
         "graph", "graph --format dot --out graph.dot", "impact home",
-        "check", "check --analysis-report analysis.json",
+        "check", "check --analysis-report analysis.json", "impact home --analysis-report analysis.json",
         "check --as-of 2026-06-01 --max-age-days 90 --fail-on-stale",
         "check --as-of 2026-02-30 --max-age-days 90",
         "init --help", "init starter",
         "--rag", "--rag --complete", "--rag --complete --scope home",
         "--rag-dir packs --bundles-only --split-size 262144 --scope home",
         "--context", "--context-dir bundle --scope home", "--llms", "--llms-path ai.txt",
+        "--llms --pages-base-url https://owner.github.io/boris/ --pages-origin https://owner.github.io/ --pages-base-path /boris/",
     ] + ["check --fail-on-" + policy for policy in
          "unreferenced unlinked flat-graph zero-includes zero-relations draft".split()]
       + ["init starter --type " + kind for kind in
@@ -66,7 +68,7 @@ PROBES = {
         "impact includes/shared.md --format human --report source.txt",
         "impact ../escape --format json --report invalid.json",
     ],
-    "missing-parent": ["validate --report invalid.json", "check --format json --report invalid.json"],
+    "missing-parent": ["validate --report invalid.json", "check --format json --report invalid.json", "scan"],
     "html4-strict": ["build --theme themes/html4-strict --target-profile default=html4-strict",
                      "validate --target-profile default=html4-strict --report invalid.json"],
     "rss-site": [flag + " --site-url https://example.test/ --rss-title News --rss-description Updates --rss-limit 10"
@@ -148,11 +150,24 @@ def run(binary, site, probe):
 def compare_probe(args, case, probe):
     with tempfile.TemporaryDirectory() as temp:
         site = Path(temp) / "site"
+        read_only = probe == "validate" or probe == "scan" or probe.startswith("scan ")
         parity.assemble_site(str(site), case, str(args.corpus))
+        if read_only:
+            (site / "dist").mkdir(exist_ok=True)
+            (site / "dist/last-good-sentinel").write_bytes(b"last good output\n")
+        before = parity.snapshot(site)
         zig = run(args.oracle, site, probe)
+        if read_only and zig["tree"] != before:
+            raise parity.InvalidRun(f"oracle read-only command wrote to the site: {probe}")
         shutil.rmtree(site)
         parity.assemble_site(str(site), case, str(args.corpus))
+        if read_only:
+            (site / "dist").mkdir(exist_ok=True)
+            (site / "dist/last-good-sentinel").write_bytes(b"last good output\n")
+        before = parity.snapshot(site)
         blood = run(args.candidate, site, probe)
+        if read_only and blood["tree"] != before:
+            raise parity.InvalidRun(f"candidate read-only command wrote to the site: {probe}")
     fields = [k for k in zig if k != "root" and zig[k] != blood[k]]
     if probe == "build --timings" and "stdout" in fields and timings_match(zig["stdout"], blood["stdout"]):
         fields.remove("stdout")

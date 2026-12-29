@@ -1,8 +1,7 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records **117 matches and 0 gaps** on
-macOS arm64, Blood 0.0.25 at revision `07f9cd0`, against [the pinned Zig export](ORACLE.md).
-A match includes identical refusals. The `-j` probe checks argument parsing and output. Parallel scheduling remains unimplemented. This inventory cannot authorize cutover.
+The [reviewed matrix](cli-matrix.md) records the reviewed comparisons against [the pinned Zig export](ORACLE.md).
+A match includes identical refusals. The expanded audit exposes gaps and cannot authorize cutover. The `-j` probes compare parsing and output; Blood does not schedule parallel work, which remains a release blocker.
 
 ## Reproduce
 
@@ -31,20 +30,35 @@ profile diagnostics and init instructions comparable without rewriting any
 output. Each process has closed stdin and a 15-second timeout.
 
 The runner compares raw stdout, stderr, exit status and
-the complete final tree by path, type and file digest. It checks the corpus
+the complete final tree by path, type and file digest. For scan and plain
+validate it also verifies each compiler leaves the entire site untouched,
+including a last-good `dist` sentinel, even when both write identically. It checks the corpus
 pin, exact Zig help on stderr and [reference digests](cli-inputs.sha256).
 It never executes commands extracted from help, contracts or release scripts.
 
 ## Scope reconciliation
 
-- Every advertised mode and option has a probe or an explicit retirement.
-  Bare invocation builds HTML. Help omits `scan`, but the pinned CLI and
-  source-model contracts specify it and Zig emits JSON. Resolve the conflict
-  with the internal scanning policy in [REPLACEMENT.md](REPLACEMENT.md)
-  before closing #32. Blood exits 2. The inventory also probes `--build-info`,
-  `--allow-markdown-links`, init types and proof policy flags missing from
-  top-level help. Both programs reject the contract's `--analysis-report`
-  spelling. Blood-only spike and bloodmark routes are outside Zig parity.
+- The pinned source-model and CLI contracts expose `scan` as a read-only
+  public JSON command even though help omits it. The earlier internal-only
+  policy conflicted with that contract; scan is retained. Valid scan matches,
+  including explicit JSON; unsupported format and report conflict match as
+  refusals. Missing input exits 3 in both but Zig also emits a partial JSON
+  model. On the missing-parent fixture both exit 1, but Blood omits Zig's
+  stderr diagnostic and its JSON reports a frozen graph. Both are blockers.
+- `--analysis-report` is mentioned in a contract table but the pinned parser
+  accepts `--report` for check and impact. Both compilers reject the former
+  spelling for each command. The inventory compares those refusals and the
+  supported report paths, including policy failure; this is not evidence
+  that the stale spelling works.
+- `-j 1` and `-j 2` match output on the valid fixture; zero and duplicate
+  options match as refusals. Blood parses and stores jobs but does not use it
+  for scheduling. Serial-versus-parallel execution remains unverified and
+  unimplemented, despite the matching output.
+- Pages location flags match for the sampled HTML build. The hosted `--llms`
+  case remains a blocker: Zig succeeds and writes `llms.txt`, Blood rejects
+  the options with exit 2. This is an offline URL projection, not live Pages
+  publication; root sites, custom domains and other projections need further
+  coverage.
 - The literal routes in Zig's `scripts/release-gate.sh`, `test/cli-contract.sh`
   and `test/validate-contract.sh` are checked against the inventory. Probes
   include explicit IR, watch help, report and policy cases, missing input,
@@ -103,11 +117,13 @@ Run `boris --llms` to write a local documentation index to `llms.txt`, or
 `boris --llms-path offline/ai.txt` to choose a file. Links use root-relative
 paths. Hosted Pages URLs remain open. Blood preserves existing directories
 and rejects trailing slashes. The pinned oracle crashes on a trailing slash,
-so the suite checks both directory cases separately from parity.
+so the suite checks both directory cases separately from parity. A candidate
+refusal is a safety behavior, not a matching oracle result.
 
 The publication suite covers sitemap builds, standalone RSS exports and
 conflicting options. Blood rejects RSS filenames ending in `/` because the
-pinned Zig compiler crashes on that input. This case is outside the matrix.
+pinned Zig compiler crashes on that input. This case is outside the matrix;
+the refusal is not counted as parity.
 
 ```sh
 python3 -B tests/llms_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
@@ -141,18 +157,25 @@ wiki fragments, nested includes, semantic relations and duplicate headings.
 Each runs cold, warm, refreshed, edited, with corrupt and missing HTML,
 then with damage to the manifest, Doctor cache and proof reports.
 
+The intentional `spike-validate` mismatch is kept separate in
+`scripts/parity.py`: it exercises the Blood-only spike rather than the
+production validation route. The full runner reports it as a failure; the
+explicit skip does not make it a match. `bloodmark` is also Blood-only.
+
 ## Release blockers in priority order
 
-1. **Extend incremental reuse.** Adapter inputs and publication head metadata
+1. **Resolve the CLI gaps.** Missing-input and invalid-tree scan output, hosted
+   Pages llms projection, and actual parallel scheduling remain open as above.
+2. **Extend incremental reuse.** Adapter inputs and publication head metadata
    still use rendered fingerprints. Fragment targets still render during
    preflight to collect headings. The heading cache is written but not read.
-2. **Restore the automation interface.** The minimal profile now
+3. **Restore the automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI layout rules support
    exact page IDs. Glob and role selectors and CLI rule combinations with
    profiles remain unsupported. Explicit theme builds with profile
    verification metadata remain unsupported.
-3. **Complete independent evidence.** All five hostile trees run through
+4. **Complete independent evidence.** All five hostile trees run through
    validation, HTML, IR, working and complete RAG, and context. These probes
    compare bytes against Zig. Independent output checks remain open. Zig's deterministic
    parser, tokenizer and renderer properties in `src/fuzz.zig` still need
