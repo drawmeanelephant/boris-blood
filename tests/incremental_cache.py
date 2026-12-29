@@ -135,6 +135,50 @@ def render_probe(root):
 
 
 
+def compare_preflight_failures(candidate, root):
+    """Check graph rejection and the first fragment error after a warm build."""
+    with tempfile.TemporaryDirectory() as tmp:
+        site = Path(tmp)
+        shutil.copytree(root / "themes", site / "themes")
+        shutil.copytree(root / "static", site / "static")
+        content = site / "content"
+        content.mkdir()
+        (content / "target.md").write_text("# Present\n")
+        (content / "a.md").write_text("# A\n\n[[target#present]]\n")
+        (content / "a-z.md").write_text("# Z\n\n[[target#present]]\n")
+        for step in ("cold", "warm", "duplicate-page-id", "source-order"):
+            if step == "duplicate-page-id":
+                (content / "duplicate.md").write_text("---\nid: target\n---\n# Duplicate\n")
+            if step == "source-order":
+                (content / "duplicate.md").unlink()
+                (content / "a.md").write_text("# A\n\n[[target#first-missing]]\n")
+                (content / "a-z.md").write_text("# Z\n\n[[target#second-missing]]\n")
+            results = []
+            for binary, name in ((root / "zig-out/bin/boris", "zig"), (candidate, "blood")):
+                if step != "cold":
+                    (site / name).rename(site / "dist")
+                before = snapshot(site / "dist") if step not in ("cold", "warm") else None
+                build = subprocess.run([binary, "build", "--incremental"], cwd=site, capture_output=True, timeout=30)
+                if before is None:
+                    assert build.returncode == 0, (name, step, build.stderr)
+                    results.append((build.returncode, build.stdout, build.stderr))
+                else:
+                    assert build.returncode != 0 and snapshot(site / "dist") == before, (name, step)
+                    validate = subprocess.run([binary, "validate"], cwd=site, capture_output=True, timeout=30)
+                    assert validate.returncode != 0 and snapshot(site / "dist") == before, (name, step, "validate")
+                    if step == "duplicate-page-id":
+                        assert b"EDUPLICATEID" in build.stderr and b"target" in build.stderr, build.stderr
+                    else:
+                        assert b"a.md:3:1" in build.stderr and b"target#first-missing" in build.stderr, build.stderr
+                        assert b"second-missing" not in build.stderr, build.stderr
+                    results.append((build.returncode, build.stdout, build.stderr,
+                                    validate.returncode, validate.stdout, validate.stderr))
+                (site / "dist").rename(site / name)
+            assert results[0] == results[1], (step, results)
+            assert snapshot(site / "zig") == snapshot(site / "blood"), step
+        print("duplicate page ID and source-order failures match Zig; last-good output and validate preserved")
+
+
 def compare(candidate, root, case):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)
@@ -302,6 +346,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--render-probe":
         render_probe(Path(sys.argv[2]).resolve())
         sys.exit()
+    compare_preflight_failures(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
     for fixture in ("valid", "theme", "starter", "fragment", "include", "semantic-relations", "wiki-heading-fragments"):
         compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), fixture)
     for mode in ("textile", "cooklang", "head"):
