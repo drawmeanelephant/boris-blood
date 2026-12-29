@@ -1785,12 +1785,22 @@ fn source_order(pages: Vec<boris.core.Page>) -> Vec<u64> {
 fn harvest_html_headings(
     pages: Vec<boris.core.Page>,
     plans: Vec<boris.core.HtmlPagePlan>,
+    prior: Map<str, PriorHeadings>,
+    keys: Map<str, str>,
 ) -> Result<Vec<boris.core.HeadingPage>, Vec<boris.core.Diagnostic>> {
     let headings: Vec<boris.core.HeadingPage> = []
     for index in source_order(pages).view_of() {
         let page: boris.core.Page = pages[index]
         let ids: Vec<str> = []
         if is_fragment_target(plans, page.id.clone()) {
+            if prior.lookup(page.id) is .Some(entry) {
+                if keys.lookup(page.id) is .Some(key) {
+                    if entry.key == key {
+                        headings.push(boris.core.HeadingPage { page_id: page.id.clone(), ids: entry.ids.clone() })
+                        continue
+                    }
+                }
+            }
             // Heading discovery is shared across targets. Refuse raw HTML only
             // during target rendering so diagnostics follow page order.
             match boris.core.render_boris_body(plans[index].bootstrap.clone(), page.source_path, page.body_line_base, false, false, "") {
@@ -1986,7 +1996,11 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         .Ok(found) => found,
         .Err(code) => return .Err(code),
     }
-    let headings: Vec<boris.core.HeadingPage> = match harvest_html_headings(pages, plans) {
+    let prior = if config.command == "build" && config.incremental && config.input_format == .Markdown {
+        prior_headings(config.html_dir) ?? Map.new<str, PriorHeadings>()
+    } else { Map.new<str, PriorHeadings>() }
+    let keys = heading_keys(compiled, pages, plans)
+    let headings: Vec<boris.core.HeadingPage> = match harvest_html_headings(pages, plans, prior, keys) {
         .Ok(found) => found,
         .Err(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
     }

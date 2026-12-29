@@ -332,20 +332,29 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
     std.sys.write_text(std.path.join(stage, ".boris-cache/heading-harvest.json"), snapshot)?
 }
 
-fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Vec<str>) -> str {
+fn heading_cache_key(material: std.bytes.Bytes, doclinks: [u8]) -> str {
     let content = boris.core.sha256_hex(material.view_of())
-    let key = if doclinks.len() == 0 {
-        "00${content}0000000000000000000000000000000000000000000000000000000000000000"
-    } else {
-        let framed = std.bytes.Bytes.new()
-        framed.push_str(DOCLINK_DOMAIN)
-        boris.core.cache_field(mut framed, doclinks)
-        "01${content}${boris.core.sha256_hex(framed.view_of())}"
+    if doclinks.len() == 0 {
+        return "00${content}0000000000000000000000000000000000000000000000000000000000000000"
     }
+    let framed = std.bytes.Bytes.new()
+    framed.push_str(DOCLINK_DOMAIN)
+    boris.core.cache_field(mut framed, doclinks)
+    "01${content}${boris.core.sha256_hex(framed.view_of())}"
+}
+
+fn heading_cache_digest(id: str, key: str, ids: Vec<str>) -> str {
     let integrity = std.bytes.Bytes.new()
     integrity.push_str("boris-heading-harvest:ids")
     boris.core.cache_field(mut integrity, id)
     boris.core.cache_field(mut integrity, key)
+    boris.core.cache_size(mut integrity, ids.len())
+    for heading in ids.view_of() { boris.core.cache_field(mut integrity, heading) }
+    boris.core.sha256_hex(integrity.view_of())
+}
+
+fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Vec<str>) -> str {
+    let key = heading_cache_key(material, doclinks)
     let seen = Set.new<str>()
     let unique: Vec<str> = []
     for id in ids.view_of() {
@@ -353,14 +362,74 @@ fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Ve
         seen.insert(id.clone())
         unique.push(id.clone())
     }
-    boris.core.cache_size(mut integrity, unique.len())
     let quoted: Vec<str> = []
     for heading in unique.view_of() {
-        boris.core.cache_field(mut integrity, heading)
         quoted.push(boris.core.watch_quote(heading))
     }
-    let digest = boris.core.sha256_hex(integrity.view_of())
+    let digest = heading_cache_digest(id, key, unique)
     "    {\n      \"entity_id\": ${boris.core.watch_quote(id)},\n      \"harvest_key\": \"${key}\",\n      \"ids_digest\": \"${digest}\",\n      \"ids\": [${std.text.join(quoted, ", ")}]\n    }"
+}
+
+struct PriorHeadings {
+    key: str
+    ids: Vec<str>
+}
+
+fn prior_headings(root: str) -> Option<Map<str, PriorHeadings>> needs { std.sys.Fs } {
+    let data = watch_read_output(root, ".boris-cache/heading-harvest.json")?
+    let check = std.json.Cursor.new(data)
+    try { check.skip_value()? } catch { std.json.Bad { .. } => return .None }
+    if !check.at_end() { return .None }
+    let json = std.json.Cursor.new(data)
+    if pv_str(pv_field(json, "format")?)? != "boris-heading-harvest-v3" { return .None }
+    let rows = pv_field(json, "entries")?
+    if !pv_expect(rows, .Array) { return .None }
+    let prior = Map.new<str, PriorHeadings>()
+    while true {
+        let next = try { rows.next_elem()? } catch { std.json.Bad { .. } => return .None }
+        if next is .Some(row) {
+            let id = pv_str(pv_field(row, "entity_id")?)?
+            let key = pv_str(pv_field(row, "harvest_key")?)?
+            let digest = pv_str(pv_field(row, "ids_digest")?)?
+            let ids = pv_str_array(pv_field(row, "ids")?)?
+            if prior.lookup(id).is_some() || ids.is_empty() { return .None }
+            let seen = Set.new<str>()
+            for heading in ids.view_of() {
+                if seen.contains(heading) { return .None }
+                seen.insert(heading.clone())
+            }
+            if digest != heading_cache_digest(id, key, ids) { return .None }
+            prior.insert(id, PriorHeadings { key: key, ids: ids })
+        } else { break }
+    }
+    .Some(prior)
+}
+
+fn heading_keys(compiled: boris.core.Compiled, pages: Vec<boris.core.Page>, plans: Vec<boris.core.HtmlPagePlan>) -> Map<str, str> {
+    let graph = Map.new<str, Vec<boris.core.Edge>>()
+    for edge in compiled.edges.view_of() {
+        let key = "${edge.from.type_name}:${edge.from.value}"
+        let edges: Vec<boris.core.Edge> = graph.get(key) ?? []
+        edges.push(edge.clone())
+        graph.insert(key, edges)
+    }
+    let titles = Map.new<str, str>()
+    for page in pages.view_of() { titles.insert(page.id.clone(), page.title.clone() ?? "") }
+    let sources = Map.new<str, str>()
+    for input in compiled.sources.view_of() {
+        if input.text is .Some(text) {
+            sources.insert(boris.core.relative_source_path(input.path, input.root), text.clone())
+        }
+    }
+    let keys = Map.new<str, str>()
+    for i in 0..pages.len() {
+        let page = pages[i]
+        if sources.lookup(page.source_path) is .Some(raw) {
+            let content = cache_content(page.id, raw, .Markdown, sources, titles, graph)
+            keys.insert(page.id.clone(), heading_cache_key(content, plans[i].doclinks.material.view_of()))
+        }
+    }
+    keys
 }
 
 fn evidence_report(file: str, bytes: str) -> str {
