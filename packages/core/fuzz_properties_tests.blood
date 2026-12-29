@@ -1,0 +1,46 @@
+namespace boris.core
+
+// Park-Miller generator: fixed arithmetic and seed make failures replayable.
+fn fuzz_next(state: u64) -> u64 { (state * 48271) % 2147483647 }
+
+fn fuzz_text(seed: u64, length: u64) -> str {
+    let state = seed
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < length {
+        state = fuzz_next(state)
+        out.push_byte((32 + state % 95).to_u8())
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+test "bounded deterministic frontmatter parser and component renderer properties" {
+    let state: u64 = 185987133
+    let frontmatter: Vec<str> = ["---\ntitle: Hello\nparent: a/b\nstatus: draft\ntags: [x, y]\n---\nbody\n", "---\ntitle: \"Quoted: value\"\nid: guides/intro\n---\n", "---\nfoo: bar\n---\n", "---\ntags: [a, b, c\n---\n", "---\nstatus: nope\n---\n", "---\ntitle: X\n", "", "no fence\n", "---\nparent: ..\n---\n"]
+    let components: Vec<str> = ["<Aside kind=\"tip\" id=\"a1\">\nBody\n</Aside>\n", "<Aside kind=\"danger\" id=\"bad!\">\nx\n</Aside>\n", "<Figure>\nnope\n</Figure>\n", "<Aside>\nunterminated\n", "<Aside>\n<Aside>\nnested\n</Aside>\n</Aside>\n", "plain text only\n", "<Details summary=\"a & b\">\nx\n</Details>\n"]
+    let i: u64 = 0
+    while i < 256 {
+        state = fuzz_next(state)
+        let random = if i % 3 == 0 { "${fuzz_text(state, state % 509)}é界" } else { fuzz_text(state, state % 513) }
+        let source = if i % 5 == 0 { frontmatter[(state % frontmatter.len())].clone() } else { random.clone() }
+        match parse_frontmatter("fuzz.md", source) {
+            .Ok(fm) => assert source.ends_with(fm.body),
+            .Err(_) => {},
+        }
+        let body = if i % 4 == 0 { components[(state % components.len())].clone() } else if i % 3 == 0 { "# H\n\n**b** and *i*\n${random}" } else { random }
+        let scan = scan_components(body, "fuzz.md", 0)
+        for segment in scan.segments.view_of() {
+            assert segment.body.start <= segment.body.end
+            assert segment.body.end <= body.len()
+        }
+        if i < 128 {
+            match render_boris_body(body, "fuzz.md", 0, false, false, "fuzz.html") {
+                .Ok(_) => {},
+                .Err(_) => {},
+            }
+        }
+        i += 1
+    }
+    assert i == 256
+}

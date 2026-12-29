@@ -167,14 +167,12 @@ then with damage to the manifest, Doctor cache and proof reports.
    over globs, the most specific glob wins over roles, and equally specific
    matching globs are refused. Explicit theme builds with profile verification
    metadata remain unsupported.
-3. **Complete independent evidence.** All five hostile trees run through
-   validation, HTML, IR, working and complete RAG, and context. These probes
-   compare bytes against Zig. Independent output checks remain open. Zig's deterministic
-   parser, tokenizer and renderer properties in `src/fuzz.zig` still need
-   Blood equivalents. `tests/graph_properties.py` independently checks all
-   125 three-page parent graphs, including missing parents, self-parenting,
-   cycles and combinations of those errors; duplicate IDs and larger graphs
-   remain outside that check. Phase timings vary per run; the inventory compares the timings schema and deterministic counters instead of raw nanoseconds. Run the full
+3. **Complete independent evidence.** The five hostile trees now have
+   fixture-specific independent checks in `tests/hostile_invariants.py`, in
+   addition to Zig byte comparisons. Bounded parser, component and renderer
+   tests and their remaining gaps are recorded in `docs/FUZZ-125.md`.
+   `tests/graph_properties.py` independently checks all 125 three-page
+   parent graphs, four larger graphs, and duplicate IDs. Phase timings vary per run; the inventory compares the timings schema and deterministic counters instead of raw nanoseconds. Run the full
    `scripts/parity.py --skip-cases spike-validate` and
    `tests/adapter_parity.py` suites alongside this inventory on both Linux
    and macOS. Keep the intentional spike mismatch as a separate CI check.
