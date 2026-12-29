@@ -410,6 +410,15 @@ fn scan_references(body: str, locus: str, line_base: u64) -> ScanResult {
     ScanResult { hits: hits, diagnostic: .None }
 }
 
+pub fn source_reference_targets(source: str) -> Vec<str> {
+    let targets: Vec<str> = []
+    let scanned = scan_references(body_of(source), "", 0)
+    for hit in scanned.hits.view_of() {
+        if !targets.contains(hit.target) { targets.push(hit.target.clone()) }
+    }
+    targets
+}
+
 fn valid_include_path(path: str) -> bool {
     if path.is_empty() || path.starts_with("/") || path.starts_with("\\") || path.contains("\\") { return false }
     for segment in path.split("/") {

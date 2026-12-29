@@ -40,6 +40,7 @@ pub fn status_name(s: Status) -> str {
 
 pub struct Diagnostic {
     pub is_warning: bool = false
+    pub is_info: bool = false
     pub code: str
     pub path: str
     pub line: u64

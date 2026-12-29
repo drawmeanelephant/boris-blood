@@ -1,0 +1,47 @@
+name: Packaging rehearsal
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - os: macos-15
+            platform: macos-arm64
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Blood
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-${{ matrix.platform }}.tar.gz'
+          echo '${{ matrix.sha256 }}  blood.tar.gz' | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          chmod +x toolchain/blood
+          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - name: Package and exercise outside checkout
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/package"
+          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/rehearsal.log"
+          git diff --exit-code -- package.lock
+      - name: Retain rehearsal artifacts and log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaging-rehearsal-${{ matrix.platform }}
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error

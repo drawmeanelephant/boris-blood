@@ -319,12 +319,38 @@ fn valid_target_name(name: str) -> bool {
     true
 }
 
-fn valid_selector(selector: str) -> bool {
+pub fn valid_selector(selector: str) -> bool {
     if selector == "role:trunk" || selector == "role:satellite" { return true }
     if selector.starts_with("id:") {
         return validate_entity_id(selector[3..selector.len()].clone())
     }
+    if selector.starts_with("glob:") {
+        let pattern = selector[5..selector.len()].clone()
+        if pattern.is_empty() || pattern.len() > 255 || pattern.contains("\\") { return false }
+        for part in pattern.split("/").view_of() {
+            if part.is_empty() || part == "." || part == ".." { return false }
+            if part != "*" && part.contains("*") { return false }
+            for cp in part.chars() {
+                if cp == 32 || cp == 9 || cp == 10 || cp == 13 { return false }
+            }
+        }
+        return true
+    }
     false
+}
+
+pub fn selector_rank(selector: str) -> u64 {
+    if selector.starts_with("id:") { return 1 }
+    if selector.starts_with("glob:") { return 2 }
+    3
+}
+
+pub fn compare_layout_rules(a: PlanLayoutRule, b: PlanLayoutRule) -> Ordering {
+    let ar = selector_rank(a.selector)
+    let br = selector_rank(b.selector)
+    if ar < br { return .Less }
+    if ar > br { return .Greater }
+    cmp_str(a.selector, b.selector)
 }
 
 fn valid_pubkey(pubkey: str) -> bool {
@@ -709,7 +735,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
         }
         .None => {}
     }
-    layout_rules.sort_by(|a: PlanLayoutRule, b: PlanLayoutRule| -> Ordering { cmp_str(a.selector.clone(), b.selector.clone()) })
+    layout_rules.sort_by(|a: PlanLayoutRule, b: PlanLayoutRule| -> Ordering { compare_layout_rules(a, b) })
     let sitemap: Option<PlanPathProj> = .None
     match cursor_field(c, "sitemap") {
         .Some(sc) => {

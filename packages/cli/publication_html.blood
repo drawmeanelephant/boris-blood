@@ -6,7 +6,7 @@ fn publication_escape(text: str) -> str {
     finish(mut b)
 }
 
-fn publication_head(strict: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
+fn publication_head(strict: bool, xhtml: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
     let b = std.bytes.Bytes.new()
     let url = publication_escape("${base}/${html_route(page.id)}")
     let title = publication_escape(boris.core.display_title(page))
@@ -23,7 +23,8 @@ fn publication_head(strict: bool, base: str, page: boris.core.Page, rss: Option<
     if rss is .Some(feed) {
         b.push_str("<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${publication_escape(base)}/${publication_escape(feed.path)}\">\n")
     }
-    finish(mut b)
+    let result = finish(mut b)
+    if xhtml { result.replace(">\n", " />\n") } else { result }
 }
 
 fn rss_date(date: str) -> str {
