@@ -49,6 +49,16 @@ class CollectionTests(unittest.TestCase):
             gate = benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'wrong')['verdict'], 'fail')
+            archived_input = args.archive / 'input-bytes/content/leaf.md'
+            saved_input = archived_input.read_bytes()
+            archived_input.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived_input.write_bytes(saved_input)
+            archived_edit = args.archive / 'edit-bytes/leaf'
+            saved_edit = archived_edit.read_bytes()
+            archived_edit.write_bytes(b'tampered')
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+            archived_edit.write_bytes(saved_edit)
             metadata_path = args.archive / 'metadata.json'
             metadata = json.loads(metadata_path.read_text())
             metadata['build_records'] = True

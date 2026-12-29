@@ -1,12 +1,13 @@
 """Report release qualification status; rehearsal archives cannot qualify."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
-from benchmark_release import digest, manifest, trees_equal, verify_proof_inventory
+from benchmark_release import digest, manifest, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 
 def read_json(path):
@@ -24,6 +25,20 @@ def validate_archive(path, metadata):
             raise ValueError('missing metadata: ' + field)
     if not metadata['fixture_manifest'] or set(metadata['edits']) != {'leaf', 'shared'} or set(metadata['binaries']) != {'zig', 'blood'}:
         raise ValueError('incomplete input metadata')
+    if manifest(path / 'input-bytes') != metadata['fixture_manifest']:
+        raise ValueError('archived fixture differs from input manifest')
+    edits = {}
+    for scenario in ('leaf', 'shared'):
+        data = (path / 'edit-bytes' / scenario).read_bytes()
+        entry = metadata['edits'][scenario]
+        if hashlib.sha256(data).hexdigest() != entry['sha256']:
+            raise ValueError('archived edit differs from digest')
+        edits[scenario] = (entry['path'], data)
+    if metadata.get('fixture_pin_sha256'):
+        pin = path / 'fixture-pin.json'
+        if digest(pin) != metadata['fixture_pin_sha256']:
+            raise ValueError('fixture pin changed')
+        validate_fixture_pin(read_json(pin), metadata['fixture_manifest'], edits)
     if metadata.get('build_records'):
         for engine, revision in (('zig', metadata['oracle_revision']), ('blood', metadata['candidate_sha'])):
             build_dir = path / 'builds' / engine

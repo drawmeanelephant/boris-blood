@@ -245,6 +245,14 @@ def collect(args):
     if archive == source or source in archive.parents:
         raise ValueError('archive must be outside fixture')
     archive.mkdir(parents=True, exist_ok=False)
+    shutil.copytree(source, archive / 'input-bytes')
+    if manifest(archive / 'input-bytes') != source_manifest:
+        raise ValueError('fixture changed while archiving')
+    (archive / 'edit-bytes').mkdir()
+    for scenario, (_, data) in edits.items():
+        (archive / 'edit-bytes' / scenario).write_bytes(data)
+    if fixture_pin:
+        shutil.copyfile(fixture_pin, archive / 'fixture-pin.json')
     if build_paths['zig']:
         for engine in ('zig', 'blood'):
             shutil.copytree(build_paths[engine], archive / 'builds' / engine)
