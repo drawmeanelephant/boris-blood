@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -31,16 +32,91 @@ class CollectionTests(unittest.TestCase):
                 archive=root / 'archive', leaf='content/leaf.md', shared='content/includes/shared.md',
                 leaf_bytes=leaf, shared_bytes=shared, candidate_sha='candidate', oracle_revision='oracle',
                 blood_toolchain='test', zig_toolchain='test', host_details='synthetic')
+            expected = root / 'expected.json'
+            expected.write_text('{}')
+            args.expected_input_manifest = expected
+            with self.assertRaisesRegex(ValueError, 'pinned input manifest'):
+                benchmark_release.collect(args)
+            args.expected_input_manifest = None
             results = benchmark_release.collect(args)
             self.assertEqual(set(results), {'cold', 'leaf', 'shared'})
-            samples = json.loads((args.archive / 'shared/samples.json').read_text())
+            samples = json.loads((args.archive / 'shared/set-01/samples.json').read_text())
             self.assertEqual(len(samples), 10)
             self.assertEqual([m['engine'] for m in samples[1]], ['blood', 'zig'])
-            self.assertTrue((args.archive / 'shared/pair-01/zig/clean-manifest.json').exists())
+            self.assertTrue((args.archive / 'shared/set-01/pair-01/zig/clean-manifest.json').exists())
             self.assertEqual(json.loads((args.archive / 'metadata.json').read_text())['mode'], 'rehearsal')
             gate = benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
             self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'wrong')['verdict'], 'fail')
+            (args.archive / 'cold/set-01/pair-01/zig/measured/stdout').unlink()
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
+
+    def test_noisy_scenario_retries_entire_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / 'fixture'
+            (fixture / 'content').mkdir(parents=True)
+            (fixture / 'content/leaf').write_text('leaf')
+            (fixture / 'content/shared').write_text('shared')
+            replacement = root / 'replacement'
+            replacement.write_text('changed')
+            zig, blood = root / 'zig', root / 'blood'
+            zig.write_text('zig')
+            blood.write_text('blood')
+            zig, blood = zig.resolve(), blood.resolve()
+            reasons = []
+            args = argparse.Namespace(fixture=fixture, zig=zig, blood=blood, archive=root / 'archive',
+                leaf='content/leaf', shared='content/shared', leaf_bytes=replacement, shared_bytes=replacement,
+                candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
+                host_details='synthetic', retry=lambda scenario: reasons.append(scenario) or 'load investigated')
+
+            def fake_run(binary, site, incremental, log):
+                output = site / 'dist'
+                output.mkdir(exist_ok=True)
+                (output / 'index').write_text('same')
+                pair = next((part for part in log.parts if part.startswith('pair-')), 'pair-01')
+                odd = int(pair[5:]) % 2
+                wall = (1.0 if odd else 1.8) if binary == blood and 'set-01' in log.parts else (1.2 if binary == blood else 1.0)
+                result = {'command': [], 'exit_code': 0, 'wall_seconds': wall,
+                          'peak_rss_bytes': 100, 'success': True, 'timed_out': False}
+                log.mkdir(parents=True)
+                (log / 'stdout').write_text('')
+                (log / 'stderr').write_text('')
+                (log / 'process.json').write_text(json.dumps(result))
+                return result
+
+            with mock.patch.object(benchmark_release, 'run', side_effect=fake_run):
+                result = benchmark_release.collect(args)
+            self.assertEqual(reasons, ['cold', 'leaf', 'shared'])
+            self.assertEqual(result['cold']['verdict'], 'pass')
+            self.assertEqual(len(result['cold']['sets']), 2)
+            for attempt in ('set-01', 'set-02'):
+                self.assertEqual(len(json.loads((args.archive / 'cold' / attempt / 'samples.json').read_text())), 10)
+            self.assertEqual(benchmark_gate.verdict({'linux-x86_64': args.archive}, 'candidate')['verdict'], 'pending')
+
+    def test_proof_mismatch_rejects_warmup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / 'fixture'
+            (fixture / 'content').mkdir(parents=True)
+            (fixture / 'content/leaf.md').write_text('leaf')
+            (fixture / 'content/shared.md').write_text('shared')
+            replacement = root / 'replacement'
+            replacement.write_text('changed')
+            binaries = []
+            for name in ('zig', 'blood'):
+                binary = root / name
+                binary.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nPath("dist").mkdir(exist_ok=True)\nPath("dist/index").write_text("same")\nPath("proof").mkdir(exist_ok=True)\nPath("proof/data").write_text(' + repr(name) + ')\n')
+                binary.chmod(0o755)
+                binaries.append(binary)
+            args = argparse.Namespace(fixture=fixture, zig=binaries[0], blood=binaries[1],
+                archive=root / 'archive', leaf='content/leaf.md', shared='content/shared.md',
+                leaf_bytes=replacement, shared_bytes=replacement, candidate_sha='candidate',
+                oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
+                host_details='synthetic', proof_path='proof')
+            with self.assertRaisesRegex(ValueError, 'output mismatch'):
+                benchmark_release.collect(args)
+            self.assertEqual(benchmark_gate.verdict({'macos-arm64': args.archive}, 'candidate')['verdict'], 'fail')
 
     def test_missing_archive_is_pending_and_invalid_archive_fails(self):
         self.assertEqual(benchmark_gate.verdict({}, 'sha')['verdict'], 'pending')

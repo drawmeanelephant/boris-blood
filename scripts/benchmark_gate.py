@@ -4,6 +4,66 @@ import json
 from pathlib import Path
 import sys
 
+from benchmark_budget import evaluate_attempts
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def validate_archive(path, metadata):
+    """Validate rehearsal evidence integrity, without asserting provenance."""
+    if metadata['mode'] != 'rehearsal' or metadata['qualification'] != 'pending' or metadata['collection_status'] != 'complete':
+        raise ValueError('unsupported archive mode')
+    if metadata['limits'] != {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0} or metadata['timeout_seconds'] != 120:
+        raise ValueError('limits or timeout changed')
+    for field in ('candidate_sha', 'oracle_revision', 'blood_toolchain', 'zig_toolchain', 'host_details', 'platform', 'machine'):
+        if not isinstance(metadata[field], str) or not metadata[field].strip():
+            raise ValueError('missing metadata: ' + field)
+    if not metadata['fixture_manifest'] or set(metadata['edits']) != {'leaf', 'shared'} or set(metadata['binaries']) != {'zig', 'blood'}:
+        raise ValueError('incomplete input metadata')
+    for scenario in ('cold', 'leaf', 'shared'):
+        directory = path / scenario
+        recorded = read_json(directory / 'verdict.json')
+        sets = recorded['sets']
+        if not isinstance(sets, list) or not 1 <= len(sets) <= 2:
+            raise ValueError('invalid attempt count')
+        attempts = []
+        for number in range(1, len(sets) + 1):
+            set_dir = directory / f'set-{number:02d}'
+            samples = read_json(set_dir / 'samples.json')
+            attempts.append(samples)
+            for i in range(-1, 10):
+                pair = set_dir / ('warmup' if i < 0 else f'pair-{i+1:02d}')
+                output, proof = {}, {}
+                for engine in ('zig', 'blood'):
+                    log = pair / engine
+                    output[engine] = read_json(log / 'output-manifest.json')
+                    if not isinstance(output[engine], dict) or not output[engine]:
+                        raise ValueError('missing output manifest')
+                    if metadata.get('proof_path'):
+                        proof[engine] = read_json(log / 'proof-manifest.json')
+                        if not proof[engine]: raise ValueError('missing proof')
+                    for stage in (('measured',) if scenario == 'cold' else ('prime', 'measured', 'clean')):
+                        process = read_json(log / stage / 'process.json')
+                        if process['success'] is not True or process['exit_code'] != 0 or process['timed_out'] is not False:
+                            raise ValueError('failed process')
+                        for file in ('stdout', 'stderr'):
+                            if not (log / stage / file).is_file(): raise ValueError('missing process log')
+                        if stage == 'measured' and i >= 0:
+                            sample = next(m for m in samples[i] if m['engine'] == engine)
+                            if any(sample[k] != process[k] for k in ('wall_seconds', 'peak_rss_bytes')):
+                                raise ValueError('sample differs from process')
+                    if scenario != 'cold':
+                        if read_json(log / 'clean-manifest.json') != output[engine]:
+                            raise ValueError('clean output mismatch')
+                        if metadata.get('proof_path') and read_json(log / 'clean-proof-manifest.json') != proof[engine]:
+                            raise ValueError('clean proof mismatch')
+                if output['zig'] != output['blood'] or (metadata.get('proof_path') and proof['zig'] != proof['blood']):
+                    raise ValueError('engine output mismatch')
+        if evaluate_attempts(attempts, recorded.get('retry_reason')) != recorded:
+            raise ValueError('recorded verdict mismatch')
+
 
 def verdict(archives, candidate_sha):
     result = {'candidate_sha': candidate_sha, 'platforms': {}}
@@ -17,10 +77,11 @@ def verdict(archives, candidate_sha):
             if metadata['candidate_sha'] != candidate_sha:
                 result['platforms'][name] = {'verdict': 'fail', 'reason': 'candidate SHA mismatch'}
             else:
+                validate_archive(Path(path), metadata)
                 # No current collector verifies all approved host, input,
                 # toolchain, child-RSS and proof requirements. Fail closed.
                 result['platforms'][name] = {'verdict': 'pending', 'reason': 'qualification evidence not implemented; rehearsal cannot qualify'}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
             result['platforms'][name] = {'verdict': 'fail', 'reason': 'invalid archive metadata'}
     states = [p['verdict'] for p in result['platforms'].values()]
     result['verdict'] = 'fail' if 'fail' in states else 'pending'

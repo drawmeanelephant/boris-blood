@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -52,13 +53,15 @@ def run(binary, root, incremental, log):
     else:
         raise ValueError(f"unsupported platform: {system}")
     start = time.monotonic()
+    process = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
-        p = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
-        elapsed = time.monotonic() - start
-        out, err, code = p.stdout, p.stderr, p.returncode
-    except subprocess.TimeoutExpired as exc:
-        elapsed = time.monotonic() - start
-        out, err, code = exc.stdout or b'', exc.stderr or b'', None
+        out, err = process.communicate(timeout=TIMEOUT)
+        code = process.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        out, err = process.communicate()
+        code = None
+    elapsed = time.monotonic() - start
     log.mkdir(parents=True)
     (log / 'stdout').write_bytes(out)
     (log / 'stderr').write_bytes(err)
@@ -88,13 +91,41 @@ def edit(root, relative, replacement):
     path.write_bytes(replacement)
 
 
+def host_observation():
+    """Record observable host facts; they do not prove approved isolation."""
+    info = {'system': platform.system(), 'machine': platform.machine(),
+            'kernel': platform.release(), 'cpu': None, 'ram_bytes': None}
+    try:
+        if info['system'] == 'Darwin':
+            info['cpu'] = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
+            info['ram_bytes'] = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True).strip())
+        elif info['system'] == 'Linux':
+            cpuinfo = Path('/proc/cpuinfo').read_text()
+            match = re.search(r'^model name\s*:\s*(.+)$', cpuinfo, re.M)
+            info['cpu'] = match.group(1) if match else None
+            mem = re.search(r'^MemTotal:\s*(\d+)\s+kB', Path('/proc/meminfo').read_text(), re.M)
+            info['ram_bytes'] = int(mem.group(1)) * 1024 if mem else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    info['approved_host_verified'] = False
+    return info
+
+
 def collect(args):
     source = args.fixture.resolve()
+    proof_path = getattr(args, 'proof_path', None)
+    if proof_path and (Path(proof_path).is_absolute() or '..' in Path(proof_path).parts):
+        raise ValueError('proof path must be relative to the site')
     if (source / 'dist').exists() or (source / '.boris').exists():
         raise ValueError('fixture must not contain dist or .boris state')
     source_manifest = manifest(source)
+    expected = getattr(args, 'expected_input_manifest', None)
+    if expected and json.loads(expected.read_text()) != source_manifest:
+        raise ValueError('fixture does not match pinned input manifest')
     edits = {'leaf': (args.leaf, args.leaf_bytes.read_bytes()),
              'shared': (args.shared, args.shared_bytes.read_bytes())}
+    if edits['leaf'][0] == edits['shared'][0]:
+        raise ValueError('leaf and shared edits must use different paths')
     for scenario, (name, content) in edits.items():
         path = source / name
         if path.is_symlink() or not path.is_file() or source not in path.resolve().parents or path.read_bytes() == content:
@@ -104,61 +135,81 @@ def collect(args):
     if archive == source or source in archive.parents:
         raise ValueError('archive must be outside fixture')
     archive.mkdir(parents=True, exist_ok=False)
-    metadata = {'mode': 'rehearsal', 'qualification': 'pending', 'platform': platform.platform(),
-                'machine': platform.machine(), 'candidate_sha': args.candidate_sha,
+    metadata = {'mode': 'rehearsal', 'qualification': 'pending', 'collection_status': 'incomplete', 'platform': platform.platform(),
+                'machine': platform.machine(), 'observed_host': host_observation(), 'candidate_sha': args.candidate_sha,
                 'oracle_revision': args.oracle_revision, 'blood_toolchain': args.blood_toolchain,
                 'zig_toolchain': args.zig_toolchain, 'host_details': args.host_details,
                 'fixture_manifest': source_manifest, 'edits': {s: {'path': p, 'sha256': hashlib.sha256(b).hexdigest()} for s, (p, b) in edits.items()},
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
                 'rss_method': '/usr/bin/time maximum resident set size; child-tree accounting unverified',
-                'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
+                'proof_path': proof_path, 'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     verdicts = {}
     with tempfile.TemporaryDirectory(prefix='boris-bench-') as temp:
         tmp = Path(temp)
         for scenario in SCENARIOS:
-            samples = []
-            # Warm-up pair followed by ten alternating timed pairs.
-            for i in range(-1, 10):
-                order = ('zig', 'blood') if i < 0 or i % 2 == 0 else ('blood', 'zig')
-                measurements, trees = {}, {}
-                for engine in order:
-                    root = tmp / engine
-                    if root.exists():
-                        shutil.rmtree(root)
-                    prepare(source, root)
-                    log = archive / scenario / ('warmup' if i < 0 else f'pair-{i+1:02d}') / engine
-                    if scenario != 'cold':
-                        primed = run(binaries[engine], root, True, log / 'prime')
-                        if not primed['success']:
-                            raise ValueError(f'{scenario} {engine}: prime failed')
-                        edit(root, *edits[scenario])
-                    result = run(binaries[engine], root, scenario != 'cold', log / 'measured')
-                    if not result['success']:
-                        raise ValueError(f'{scenario} {engine}: build failed or timed out')
-                    trees[engine] = manifest(root / 'dist')
-                    (log / 'output-manifest.json').write_text(json.dumps(trees[engine], indent=2, sort_keys=True) + '\n')
-                    if scenario != 'cold':
-                        clean = tmp / 'clean'
-                        if clean.exists(): shutil.rmtree(clean)
-                        prepare(source, clean)
-                        edit(clean, *edits[scenario])
-                        clean_result = run(binaries[engine], clean, True, log / 'clean')
-                        clean_tree = manifest(clean / 'dist') if clean_result['success'] else None
-                        (log / 'clean-manifest.json').write_text(json.dumps(clean_tree, indent=2, sort_keys=True) + '\n')
-                        if not clean_result['success'] or clean_tree != trees[engine]:
-                            raise ValueError(f'{scenario} {engine}: clean rebuild mismatch')
-                    measurements[engine] = {'engine': engine, 'success': True, 'parity': True,
-                        'wall_seconds': result['wall_seconds'], 'peak_rss_bytes': result['peak_rss_bytes']}
-                if trees['zig'] != trees['blood']:
-                    raise ValueError(f'{scenario}: output mismatch')
-                if i >= 0:
-                    samples.append([measurements[e] for e in order])
-                    (archive / scenario / 'samples.json').write_text(json.dumps(samples, indent=2) + '\n')
-            result = evaluate_attempts([samples])
+            attempts = []
+            retry_reason = None
+            for attempt in range(2):
+                set_dir = archive / scenario / f'set-{attempt + 1:02d}'
+                samples = []
+                # Warm-up pair followed by ten alternating timed pairs.
+                for i in range(-1, 10):
+                    order = ('zig', 'blood') if i < 0 or i % 2 == 0 else ('blood', 'zig')
+                    measurements, trees, proofs = {}, {}, {}
+                    for engine in order:
+                        root = tmp / engine
+                        if root.exists():
+                            shutil.rmtree(root)
+                        prepare(source, root)
+                        log = set_dir / ('warmup' if i < 0 else f'pair-{i+1:02d}') / engine
+                        if scenario != 'cold':
+                            primed = run(binaries[engine], root, True, log / 'prime')
+                            if not primed['success']:
+                                raise ValueError(f'{scenario} {engine}: prime failed')
+                            edit(root, *edits[scenario])
+                        result = run(binaries[engine], root, scenario != 'cold', log / 'measured')
+                        if not result['success']:
+                            raise ValueError(f'{scenario} {engine}: build failed or timed out')
+                        trees[engine] = manifest(root / 'dist')
+                        if proof_path:
+                            proofs[engine] = manifest(root / proof_path)
+                            (log / 'proof-manifest.json').write_text(json.dumps(proofs[engine], indent=2, sort_keys=True) + '\n')
+                        (log / 'output-manifest.json').write_text(json.dumps(trees[engine], indent=2, sort_keys=True) + '\n')
+                        if scenario != 'cold':
+                            clean = tmp / 'clean'
+                            if clean.exists(): shutil.rmtree(clean)
+                            prepare(source, clean)
+                            edit(clean, *edits[scenario])
+                            clean_result = run(binaries[engine], clean, True, log / 'clean')
+                            clean_tree = manifest(clean / 'dist') if clean_result['success'] else None
+                            (log / 'clean-manifest.json').write_text(json.dumps(clean_tree, indent=2, sort_keys=True) + '\n')
+                            clean_proof = manifest(clean / proof_path) if clean_result['success'] and proof_path else None
+                            if proof_path:
+                                (log / 'clean-proof-manifest.json').write_text(json.dumps(clean_proof, indent=2, sort_keys=True) + '\n')
+                            if not clean_result['success'] or clean_tree != trees[engine] or (proof_path and clean_proof != proofs[engine]):
+                                raise ValueError(f'{scenario} {engine}: clean rebuild mismatch')
+                        measurements[engine] = {'engine': engine, 'success': True, 'parity': True,
+                            'wall_seconds': result['wall_seconds'], 'peak_rss_bytes': result['peak_rss_bytes']}
+                    if trees['zig'] != trees['blood'] or (proof_path and proofs['zig'] != proofs['blood']):
+                        raise ValueError(f'{scenario}: output mismatch')
+                    if i >= 0:
+                        samples.append([measurements[e] for e in order])
+                        (set_dir / 'samples.json').write_text(json.dumps(samples, indent=2) + '\n')
+                attempts.append(samples)
+                result = evaluate_attempts(attempts, retry_reason)
+                (archive / scenario / 'verdict.json').write_text(json.dumps(result, indent=2) + '\n')
+                if result['verdict'] != 'inconclusive' or attempt == 1:
+                    break
+                retry = getattr(args, 'retry', None)
+                retry_reason = retry(scenario) if retry else None
+                if not retry_reason or not retry_reason.strip():
+                    break
             verdicts[scenario] = result
-            (archive / scenario / 'samples.json').write_text(json.dumps(samples, indent=2) + '\n')
-            (archive / scenario / 'verdict.json').write_text(json.dumps(result, indent=2) + '\n')
+    if manifest(source) != source_manifest or any(digest(path) != metadata['binaries'][engine]['sha256'] for engine, path in binaries.items()):
+        raise ValueError('fixture or executable changed during collection')
+    metadata['collection_status'] = 'complete'
+    (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     return verdicts
 
 
@@ -168,7 +219,12 @@ def main():
         p.add_argument('--' + option, type=Path, required=True)
     for option in ('leaf', 'shared', 'candidate-sha', 'oracle-revision', 'blood-toolchain', 'zig-toolchain', 'host-details'):
         p.add_argument('--' + option, required=True)
+    p.add_argument('--expected-input-manifest', type=Path, help='require an exact JSON input manifest')
+    p.add_argument('--proof-path', help='relative proof output directory to compare')
+    p.add_argument('--interactive-retry', action='store_true', help='ask for load investigation before a noisy-set retry')
     args = p.parse_args()
+    if args.interactive_retry:
+        args.retry = lambda scenario: input(f'{scenario} noisy; investigate load, then enter retry reason (empty to stop): ')
     try:
         verdicts = collect(args)
         print(json.dumps({'qualification': 'pending', 'scenario_verdicts': verdicts}, indent=2))
