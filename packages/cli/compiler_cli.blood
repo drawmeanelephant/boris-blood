@@ -1983,7 +1983,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
         }
         let slots = boris.core.build_slot_values(preflight.pages, index, body, preflight.footer, layout, config.html4)
         if config.head_url is .Some(base) {
-            if !boris.core.is_draft(page) { slots.head = publication_head(config.html4, base, page, config.rss) }
+            if !boris.core.is_draft(page) { slots.head = publication_head(config.html4, config.xhtml, base, page, config.rss) }
         }
         let html: str = boris.core.render_layout(layout, slots)
         if config.html4 && strict_document_error(html) is .Some(reason) {
