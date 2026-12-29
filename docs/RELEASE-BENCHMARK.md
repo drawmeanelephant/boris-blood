@@ -161,3 +161,9 @@ qualification pending and is not a benchmark or qualifying run.
 
 The gate rejects archives supplied under a platform that contradicts the
 recorded OS or architecture. These recorded values are not a host attestation.
+
+The owner approved the available Apple M4 Mac with 16 GiB RAM as a substitute
+for the proposed M2 host, conditional on the gate being ready and host isolation
+being verified. A matching model is only a screening result; it does not prove
+the machine is the approved host or that the conditions are met. Linux and all
+other protocol requirements remain unchanged. No qualifying run has been made.

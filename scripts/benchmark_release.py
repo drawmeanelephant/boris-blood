@@ -174,7 +174,7 @@ def screen_host(info):
     reasons = []
     if system == 'Darwin':
         if machine and machine != 'arm64': reasons.append('macOS architecture is not arm64')
-        if cpu and cpu != 'Apple M2': reasons.append('macOS CPU is not Apple M2')
+        if cpu and cpu not in ('Apple M2', 'Apple M4'): reasons.append('macOS CPU is neither Apple M2 nor the approved M4 model')
         if ram and ram != 16 * 1024 ** 3: reasons.append('macOS RAM is not 16 GiB')
     elif system == 'Linux':
         if machine and machine not in ('x86_64', 'amd64'): reasons.append('Linux architecture is not x86-64')
@@ -186,7 +186,7 @@ def screen_host(info):
     else:
         reasons.append('unsupported operating system')
     return {'status': 'ineligible' if reasons else 'unverified', 'reasons': reasons,
-            'unverified': ['dedicated host and core allocation', 'installed RAM where not observable',
+            'unverified': ['specific approved host identity', 'dedicated host and core allocation', 'installed RAM where not observable',
                            'filesystem and local SSD', 'power settings and competing workload']}
 
 
