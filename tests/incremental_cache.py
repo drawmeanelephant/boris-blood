@@ -15,6 +15,99 @@ def snapshot(base):
     return {p.relative_to(base): p.read_bytes() for p in base.rglob("*") if p.is_file()}
 
 
+
+def render_probe(root):
+    """Instrument a temporary compiler copy at the actual preflight render call."""
+    repo = Path(__file__).resolve().parents[1]
+    marker = b"BORIS_TEST_PREFLIGHT_RENDER\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "compiler"
+        shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git", ".blood", "__pycache__"))
+        source = work / "packages/cli/compiler_cli.blood"
+        text = source.read_text()
+        signature = ") -> Result<Vec<boris.core.HeadingPage>, Vec<boris.core.Diagnostic>> {"
+        assert text.count(signature) == 1
+        text = text.replace(signature, signature[:-1] + "needs { std.sys.Stdio } {")
+        call = "            match boris.core.render_boris_body(plans[index].bootstrap.clone()"
+        assert text.count(call) == 1
+        text = text.replace(call, '            std.sys.Stdio.eprintln("BORIS_TEST_PREFLIGHT_RENDER")\n' + call)
+        source.write_text(text)
+        binary = Path(tmp) / "boris-instrumented"
+        subprocess.run(["blood", "build", "boris.main", "-o", binary], cwd=work, check=True)
+        site = Path(tmp) / "site"
+        site.mkdir()
+        shutil.copytree(root / "themes", site / "themes")
+        shutil.copytree(root / "static", site / "static")
+        (site / "content").mkdir()
+        content = site / "content"
+        (content / "includes").mkdir()
+        (content / "start.md").write_text("# Start\n\n[[target#intro]] [[target#details]] [[target#intro]]\n")
+        (content / "target.md").write_text("# Intro\n\n{{include includes/outer.md}}\n\n[Other](other.md)\n")
+        (content / "other.md").write_text("# Other\n")
+        (content / "includes/outer.md").write_text("{{include includes/inner.md}}\n")
+        inner = content / "includes/inner.md"
+        inner.write_text("## Details\n\n## Details\n")
+        counts = {}
+        for step in ("cold", "warm", "changed-heading", "warm-edited", "doclink-change",
+                     "bad-key", "bad-digest", "bad-json", "missing-cache", "removed-heading", "missing-fragment"):
+            if step == "changed-heading":
+                inner.write_text("## Details\n\n## Details\n\n## Extra\n")
+            if step == "doclink-change":
+                (content / "other.md").write_text("---\nid: renamed\n---\n# Other\n")
+            if step == "removed-heading":
+                inner.write_text("## Gone\n")
+            if step == "missing-fragment":
+                inner.write_text("## Details\n\n## Details\n\n## Extra\n")
+                (content / "start.md").write_text("# Start\n\n[[target#absent]]\n[[target#also-absent]]\n")
+            results = []
+            for compiler, out in ((root / "zig-out/bin/boris", "zig"), (binary, "blood")):
+                if step != "cold":
+                    (site / out).rename(site / "dist")
+                cache = site / "dist/.boris-cache/heading-harvest.json"
+                if step == "bad-key":
+                    data = json.loads(cache.read_text())
+                    data["entries"][0]["harvest_key"] = "stale"
+                    cache.write_text(json.dumps(data))
+                if step == "bad-digest":
+                    data = json.loads(cache.read_text())
+                    data["entries"][0]["ids_digest"] = "corrupt"
+                    cache.write_text(json.dumps(data))
+                if step == "bad-json":
+                    cache.write_text("{")
+                if step == "missing-cache":
+                    cache.unlink()
+                before = snapshot(site / "dist") if step in ("removed-heading", "missing-fragment") else None
+                run = subprocess.run([compiler, "build", "--incremental"], cwd=site,
+                                     capture_output=True, timeout=30)
+                if out == "blood":
+                    counts[step] = run.stderr.count(marker)
+                stderr = run.stderr.replace(marker, b"")
+                if step in ("removed-heading", "missing-fragment"):
+                    assert run.returncode != 0
+                    assert snapshot(site / "dist") == before, (out, "last-good output changed")
+                    valid_before = snapshot(site / "dist")
+                    validate = subprocess.run([compiler, "validate"], cwd=site, capture_output=True, timeout=30)
+                    assert validate.returncode != 0
+                    assert snapshot(site / "dist") == valid_before, (out, "validate wrote output")
+                    results.append((run.returncode, run.stdout, stderr, validate.returncode, validate.stdout, validate.stderr.replace(marker, b"")))
+                else:
+                    assert run.returncode == 0, (out, step, stderr)
+                    results.append((run.returncode, run.stdout, stderr))
+                (site / "dist").rename(site / out)
+            assert results[0] == results[1], (step, results)
+            if step not in ("removed-heading", "missing-fragment"):
+                zig, blood = snapshot(site / "zig"), snapshot(site / "blood")
+                for path in sorted(zig.keys() | blood.keys()):
+                    assert zig.get(path) == blood.get(path), (step, path)
+        expected = {"cold": 1, "warm": 0, "changed-heading": 1, "warm-edited": 0,
+                    "doclink-change": 1, "bad-key": 1, "bad-digest": 1,
+                    "bad-json": 1, "missing-cache": 1, "removed-heading": 1, "missing-fragment": 0}
+        assert counts == expected, (counts, expected)
+        print(f"preflight body renders: {counts}")
+        print("probe byte parity: cold, warm, edited, damaged-cache and failing builds match Zig")
+
+
+
 def compare(candidate, root, case):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)
@@ -179,7 +272,11 @@ def compare_adapted(candidate, root, mode):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--render-probe":
+        render_probe(Path(sys.argv[2]).resolve())
+        sys.exit()
     for fixture in ("valid", "theme", "starter", "fragment", "include", "semantic-relations", "wiki-heading-fragments"):
         compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), fixture)
     for mode in ("textile", "cooklang", "head"):
         compare_adapted(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), mode)
+    render_probe(Path(sys.argv[2]).resolve())
