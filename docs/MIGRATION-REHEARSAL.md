@@ -99,3 +99,36 @@ input inventory, or a verified two-platform rollback.
    package and rollback digests, dependency risk decisions, language boundary
    change and named approval in #31 and #35. Only an explicit release decision
    can authorize a later entry-point switch; keep content unchanged.
+
+## Follow-up: deployed Pages provenance
+
+Read-only inspection on 2026-12-29 found that the newest listed Boris GitHub
+Pages deployment, [deployment 8770346691](https://github.com/drawmeanelephant/boris/deployments),
+succeeded in [run 51155580418](https://github.com/drawmeanelephant/boris/actions/runs/51155580418)
+for source `b19bccc3b3acb8be20692d6c7c32750affc982be`. This identifies the
+source used for that site's deployment, not a retained deployable executable or
+all Boris installations. At that commit the workflow builds on Ubuntu with
+Zig 0.17.0 and `zig build -Doptimize=ReleaseSafe`; the publication plan uses
+`content`, `themes/boris` and `static`. The source export is pinned by the corpus
+manifest above. The deployment publishes a site artifact, not the compiler.
+
+The retained [evidence artifact](https://github.com/drawmeanelephant/boris/actions/runs/51155580418/artifacts/17587484357)
+was downloaded with `gh api repos/drawmeanelephant/boris/actions/artifacts/17587484357/zip`
+and its SHA-256 was `6f22235d74d44556e7aff7bb8ff3b85eeb756c7dd2a6a4437736d040df3aec9d`,
+matching GitHub's reported digest. Its nine files include the plan and proof
+reports, not an executable. It records 38 public files, inventory SHA-256
+`888c10da98f62104d4ef2ce8dfd0564344705f4db99ceb6b587b546b234c06c7`
+and public manifest SHA-256
+`5aabfcc437060c86ff24ddbf048c47710aa32ed878a9f83bf7fe7f8ad09400cc`.
+The evidence itself says deployment verification was not performed; the
+separate deployment status reports success. No retained Pages artifact appeared
+in the run artifact listing. These observations do not establish a binary digest
+or provide a restorable copy of that build.
+
+A local adjacent `boris-agent-kit` contains a Darwin arm64 binary with SHA-256
+`5ac61b6c38751206018077a40192e22e16ef48346d876728e50dd5e816ae0308`;
+its own checksum file verifies and its manifest identifies source
+`26d4ef243f79cea668657c3633efbb976232638b`, Zig 0.17.1 and version 2026.12.2.
+It is an agent handoff kit, not evidence that this binary or its associated
+assets were deployed to Pages. No matching Linux/macOS deployment pair was
+identified. The original rollback and approval blockers therefore remain open.
