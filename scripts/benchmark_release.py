@@ -37,6 +37,44 @@ def manifest(root):
     return result
 
 
+def trees_equal(left, right):
+    """Compare directory structure and regular-file bytes, rejecting symlinks."""
+    left_manifest, right_manifest = manifest(left), manifest(right)
+    if left_manifest.keys() != right_manifest.keys():
+        return False
+    left_dirs = {p.relative_to(left).as_posix() for p in left.rglob('*') if p.is_dir()}
+    right_dirs = {p.relative_to(right).as_posix() for p in right.rglob('*') if p.is_dir()}
+    if left_dirs != right_dirs:
+        return False
+    for name in left_manifest:
+        with (left / name).open('rb') as a, (right / name).open('rb') as b:
+            while True:
+                a_chunk, b_chunk = a.read(1048576), b.read(1048576)
+                if a_chunk != b_chunk:
+                    return False
+                if not a_chunk:
+                    break
+    return True
+
+
+def clean_revision(repo, expected):
+    """Require a clean checkout at an exact 40-hex Git commit."""
+    if not re.fullmatch(r'[0-9a-f]{40}', expected):
+        raise ValueError('revision must be a full lowercase Git commit SHA')
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(repo), *args], text=True, stderr=subprocess.PIPE).strip()
+    try:
+        if git('rev-parse', '--show-toplevel') != str(repo.resolve()):
+            raise ValueError('repository path must be the checkout root')
+        if git('rev-parse', 'HEAD') != expected:
+            raise ValueError('checkout revision mismatch')
+        if git('status', '--porcelain', '--untracked-files=all'):
+            raise ValueError('checkout is not clean')
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f'cannot verify checkout: {exc}') from exc
+    return expected
+
+
 def run(binary, root, incremental, log):
     args = [str(binary), 'build', '--quiet', '--input', 'content', '--html-dir', 'dist']
     if incremental:
@@ -111,8 +149,24 @@ def host_observation():
     return info
 
 
+def validate_fixture_pin(pin, input_manifest, edits):
+    if pin['input_manifest'] != input_manifest:
+        raise ValueError('fixture does not match pinned input manifest')
+    actual = {name: {'path': path, 'sha256': hashlib.sha256(data).hexdigest()}
+              for name, (path, data) in edits.items()}
+    if pin['edits'] != actual:
+        raise ValueError('edits do not match pinned fixture')
+
+
 def collect(args):
     source = args.fixture.resolve()
+    candidate_repo = getattr(args, 'candidate_repo', None)
+    oracle_repo = getattr(args, 'oracle_repo', None)
+    if bool(candidate_repo) != bool(oracle_repo):
+        raise ValueError('candidate and oracle checkout paths must be supplied together')
+    if candidate_repo:
+        clean_revision(candidate_repo, args.candidate_sha)
+        clean_revision(oracle_repo, args.oracle_revision)
     proof_path = getattr(args, 'proof_path', None)
     if proof_path and (Path(proof_path).is_absolute() or '..' in Path(proof_path).parts):
         raise ValueError('proof path must be relative to the site')
@@ -124,6 +178,9 @@ def collect(args):
         raise ValueError('fixture does not match pinned input manifest')
     edits = {'leaf': (args.leaf, args.leaf_bytes.read_bytes()),
              'shared': (args.shared, args.shared_bytes.read_bytes())}
+    fixture_pin = getattr(args, 'expected_fixture', None)
+    if fixture_pin:
+        validate_fixture_pin(json.loads(fixture_pin.read_text()), source_manifest, edits)
     if edits['leaf'][0] == edits['shared'][0]:
         raise ValueError('leaf and shared edits must use different paths')
     for scenario, (name, content) in edits.items():
@@ -139,9 +196,11 @@ def collect(args):
                 'machine': platform.machine(), 'observed_host': host_observation(), 'candidate_sha': args.candidate_sha,
                 'oracle_revision': args.oracle_revision, 'blood_toolchain': args.blood_toolchain,
                 'zig_toolchain': args.zig_toolchain, 'host_details': args.host_details,
+                'fixture_pin_sha256': digest(fixture_pin) if fixture_pin else None,
                 'fixture_manifest': source_manifest, 'edits': {s: {'path': p, 'sha256': hashlib.sha256(b).hexdigest()} for s, (p, b) in edits.items()},
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
                 'rss_method': '/usr/bin/time maximum resident set size; child-tree accounting unverified',
+                'checkouts': {'candidate': str(candidate_repo.resolve()), 'oracle': str(oracle_repo.resolve())} if candidate_repo else None,
                 'proof_path': proof_path, 'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     verdicts = {}
@@ -187,11 +246,11 @@ def collect(args):
                             clean_proof = manifest(clean / proof_path) if clean_result['success'] and proof_path else None
                             if proof_path:
                                 (log / 'clean-proof-manifest.json').write_text(json.dumps(clean_proof, indent=2, sort_keys=True) + '\n')
-                            if not clean_result['success'] or clean_tree != trees[engine] or (proof_path and clean_proof != proofs[engine]):
+                            if not clean_result['success'] or not trees_equal(clean / 'dist', root / 'dist') or (proof_path and not trees_equal(clean / proof_path, root / proof_path)):
                                 raise ValueError(f'{scenario} {engine}: clean rebuild mismatch')
                         measurements[engine] = {'engine': engine, 'success': True, 'parity': True,
                             'wall_seconds': result['wall_seconds'], 'peak_rss_bytes': result['peak_rss_bytes']}
-                    if trees['zig'] != trees['blood'] or (proof_path and proofs['zig'] != proofs['blood']):
+                    if not trees_equal(tmp / 'zig' / 'dist', tmp / 'blood' / 'dist') or (proof_path and not trees_equal(tmp / 'zig' / proof_path, tmp / 'blood' / proof_path)):
                         raise ValueError(f'{scenario}: output mismatch')
                     if i >= 0:
                         samples.append([measurements[e] for e in order])
@@ -206,8 +265,13 @@ def collect(args):
                 if not retry_reason or not retry_reason.strip():
                     break
             verdicts[scenario] = result
-    if manifest(source) != source_manifest or any(digest(path) != metadata['binaries'][engine]['sha256'] for engine, path in binaries.items()):
+    if (manifest(source) != source_manifest
+            or (fixture_pin and digest(fixture_pin) != metadata['fixture_pin_sha256'])
+            or any(digest(path) != metadata['binaries'][engine]['sha256'] for engine, path in binaries.items())):
         raise ValueError('fixture or executable changed during collection')
+    if candidate_repo:
+        clean_revision(candidate_repo, args.candidate_sha)
+        clean_revision(oracle_repo, args.oracle_revision)
     metadata['collection_status'] = 'complete'
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
     return verdicts
@@ -219,6 +283,9 @@ def main():
         p.add_argument('--' + option, type=Path, required=True)
     for option in ('leaf', 'shared', 'candidate-sha', 'oracle-revision', 'blood-toolchain', 'zig-toolchain', 'host-details'):
         p.add_argument('--' + option, required=True)
+    p.add_argument('--expected-fixture', type=Path, help='pin input manifest and both edit payloads')
+    p.add_argument('--candidate-repo', type=Path)
+    p.add_argument('--oracle-repo', type=Path)
     p.add_argument('--expected-input-manifest', type=Path, help='require an exact JSON input manifest')
     p.add_argument('--proof-path', help='relative proof output directory to compare')
     p.add_argument('--interactive-retry', action='store_true', help='ask for load investigation before a noisy-set retry')
