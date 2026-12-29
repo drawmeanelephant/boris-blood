@@ -102,6 +102,8 @@ def corpus_cases(corpus):
     add("unicode-smuggling", "fixtures/hostile-output/unicode-smuggling/content")
     add("line-separator", "fixtures/hostile-output/line-separator/content")
     add("contract-valid", "docs/contracts/fixtures/valid/content")
+    add("case-id-collision", "docs/contracts/fixtures/case-id-collision/content")
+    add("unicode-id-collision", "docs/contracts/fixtures/unicode-id-collision/content")
     add("graph-native", "docs/contracts/fixtures/graph-native-dependencies/content")
     add("semantic", "docs/contracts/fixtures/semantic-relations/content")
     add("semantic-invalid", "docs/contracts/fixtures/semantic-relations-invalid/content")
@@ -126,6 +128,13 @@ def synthetic_cases():
         depth.append(("includes/i%02d.md" % i,
                       ("# I%02d\n" % i).encode() + next_line.encode()))
     return [
+        {"name": "portable-id-precedence", "content": None,
+         "files": [("a.md", "---\nid: å\n---\n# A\n".encode()),
+                   ("b.md", "---\nid: Å\n---\n# B\n".encode()),
+                   ("c.md", "---\nid: Å\n---\n# C\n".encode())]},
+        {"name": "portable-id-topology", "content": None,
+         "files": [("a.md", "---\nid: å\n---\n# A\n".encode()),
+                   ("b.md", "---\nid: Å\nparent: missing\n---\n# B\n".encode())]},
         {"name": "invalid-source-path", "content": None,
          "files": [("my page.md", b"# Hi\n")]},
         {"name": "mixed-parse", "content": None,

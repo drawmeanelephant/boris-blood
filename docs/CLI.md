@@ -128,8 +128,9 @@ python3 -B tests/publication_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/bo
 python3 -B tests/context_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"
 ```
 
-Portable Unicode ID collision detection remains incomplete. Two collision
-fixtures differ in diagnostics and exit status. Context and RAG provenance use
+Portable Unicode ID collision detection uses the pinned oracle’s Unicode 17
+policy; see the [investigation](unicode-id-collision.md) for regression evidence.
+Context and RAG provenance use
 Blood’s pre-alpha, unaudited SHA-256 implementation.
 
 ## Incremental builds
