@@ -18,7 +18,7 @@ fn has_prefix_ci(bytes: [u8], at: u64, lower: str) -> bool {
 fn eq_name(bytes: [u8], lower: str) -> bool { bytes.len == lower.len() && has_prefix_ci(bytes, 0, lower) }
 
 fn after_terminator(bytes: [u8], start: u64, terminator: str) -> u64 {
-    match find_sub(bytes, start, terminator) {
+    match boris.core.find_sub(bytes, start, terminator) {
         .Some(at) => at + terminator.len(),
         .None => bytes.len,
     }
@@ -187,7 +187,7 @@ fn contains_import_rule(css: [u8]) -> bool {
 pub fn svg_violation(bytes: [u8]) -> Option<str> {
     let i: u64 = 0
     while i < bytes.len {
-        i = match find_sub(bytes, i, "<") { .Some(at) => at, .None => return .None }
+        i = match boris.core.find_sub(bytes, i, "<") { .Some(at) => at, .None => return .None }
         if has_prefix_ci(bytes, i, "<!--") { i = after_terminator(bytes, i + 4, "-->"); continue }
         if has_prefix_ci(bytes, i, "<![CDATA[") { i = after_terminator(bytes, i + 9, "]]>"); continue }
         if has_prefix_ci(bytes, i, "<?") { i = after_terminator(bytes, i + 2, "?>"); continue }

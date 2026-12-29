@@ -16,7 +16,7 @@ test "Doctor checksum matches seed-zero XXH3 at stripe and block boundaries" {
 
 test "Doctor entries preserve tag positions, attribute spelling and owner" {
     let html = "<main data-boris-search-root>\n<a id='x' HREF='#x'>x</a></main>"
-    let scan = scan_page("a.html", html)
+    let scan = boris.core.scan_page("a.html", html)
     let out = std.bytes.Bytes.new()
     doctor_entry(mut out, scan, .Some(indexed("a.html", html)))
     let data = out.view_of()

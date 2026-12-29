@@ -1,7 +1,7 @@
 namespace boris
 
 fn rendered(body: str) -> str {
-    match render_boris_body(body, "page.md", 0, false, false, "page.html") {
+    match boris.core.render_boris_body(body, "page.md", 0, false, false, "page.html") {
         .Ok(html) => html,
         .Err(_) => "component error",
     }
@@ -29,7 +29,7 @@ test "heading slugs follow oracle punctuation Unicode and duplicate rules" {
 test "rendered heading index preserves ids duplicates levels and source order" {
     let html = rendered("# Hello, World!\n\n## Café résumé\n\n### Nested Deep\n\n## Dup\n\n## Dup\n")
     let expected: Vec<str> = ["hello-world", "caf-rsum", "nested-deep", "dup", "dup"]
-    assert rendered_heading_ids(html) == expected
+    assert boris.core.rendered_heading_ids(html) == expected
 }
 
 test "inline links render oracle href and label bytes" {
@@ -63,7 +63,7 @@ test "heading ids use explicit attributes and decoded inline plain text" {
 test "heading harvest ignores fenced raw HTML" {
     let body = "- list\n\n## Exit codes {#exit-codes}\n\n```md\n<h2 id=\"not-real\">\n```\n\n<h2 id=\"raw-id\">Raw</h2>\n"
     let expected: Vec<str> = ["exit-codes", "raw-id"]
-    assert rendered_heading_ids(rendered(body)) == expected
+    assert boris.core.rendered_heading_ids(rendered(body)) == expected
 }
 
 test "footnotes definitions and components render oracle bytes" {
@@ -72,7 +72,7 @@ test "footnotes definitions and components render oracle bytes" {
 }
 
 test "component errors are located in the source file" {
-    match render_boris_body("text\n\n<Aside>\n</Details>\n</Aside>\n<Nope>\n", "page.md", 3, false, false, "page.html") {
+    match boris.core.render_boris_body("text\n\n<Aside>\n</Details>\n</Aside>\n<Nope>\n", "page.md", 3, false, false, "page.html") {
         .Ok(_) => assert false,
         .Err(diagnostics) => {
             assert diagnostics.len() == 2
@@ -96,8 +96,8 @@ fn first_page_body(source: str) -> (boris.core.Compiled, boris.core.ExpansionRes
 test "links to Markdown sources point at the published route" {
     let (compiled, expanded) = first_page_body(
         "[b](guides/b.md#x) [c](./guides/b.md?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n")
-    let material = DocLinks {}
-    let linked = rewrite_doc_links(expanded, compiled.pages[0].clone(), page_ids_by_source(compiled.pages), mut material)
+    let material = boris.core.DocLinks {}
+    let linked = boris.core.rewrite_doc_links(expanded, compiled.pages[0].clone(), boris.core.page_ids_by_source(compiled.pages), mut material)
     assert linked.text == "[b](moved.html#x) [c](moved.html?q=1) [gone](nope.md) [web](https://e.com/b.md) `[d](guides/b.md)`\n"
 }
 
@@ -114,7 +114,7 @@ test "images must come from the page's own asset tree" {
 
 test "XHTML quotes footnote markers and refuses verbatim HTML only in Markdown" {
     let body = "One[^n].\n\n[^n]: Note\n\n<Aside>\n<em>nested</em>\n</Aside>\n"
-    match render_boris_body(body, "page.md", 0, true, false, "page.html") {
+    match boris.core.render_boris_body(body, "page.md", 0, true, false, "page.html") {
         .Ok(html) => {
             assert html.contains("data-footnote-ref=\"\"")
             assert html.contains("data-footnotes=\"\"")
@@ -123,7 +123,7 @@ test "XHTML quotes footnote markers and refuses verbatim HTML only in Markdown" 
         }
         .Err(_) => assert false,
     }
-    match render_boris_body("A <em>raw</em> tag.", "page.md", 0, true, false, "page.html") {
+    match boris.core.render_boris_body("A <em>raw</em> tag.", "page.md", 0, true, false, "page.html") {
         .Ok(_) => assert false,
         .Err(errors) => {
             assert errors[0].code == "EXHTML"

@@ -1,5 +1,29 @@
 namespace boris.core
 
+fn artifact_text(artifact: EmbedArtifact) -> str {
+    try { std.bytes.to_str(artifact.bytes.view_of())? } catch {
+        std.Malformed { .. } => { assert false; "" }
+    }
+}
+
+test "binary bundle preserves asset bytes and inventories the emitted digest" {
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes([0, 255, 128, 0, 42])
+    let files: Vec<BundleFile> = [
+        BundleFile { path: "index.md", bytes: std.text.into_bytes("# Home\n") },
+        BundleFile { path: "layouts/main.html", bytes: std.text.into_bytes("{{content}}") },
+        BundleFile { path: "./index.assets/blob.bin", bytes: raw.clone() },
+    ]
+    let result = compile_bytes(files, EmbedConfig { html: true, evidence: true })
+    assert result.ok
+    let asset = result.artifacts[5]
+    assert asset.path == "index.assets/blob.bin"
+    assert asset.media_type == "application/octet-stream"
+    assert asset.bytes.len() == raw.len()
+    for i in 0..raw.len() { assert asset.bytes.view_of()[i] == raw.view_of()[i] }
+    assert artifact_text(result.artifacts[6]).contains(sha256_hex(raw.view_of()))
+}
+
 test "memory bundle emits IR with a shared include" {
     let home = "---\ntitle: Home\nstatus: published\n---\n# Home\n\n{{include includes/tip.md}}\n"
     let result = compile_bundle([
@@ -10,11 +34,11 @@ test "memory bundle emits IR with a shared include" {
     assert result.diagnostics.is_empty()
     assert result.artifacts.len() == 4
     assert result.artifacts[0].path == "manifest.json"
-    assert result.artifacts[0].bytes == result.manifest_json
+    assert artifact_text(result.artifacts[0]) == result.manifest_json
     assert result.manifest_json.contains("index.md")
     assert result.artifacts[1].path == "graph.json"
     assert result.artifacts[3].path == "build-report.json"
-    assert result.artifacts[3].bytes.contains("\"ok\": true")
+    assert artifact_text(result.artifacts[3]).contains("\"ok\": true")
     assert result.artifacts[2].path == "completion.json"
 }
 
@@ -26,8 +50,8 @@ fn check_embed_failure(field: str, code: str) {
     assert result.manifest_json.is_empty()
     assert result.artifacts.len() == 1
     assert result.artifacts[0].path == "build-report.json"
-    assert result.artifacts[0].bytes.contains("\"ok\": false")
-    assert result.artifacts[0].bytes.contains(code)
+    assert artifact_text(result.artifacts[0]).contains("\"ok\": false")
+    assert artifact_text(result.artifacts[0]).contains(code)
 }
 
 test "validation publishes only the failure report" {
@@ -71,7 +95,7 @@ test "IR compilation ignores HTML options until rendering is requested" {
         assert result.artifacts.len() == baseline.artifacts.len()
         for i in 0..baseline.artifacts.len() {
             assert result.artifacts[i].path == baseline.artifacts[i].path
-            assert result.artifacts[i].bytes == baseline.artifacts[i].bytes
+            assert artifact_text(result.artifacts[i]) == artifact_text(baseline.artifacts[i])
         }
     }
     let html_ok = compile_bundle([
@@ -83,6 +107,30 @@ test "IR compilation ignores HTML options until rendering is requested" {
     assert html_ok.artifacts[4].path == "index.html"
 }
 
+test "custom layout escapes titles and never reparses inserted markers" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "---\ntitle: A & B <C> {{content}}\n---\n# Home\n" },
+        EmbedSource { path: "custom.html", text: "<title>{{title}}</title>{{content}}" },
+    ], EmbedConfig { html: true, layout_path: "./custom.html" })
+    assert result.ok
+    assert artifact_text(result.artifacts[4]) == "<title>A &amp; B &lt;C&gt; {{content}}</title><h1 id=\"home\">Home</h1>\n"
+}
+
+test "layout failures retain IR and never publish partial pages or evidence" {
+    for layout in ["{{wat}}{{content}}", "{{content}}{{", "{{title}}{{title}}{{content}}"] {
+        let result = compile_bundle([
+            EmbedSource { path: "index.md", text: "# Home\n" },
+            EmbedSource { path: "custom.html", text: layout.clone() },
+        ], EmbedConfig { html: true, evidence: true, layout_path: "custom.html" })
+        assert !result.ok
+        assert result.artifacts.len() == 4
+        assert result.diagnostics.len() == 1
+        assert result.diagnostics[0].path == "custom.html"
+        let code = if layout.starts_with("{{title}}") { "ELAYOUTDUPLICATEMARKER" } else { "ELAYOUTUNKNOWNMARKER" }
+        assert result.diagnostics[0].code == code
+    }
+}
+
 test "HTML request reports a missing layout after publishing IR" {
     let result = compile_bundle([
         EmbedSource { path: "index.md", text: "# Home\n" },
@@ -92,7 +140,7 @@ test "HTML request reports a missing layout after publishing IR" {
     assert result.diagnostics[0].path == "custom.html"
     assert result.artifacts.len() == 4
     assert result.artifacts[3].path == "build-report.json"
-    assert result.artifacts[3].bytes.contains("\"ok\": true")
+    assert artifact_text(result.artifacts[3]).contains("\"ok\": true")
 }
 
 test "HTML request preserves graph validation failure" {
@@ -111,9 +159,9 @@ fn check_embed_versions(result: EmbedResult, compiler: str, schema: str) {
     assert result.schema_version == schema
     assert result.artifacts.len() == 4
     for artifact in result.artifacts.view_of() {
-        if artifact.path != "graph.json" { assert artifact.bytes.contains(result.compiler_id) }
+        if artifact.path != "graph.json" { assert artifact_text(artifact).contains(result.compiler_id) }
         if artifact.path != "completion.json" {
-            assert artifact.bytes.contains(result.schema_version)
+            assert artifact_text(artifact).contains(result.schema_version)
         }
     }
 }
@@ -136,8 +184,8 @@ test "recipe metadata and nonfatal warnings match published IR" {
     assert warning.is_warning
     assert warning.code == "ECOOKLANG"
     assert warning.message.contains("unclosed-braces")
-    assert result.artifacts[3].bytes.contains(warning.code)
-    assert result.artifacts[3].bytes.contains(warning.message)
+    assert artifact_text(result.artifacts[3]).contains(warning.code)
+    assert artifact_text(result.artifacts[3]).contains(warning.message)
 }
 
 fn check_scan_failure(result: EmbedResult, code: str, report: str) {
@@ -147,7 +195,7 @@ fn check_scan_failure(result: EmbedResult, code: str, report: str) {
     assert result.manifest_json.is_empty()
     assert result.artifacts.len() == 1
     assert result.artifacts[0].path == "build-report.json"
-    assert result.artifacts[0].bytes == report
+    assert artifact_text(result.artifacts[0]) == report
 }
 
 test "memory scan failures preserve supplied path order" {
@@ -179,7 +227,7 @@ test "memory compilation rejects source over the parser byte bound" {
     assert result.manifest_json.is_empty()
     assert result.artifacts.len() == 1
     assert result.artifacts[0].path == "build-report.json"
-    assert result.artifacts[0].bytes == OVER_SOURCE_REPORT
+    assert artifact_text(result.artifacts[0]) == OVER_SOURCE_REPORT
 }
 
 test "accepted bundle paths with invalid page IDs publish a failed report" {
@@ -265,3 +313,57 @@ const BAD_PAGE_REPORT: str = """
 }
 
 """
+
+test "memory evidence links the emitted HTML and each preceding report by digest" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n" },
+        EmbedSource { path: "layouts/main.html", text: "{{content}}" },
+    ], EmbedConfig { html: true, evidence: true })
+    assert result.ok
+    assert result.artifacts.len() == 9
+    let inventory = artifact_text(result.artifacts[5])
+    let checks = artifact_text(result.artifacts[6])
+    let claims = artifact_text(result.artifacts[7])
+    let touches = artifact_text(result.artifacts[8])
+    assert inventory.contains(sha256_hex(artifact_text(result.artifacts[4])))
+    assert !inventory.contains("manifest.json")
+    assert checks.contains(sha256_hex(inventory))
+    assert checks.contains("\"status\": \"not-applicable\"")
+    assert claims.contains(sha256_hex(checks))
+    assert claims.contains("\"reason\": \"check-not-applicable\"")
+    assert touches.contains(sha256_hex(claims))
+    assert touches.contains("artifact:index.html")
+}
+
+test "HTML findings propagate to memory claims and touches" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n" },
+        EmbedSource { path: "layouts/main.html", text: "<a href=\"#missing\">jump</a>{{content}}" },
+    ], EmbedConfig { html: true, evidence: true })
+    assert result.ok
+    assert artifact_text(result.artifacts[6]).contains("HTML_FRAGMENT_MISSING")
+    assert artifact_text(result.artifacts[7]).contains("\"reason\": \"check-failed\"")
+    assert artifact_text(result.artifacts[8]).contains("finding:rendered-html:0")
+}
+
+test "memory HTML renders Markdown after expanding and rewriting links" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n\n{{include includes/note.md}}\n" },
+        EmbedSource { path: "includes/note.md", text: "**[[guides/intro#steps|Start]]** and `[[literal]]`\n" },
+        EmbedSource { path: "guides/intro.md", text: "---\nparent: index\n---\n## Steps\n\n[[index|Back]]\n" },
+        EmbedSource { path: "layouts/main.html", text: "{{content}}" },
+    ], EmbedConfig { html: true })
+    assert result.ok
+    assert artifact_text(result.artifacts[4]) == "<h2 id=\"steps\">Steps</h2>\n<p><a href=\"../index.html\">Back</a></p>\n"
+    assert artifact_text(result.artifacts[5]) == "<h1 id=\"home\">Home</h1>\n<p><strong><a href=\"guides/intro.html#steps\">Start</a></strong> and <code>[[literal]]</code></p>\n"
+}
+
+test "memory wiki fragments are audited against rendered HTML" {
+    let result = compile_bundle([
+        EmbedSource { path: "index.md", text: "# Home\n\n[[index#absent]]\n" },
+        EmbedSource { path: "layouts/main.html", text: "{{content}}" },
+    ], EmbedConfig { html: true, evidence: true })
+    assert result.ok
+    assert artifact_text(result.artifacts[4]).contains("href=\"index.html#absent\"")
+    assert artifact_text(result.artifacts[6]).contains("HTML_FRAGMENT_MISSING")
+}

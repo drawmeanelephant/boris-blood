@@ -1,7 +1,7 @@
 /// Tag scanning for generated HTML. A pragmatic scanner for known-shape
 /// output, not an HTML5 parser. The oracle's table wrapper and link audit
 /// share these rules.
-namespace boris
+namespace boris.core
 
 struct HtmlTag {
     name: str
@@ -27,7 +27,7 @@ fn is_html_name_byte(b: u8) -> bool {
 
 fn lower_html_name(name: [u8]) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    for b in name { out.push_byte(ascii_lower(b)) }
+    for b in name { out.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b }) }
     std.text.from_utf8_lossy(out.view_of())
 }
 
@@ -208,6 +208,84 @@ fn raw_text_end(html: [u8], content_start: u64, name: str) -> Option<u64> {
         at = next_open_angle(html, next)
     }
     .None
+}
+
+fn append_codepoint(mut b: std.bytes.Bytes, cp: u64) {
+    if cp <= 0x7f {
+        b.push_byte(cp.to_u8())
+    } else if cp <= 0x7ff {
+        b.push_byte((0xc0 | (cp / 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    } else if cp <= 0xffff {
+        b.push_byte((0xe0 | (cp / 4096)).to_u8())
+        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    } else if cp <= 0x10ffff {
+        b.push_byte((0xf0 | (cp / 262144)).to_u8())
+        b.push_byte((0x80 | ((cp / 4096) % 64)).to_u8())
+        b.push_byte((0x80 | ((cp / 64) % 64)).to_u8())
+        b.push_byte((0x80 | (cp % 64)).to_u8())
+    }
+}
+
+fn append_entity(mut b: std.bytes.Bytes, e: str) -> bool {
+    if e == "amp" { b.push_byte(38); return true }
+    if e == "lt" { b.push_byte(60); return true }
+    if e == "gt" { b.push_byte(62); return true }
+    if e == "quot" { b.push_byte(34); return true }
+    if e == "apos" { b.push_byte(39); return true }
+    if e == "nbsp" { b.push_byte(32); return true }
+    let bs: [u8] = e
+    if bs.len() > 1 && bs[0] == 35 {
+        let digits: str = e[1..e.len()]
+        let base: u64 = 10
+        let dbs: [u8] = digits
+        if dbs.len() > 1 && (dbs[0] == 120 || dbs[0] == 88) {
+            base = 16
+            digits = e[2..e.len()]
+        }
+        if digits.is_empty() { return false }
+        let vbs: [u8] = digits
+        let value: u64 = 0
+        let ok: bool = true
+        for c in vbs {
+            let dval: u64 = if c >= 48 && c <= 57 { (c - 48).to_u64() }
+                else if base == 16 && c >= 97 && c <= 102 { (c - 87).to_u64() }
+                else if base == 16 && c >= 65 && c <= 70 { (c - 55).to_u64() }
+                else { ok = false; 0 }
+            if !ok { return false }
+            if dval >= base { return false }
+            value = value * base + dval
+            if value > 0x10ffff { value = 0x110000 }
+        }
+        append_codepoint(mut b, value)
+        return true
+    }
+    false
+}
+
+fn append_decoded(mut b: std.bytes.Bytes, text: str) {
+    let bs: [u8] = text
+    loop (i: u64 = 0) {
+        if i >= bs.len() { break }
+        if bs[i] == 38 {
+            match find_sub(bs, i + 1, ";") {
+                .Some(semi) => {
+                    if append_entity(mut b, text[i + 1..semi]) { continue(semi + 1) }
+                }
+                .None => {}
+            }
+        }
+        b.push_byte(bs[i])
+        continue(i + 1)
+    }
+}
+
+fn decoded_attribute(value: str) -> str {
+    if !value.contains("&") { return value.clone() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    append_decoded(mut out, value)
+    finish(mut out)
 }
 
 struct TableEdge {

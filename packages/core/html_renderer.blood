@@ -1,4 +1,4 @@
-namespace boris
+namespace boris.core
 
 fn html_space(byte: u8) -> bool {
     byte == 32 || byte == 9 || byte == 10 || byte == 13
@@ -77,7 +77,7 @@ fn push_id(mut out: std.bytes.Bytes, id: str) {
     if !id.is_empty() { out.push_str(" id=\"${id}\"") }
 }
 
-fn push_segment(mut out: std.bytes.Bytes, segment: boris.core.SegmentText, html: str, strict: bool) {
+fn push_segment(mut out: std.bytes.Bytes, segment: SegmentText, html: str, strict: bool) {
     match segment.kind {
         .Markdown => {
             if !segment.text.trim().is_empty() { out.push_str(html) }
@@ -123,22 +123,40 @@ fn push_segment(mut out: std.bytes.Bytes, segment: boris.core.SegmentText, html:
 
 /// Renders an expanded, link-rewritten page body, or returns the component
 /// errors found in it.
-pub fn render_boris_body(body: str, path: str, line_base: u64, xhtml: bool, html4: bool, route: str) -> Result<str, Vec<boris.core.Diagnostic>> {
-    let scan: boris.core.ComponentScan = boris.core.scan_components(body, path, line_base)
+pub fn render_boris_body(body: str, path: str, line_base: u64, xhtml: bool, html4: bool, route: str) -> Result<str, Vec<Diagnostic>> {
+    let scan: ComponentScan = scan_components(body, path, line_base)
     if !scan.diagnostics.is_empty() { return .Err(scan.diagnostics) }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    for segment in boris.core.segment_texts(body, scan.segments).view_of() {
+    for segment in segment_texts(body, scan.segments).view_of() {
         // The pinned renderer always uses HTML for nested Aside and Details bodies.
         let xml = xhtml && segment.kind is .Markdown
         match boris.markdown.render_profile(segment.text, xml, html4) {
             .Ok(html) => push_segment(mut out, segment, html, html4),
             .Err(reason) => {
-                if html4 { return .Err([boris.core.make_diag(path, "EHTML4STRICT", 0, 0, reason, "")]) }
-                return .Err([boris.core.make_diag(path, "EXHTML", 0, 0,
+                if html4 { return .Err([make_diag(path, "EHTML4STRICT", 0, 0, reason, "")]) }
+                return .Err([make_diag(path, "EXHTML", 0, 0,
                 "xhtml page '${route}': verbatim raw HTML in page content is not XML-well-formed",
                 "Remove the raw HTML from the page, or publish this target under the html output profile")])
             }
         }
     }
     .Ok(present_tables(out.into_str_lossy(), html4))
+}
+
+struct HtmlPagePlan {
+    doclinks: DocLinks
+    wiki: WikiPlan
+    bootstrap: str
+}
+
+fn plan_html_page(page: Page, pages: Vec<Page>, sources: Vec<SourceInput>, ids: Map<str, str>) -> Result<HtmlPagePlan, Vec<Diagnostic>> {
+    let expanded: ExpansionResult = expand_page(page, sources)
+    if !expanded.diagnostics.is_empty() { return .Err(expanded.diagnostics) }
+    let doclinks = DocLinks {}
+    let linked = rewrite_doc_links(expanded, page, ids, mut doclinks)
+    let plan: WikiPlan = plan_wiki(linked, sources)
+    if !plan.diagnostics.is_empty() { return .Err(plan.diagnostics) }
+    let bootstrap: WikiRewrite = rewrite_wiki(plan, page, pages, [], false)
+    if !bootstrap.diagnostics.is_empty() { return .Err(bootstrap.diagnostics) }
+    .Ok(HtmlPagePlan { wiki: plan, bootstrap: bootstrap.text, doclinks: doclinks })
 }

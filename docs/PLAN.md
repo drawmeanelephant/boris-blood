@@ -29,7 +29,7 @@ renderer probe, not a gate.
 - [ ] internal scan, base IR and graph reports at fixture parity; complete validate with HTML preflight in Phase 3
 
 ## Phase 3 — render slice
-- [x] Boris-owned Markdown parser and serializer (`packages/cli/markdown_*.blood`), replacing the S1 EventStream plan
+- [x] Boris-owned Markdown parser and serializer (`packages/core/markdown_*.blood`), replacing the S1 EventStream plan
 - [ ] includes/wikilinks/doclinks/aside pre-render rewrites via source spans
 - [ ] html assembly: nav/toc/head/themes/layouts/content-local assets
 - [ ] gate: default build byte-identical dist/ on fixtures

@@ -1,0 +1,144 @@
+namespace boris.core
+
+@derive(Copy, Eq)
+pub enum LayoutError {
+    MissingContentMarker
+    DuplicateContentMarker
+    UnknownLayoutMarker
+    UnsupportedLayoutMarker
+    InvalidUtf8
+}
+
+@derive(Copy, Eq)
+pub enum SlotKind {
+    Content
+    Nav
+    Breadcrumb
+    Title
+    Toc
+    Children
+    Metadata
+    Tags
+    Parent
+    PageStatus
+    Relations
+    Backlinks
+    Footer
+    Head
+}
+
+pub enum LayoutSegment {
+    Lit(str)
+    Slot(SlotKind)
+    AssetUrl(str)
+}
+
+pub struct LayoutPlan {
+    pub path: str = ""
+    pub raw: str
+    pub segments: Vec<LayoutSegment>
+}
+
+pub fn plan_has(plan: LayoutPlan, slot: SlotKind) -> bool {
+    seen_slot(plan.segments, slot)
+}
+
+fn slot_for_token(token: str) -> Option<SlotKind> {
+    if token == "{{content}}" { return .Some(.Content) }
+    if token == "{{nav}}" || token.starts_with("{{nav ") { return .Some(.Nav) }
+    if token == "{{breadcrumb}}" { return .Some(.Breadcrumb) }
+    if token == "{{title}}" { return .Some(.Title) }
+    if token == "{{toc}}" { return .Some(.Toc) }
+    if token == "{{children}}" { return .Some(.Children) }
+    if token == "{{metadata}}" { return .Some(.Metadata) }
+    if token == "{{tags}}" { return .Some(.Tags) }
+    if token == "{{parent}}" { return .Some(.Parent) }
+    if token == "{{page-status}}" { return .Some(.PageStatus) }
+    if token == "{{relations}}" { return .Some(.Relations) }
+    if token == "{{backlinks}}" { return .Some(.Backlinks) }
+    if token == "{{footer}}" { return .Some(.Footer) }
+    if token == "{{head}}" { return .Some(.Head) }
+    .None
+}
+
+fn seen_slot(segments: Vec<LayoutSegment>, slot: SlotKind) -> bool {
+    for seg in segments.view_of() {
+        match seg {
+            .Slot(k) => { if k == slot { return true } }
+            _ => {}
+        }
+    }
+    false
+}
+
+pub fn parse_layout_plan(raw: str) -> Result<LayoutPlan, LayoutError> {
+    let bytes: [u8] = raw
+    let segments: Vec<LayoutSegment> = []
+    let lit_start: u64 = 0
+    let seen_content: bool = false
+    loop (at: u64 = 0) {
+        if at >= bytes.len { break }
+        let open: u64 = match find_sub(bytes, at, "{{") {
+            .Some(found) => found,
+            .None => break,
+        }
+        let close: u64 = match find_sub(bytes, open + 2, "}}") {
+            .Some(found) => found,
+            .None => return .Err(.UnknownLayoutMarker),
+        }
+        let token: str = raw[open..close + 2].clone()
+        if open > lit_start { segments.push(.Lit(raw[lit_start..open].clone())) }
+        if token.starts_with("{{asset-url ") {
+            let path: str = token[12..token.len() - 2].trim().clone()
+            if path.is_empty() { return .Err(.UnknownLayoutMarker) }
+            segments.push(.AssetUrl(path))
+        } else {
+            let slot: SlotKind = match slot_for_token(token) {
+                .Some(s) => s,
+                .None => return .Err(.UnknownLayoutMarker),
+            }
+            if !(slot is .PageStatus) && seen_slot(segments, slot) { return .Err(.DuplicateContentMarker) }
+            if slot is .Content { seen_content = true }
+            segments.push(.Slot(slot))
+        }
+        lit_start = close + 2
+        continue(close + 2)
+    }
+    if lit_start < raw.len() { segments.push(.Lit(raw[lit_start..raw.len()].clone())) }
+    if !seen_content { return .Err(.MissingContentMarker) }
+    .Ok(LayoutPlan { raw: raw.clone(), segments: segments })
+}
+
+pub fn parse_validation_layout(raw: str) -> Result<LayoutPlan, LayoutError> {
+    parse_layout_plan(raw)
+}
+
+fn layout_error_code(error: LayoutError) -> str {
+    match error {
+        .MissingContentMarker => "LayoutMissingMarker",
+        .DuplicateContentMarker => "LayoutDuplicateMarker",
+        .UnknownLayoutMarker => "LayoutUnknownMarker",
+        .UnsupportedLayoutMarker => "UnsupportedLayoutMarker",
+        .InvalidUtf8 => "LayoutInvalidUtf8",
+    }
+}
+
+fn layout_error_hint(error: LayoutError) -> str {
+    match error {
+        .MissingContentMarker => "Add the required {{content}} (and any other referenced slot) marker to the layout template",
+        .DuplicateContentMarker => "Keep exactly one marker per slot in the layout template",
+        .UnknownLayoutMarker => "Use only these markers, each at most once per layout: {{content}} (required), {{nav}}, {{breadcrumb}}, {{title}}, {{toc}}, {{children}}, {{metadata}}, {{relations}}, {{backlinks}}, {{footer}}, {{head}}; plus the {{asset-url PATH}} helper",
+        .UnsupportedLayoutMarker => "This build currently supports only the {{content}} layout marker",
+        .InvalidUtf8 => "Fix the layout template and retry the build",
+    }
+}
+
+pub fn layout_diagnostic(path: str, error: LayoutError) -> Diagnostic {
+    let code = match error {
+        .MissingContentMarker => "ELAYOUTMISSINGMARKER",
+        .DuplicateContentMarker => "ELAYOUTDUPLICATEMARKER",
+        .UnknownLayoutMarker => "ELAYOUTUNKNOWNMARKER",
+        _ => "ELAYOUT",
+    }
+    make_diag(path, code, 0, 0, "failed to load layout ${path}: ${layout_error_code(error)}", layout_error_hint(error))
+}

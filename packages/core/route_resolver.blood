@@ -1,6 +1,6 @@
 /// Resolves rendered local URLs to output paths, the way a static host would
 /// serve them.
-namespace boris
+namespace boris.core
 
 /// Decoding to stability defeats multiply encoded traversal such as
 /// `%252e%252e`; the bound stops a decoding loop.
@@ -100,4 +100,23 @@ pub fn resolve_route(source: str, target: str, strict: bool) -> Route {
     }
     if names_folder || ended_on_dots || segments.is_empty() { segments.push("index.html") }
     .Path(std.text.join(segments, "/"))
+}
+
+fn has_scheme(path: [u8]) -> bool {
+    let at: u64 = 0
+    while at < path.len() {
+        let b: u8 = path[at]
+        let letter: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if b == 58 { return at > 0 }
+        if !letter && (at == 0 || !((b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46)) { return false }
+        at += 1
+    }
+    false
+}
+
+fn hex_value(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    255
 }

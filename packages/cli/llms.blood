@@ -6,7 +6,7 @@ fn llms_summary(source: str, fallback: str) -> str {
     let bytes: [u8] = source
     let start: u64 = 0
     if source.starts_with("---\n") {
-        if find_sub(bytes, 4, "---\n") is .Some(at) { start = at + 4 }
+        if boris.core.find_sub(bytes, 4, "---\n") is .Some(at) { start = at + 4 }
     }
     let paragraph = std.bytes.Bytes.new()
     let used: u64 = 0
@@ -69,7 +69,7 @@ fn render_llms(compiled: boris.core.Compiled) -> str {
     while !stack.is_empty() {
         let entry = stack.pop() catch { std.NotFound { .. } => break }
         let page = compiled.pages[entry.index]
-        let title = display_title(page)
+        let title = boris.core.display_title(page)
         let source = sources.lookup(page.source_path) ?? ""
         for i in 0..entry.depth { b.push_str("  ") }
         b.push_str("- [")

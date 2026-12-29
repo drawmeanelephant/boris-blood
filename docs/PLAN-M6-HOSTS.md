@@ -152,45 +152,138 @@ existing Worker against Blood `compileBundle` for success+malformed bundles.
   base64↔linear-memory, collect artifact manifest, upload to R2.
   `GET /health` limits-only. Node smoke: `node hosts/cloudflare-worker/test.mjs`.
 
-**S4 feasibility scaffold**
+**S4 Worker coverage**
 
 The native Blood entry point in `packages/core/embed.blood` accepts bundle-relative
-paths. Both source helpers return a Result. A bad path, canonical duplicate
-or unsupported configuration rejects the bundle without artifacts.
-Successful HTML requests return `UnsupportedConfig`. Evidence and layout options
-are ignored when HTML is disabled, as in Zig. Graph validation failures publish
-only a failed build report and leave the manifest string empty, even when HTML
-and evidence were requested.
-Run `blood test` for the direct compiler cases.
+paths. Bad source paths and canonical duplicates reject the bundle without
+artifacts. Graph failures produce only a failed build report. When HTML is
+requested, the compiler looks up the layout after publishing IR. A missing,
+invalid or malformed layout preserves that IR and returns a diagnostic.
+The CLI and embed compiler share the layout parser, diagnostics and slot
+renderer in `packages/core/html_layout.blood` and `packages/core/html_slots.blood`.
+The shared page planner expands includes, rewrites Markdown source links and
+resolves wiki links before rendering each page with `boris.markdown`. The
+memory host emits links to missing fragments and reports them in the HTML
+audit when evidence is enabled. The CLI also validates against harvested
+heading IDs before rendering. Missing wiki targets fail graph validation in
+both hosts. Run `blood test` for direct compiler cases.
 
 Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
-unchanged Worker adapter at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The
-probe builds a fresh freestanding Blood module, requires zero imports and
-exercises malformed requests, freed inputs, unsupported options, a valid
-IR build, two validation failures and recovery on the same instance.
-Supplying the optional Zig module also compares artifact bytes, paths,
-media types and diagnostics. With that control, it also drives the unchanged
-Worker HTTP handler through successful and invalid IR compilations, malformed
-JSON, invalid and duplicate paths, and compares response fields and R2 upload
-bytes. Profile, feature and version fields differ intentionally for the IR-only
-scaffold. Only a successful fresh build and run prints
-`BLOOD_WORKER_IR_VERIFIED`. Passing a module path alone tests that module
-independently. A missing default module reports `SKIPPED`.
+pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The Zig control
+uses its original adapter. Blood stages the same host with the bounded
+adapter in `hosts/cloudflare-worker/abi.mjs`. To assemble that Worker locally,
+run `node hosts/cloudflare-worker/stage.mjs "$BORIS_ZIG_ROOT" module.wasm new-directory`.
+The adapter checks the artifact count and sums all lengths before copying
+the manifest or payloads. It frees the result on both success and rejection.
+Staging replaces the pinned handler's per-character base64 conversion with
+`hosts/cloudflare-worker/base64.mjs`. It uses native typed-array decoding
+where available and falls back to `atob` for older engines and malformed
+input. Staging fails if the upstream decoder expression changes.
+The probe builds a fresh freestanding Blood module, requires zero imports and
+exercises malformed requests, freed inputs, a valid IR build, two validation
+failures and recovery on the same instance. With a Zig control it also drives
+the Worker HTTP handler and compares diagnostics and R2 uploads, including
+a nested custom layout with navigation, breadcrumbs, children and escaped
+titles. Invalid paths, missing layouts, unknown, unclosed and duplicate
+markers must yield the same errors and no uploads.
 
-**Issue #30 blocker:** the Worker fixture requesting HTML and evidence succeeds
-with the pinned Zig module, but Blood returns HTTP 500 / `ABI_FAILURE` (ABI
-status `-4`) and uploads nothing. The probe reports this separately from IR
-parity; it is not evidence of full Worker compatibility. Once supported, the
-same probe compares the resulting response and uploaded artifacts with Zig.
+The `embed-ir+html+evidence` profile emits four reports when both HTML and
+evidence are requested and compilation succeeds. The inventory covers HTML,
+content assets and theme assets. The CLI and memory target share payload
+hashing, HTML checks and the checks, claims and touches serializers. Memory
+builds omit search, so its check is not applicable and its claim stays
+unverified. A failed HTML audit is recorded in the reports even when the
+compile succeeds. Blood's pre-alpha, unaudited `std.crypto.sha256` supplies
+the artifact and report digests.
+
+With a Zig control, the probe compares every uploaded byte, artifact metadata
+and claim statuses for the Worker fixture, nested pages, text and binary assets,
+broken routes and fragments, duplicate IDs and malformed HTML. It also runs
+each Markdown fixture from the pinned Zig build's Oliver package through
+both Wasm modules and compares diagnostics and every output byte.
+`BLOOD_WORKER_IR_VERIFIED` indicates a successful fresh build and probe.
+Passing a module path alone tests that module independently. A missing
+default module reports `SKIPPED`.
 
 To keep the module, run
-`blood build boris.wasm --emit cdylib --target wasm32-unknown-unknown -o boris.wasm`.
+`blood build boris.wasm --release --opt z --lto full --emit cdylib --target wasm32-unknown-unknown -o boris.wasm`.
 This target depends only on core. Blood owns the input buffers and one
 result slot per instance. The local C bridge stores the opaque state handle
 and returns linear memory offsets. Nonempty references must name entire
 live allocations. The next compile or result free invalidates output views.
-Malformed requests return -2, invalid source references or UTF-8 return -3,
-and rejected bundles return -4 via `boris_last_status`.
+Malformed requests return -2, invalid source references return -3, and
+rejected bundles return -4 via `boris_last_status`. Invalid UTF-8 in Markdown
+sources produces an `EINVALIDUTF8` diagnostic and a failed build report.
+The Wasm adapter passes raw `BundleFile` buffers to `compile_bytes`.
+Native callers can still use `compile_bundle` with text inputs. Both entry
+points return `EmbedArtifact.bytes` as `std.bytes.Bytes`. Asset publication,
+image dimensions and digests use the original bytes, including empty files.
+
+The probe exercises the pinned Worker's limits with 128 files totaling
+2 MiB, including 256 KiB assets. It checks file count, file size, total
+input size and expanded output size rejections, verifies zero uploads on
+failure and retries a maximum input on the same instance. The 96 MiB
+check measures Wasm linear memory only. The ABI rejects allocations that
+would bring live input buffers alone to the 128 MiB isolate cap. This
+early rejection does not guarantee recovery from runtime heap exhaustion.
+
+**Local Worker resource tests**
+
+Run `node scripts/worker_resources.mjs [module.wasm]` from the repo with
+Node 22.24, Python 3 and the pinned Zig export in `BORIS_ZIG_ROOT`.
+Set `WORKERD` to the absolute path of the standalone workerd executable
+or put it on PATH. Without a module argument the test builds Blood Wasm
+with the same toolchain as the ABI probe. CI pins workerd 1.20261223.1
+by archive digest and measures the exact module from the ABI comparison.
+The parity reports include `worker-resources.txt`.
+
+The test runs one local isolate on loopback. A disposable copy of the
+Worker exposes the Wasm memory size. A local R2 stand-in counts uploads.
+The workload covers the valid fixture, 127 linked pages, the maximum input
+bundle, repeated output-limit failures with zero uploads and recovery.
+The load generator runs outside workerd. The ABI comparison reuses the
+same linked pages and maximum input to check uploaded bytes against Zig.
+
+Set `BORIS_REQUIRE_SUB10=1` to fail if either heavy batch averages 10 ms
+or more. The default CI run reports the Free reference and enforces the
+pinned host's 25 s CPU hint. CPU includes user and system time across all
+workerd threads, divided by timed requests. macOS uses Mach ticks from
+`proc_pid_rusage` and Linux uses clock ticks from `/proc`. Linux counters
+can round a five-request mean by several milliseconds.
+
+Ten alternating runs per build on macOS arm64 with workerd 1.20261223.1
+gave these medians of batch means in ms per request (range in parentheses).
+The baseline used the previous size-optimized build with native base64.
+Both used the same process counter, workload order and warmup.
+
+| Workload | Previous | Full LTO and within-build reuse |
+| --- | --- | --- |
+| 127 linked pages | 19.98 (18.79–31.42) | 9.37 (7.72–10.07) |
+| 2 MiB input | 15.51 (14.70–23.83) | 7.84 (7.40–9.05) |
+| Small fixture, first 100 requests | 1.05 (0.98–1.28) | 2.93 (2.65–3.63) |
+
+Nine of ten runs passed both strict targets. The small fixture slowed down.
+These measurements include runtime compilation and cannot predict billed
+CPU. The linked pages share Markdown and the binary bundle repeats asset
+bytes. Distinct content can cost more. Each request compiles from scratch.
+
+The memory renderer can reuse a successful body in the same output directory
+when the Markdown matches and contains neither includes nor inline document
+links. Identical HTML can share scan results while resolving references and
+reporting findings per route. The compiler compares payload bytes exactly
+before reusing independently computed inventory and verification digests.
+Each path still gets its own metadata, proof entry and upload.
+
+- After each batch and two additional requests, the inspector samples V8
+  used heap, embedder heap and backing storage. The estimate adds Wasm
+  linear memory separately. The largest sample can miss in-request peaks.
+  The supervisor also reports OS peak RSS for the entire workerd process,
+  including native runtime and inspector overhead.
+- Both the largest sample and the retained estimate must fit the 96 MiB
+  target, leaving 32 MiB below the pinned isolate cap. Forced collection
+  runs only after recovery. On macOS arm64 the same module and workload
+  reached 106.7 MiB with the original adapter and 56.5 MiB with the
+  length check. These are local samples, not deployed peak measurements.
 
 ---
 
@@ -202,7 +295,7 @@ and rejected bundles return -4 via `boris_last_status`.
 | `watch`/`watch-json` | `watch.zig` (debounce/Polling/Fake), `watch_json.zig`, `source_provider.zig` | dep graph `packages/core/dependencies.blood` + `core/core.blood:scanTwelve` already wired; no watch yet | Tests must use `FakeWatcher` path for determinism; `-1 ms` mtimes explicit. Error index survives locally for recovery. |
 | Preview | `preview_server.zig` | absent | Loopback-only, staged-port 0, SSE broadcast on generation bump; overlays gated by `inject_overlays`. |
 | Editor host | `editor/src/{file_api,validation_daemon,main}.zig` + `editor/ui` (Svelte) | absent | Host owns loopback/auth/token; Boris owns parse. Reuse `editor/ui` verbatim, point `--boris` at Blood bin. |
-| Embed/Wasm | `embed.zig` (pure core) → `embed_wasm.zig` (WASI→wasm) + `render_wasm.zig` | scaffold seam exists (`packages/cli/markdown_blocks.blood` owns render) | Split pure core (`embed.blood`) from `caps [.Fs,.Http]` watch/preview and Wasm shims. Worker host stays thin. |
+| Embed/Wasm | `embed.zig` (pure core) → `embed_wasm.zig` (WASI→wasm) + `render_wasm.zig` | shared renderer in `packages/core/markdown_*.blood` | Split pure core (`embed.blood`) from `caps [.Fs,.Http]` watch/preview and Wasm shims. Worker host stays thin. |
 | Bloodmarks | Blood-new, no Zig ancestor; landed in `feat/m5-adapters-harvest` (`packages/core/bloodmark_*.blood` — lexer/parser/body/expand/mapping/projection/records/etc., see branch diff) | ✅ landed | Confirms adapter posture: opt-in borrow → fork under `third_party/` when drift (`AGENTS.md:15`). M6 must not drag Bloodmarks into Wasm core. |
 
 `docs/PLAN.md:20-25` left hosts out of phase tracking; this doc replaces that gap.
@@ -222,7 +315,7 @@ New Blood (`.blood` under `packages/*/ `, enumerate for parity proveability):
 - `packages/cli/init.blood` — deterministic archetype materializer + unsafe-overwrite guard; embeds archetype constants + `themes/boris/**` bytes (Zig `init_archetype_themes` pattern). Caps `[.Fs]`.
 - `packages/cli/watch_json.blood` — NDJSON renderers (`hello/build-started/succeeded/failed`) with stable key order via `structured_out.Sink` style. Counterpart Zig `src/watch_json.zig`.
 - `packages/cli/watch.blood` + `preview_server.blood` — coordinator + loopback server (Zig `watch.zig`+ `preview_server.zig`); caps `[.Fs,.Http]` or equivalent. Kept behind a `watch` feature flag so bulk of tests stay `Fs`-only.
-- `packages/wasm/` — freestanding Worker exports for the IR profile.
+- `packages/wasm/` — freestanding Worker exports for IR, HTML and evidence.
 
 Host invoker (not `boris.core`, not on product build graph):
 
@@ -258,6 +351,6 @@ Check-count section: 6 exits (vs. 4-cut alternative that collapses 2+3 into a we
 
 **Remaining S4 work**
 
-Extend the IR-only profile to HTML, evidence and custom layouts. Verify
-larger bundles, memory limits and allocation failure behavior before
-deployment. The smoke test exercises the Worker ABI adapter in Node.
+Reduce transient memory during repeated output rejection, verify resource
+usage on the deployed platform, and test recovery from heap exhaustion
+during rendering. Local process counters do not establish deployment limits.

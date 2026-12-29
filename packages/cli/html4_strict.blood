@@ -87,7 +87,7 @@ fn StrictCheck.skip(mut c: StrictCheck, src: [u8]) {
 
 fn StrictCheck.name(mut c: StrictCheck, src: [u8]) -> str {
     let start = c.pos
-    while c.pos < src.len() && (is_html_name_byte(src[c.pos]) || src[c.pos] == 95) { c.pos += 1 }
+    while c.pos < src.len() && (boris.core.is_html_name_byte(src[c.pos]) || src[c.pos] == 95) { c.pos += 1 }
     std.text.from_utf8_lossy(src[start..c.pos])
 }
 
@@ -276,7 +276,7 @@ fn StrictCheck.run(mut c: StrictCheck, html: str) -> Option<str> {
 fn strict_document_error(html: str) -> Option<str> {
     let checker = StrictCheck {}
     let error = checker.run(html)?
-    let (line, col) = line_col_of(html, checker.pos)
+    let (line, col) = boris.core.line_col_of(html, checker.pos)
     let at = " at assembled HTML ${line}:${col}"
     let i = error.find(": ") ?? error.len()
     if i < error.len() { return .Some("${error[0..i]}${at}${error[i..error.len()]}") }

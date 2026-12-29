@@ -156,20 +156,20 @@ fn title_suffix(status: str) -> str {
     "(not applicable)"
 }
 
-fn edge_count_of(records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) -> u64 {
+fn edge_count_of(records: Vec<boris.core.ArtifactRecord>, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>) -> u64 {
     let n: u64 = records.len() + 3 + findings.len()
     for r in records.view_of() {
         for line in lines.view_of() {
-            if selected(r.kind, line.subj_statuses, line.subj_kinds) { n += 1 }
-            if selected(r.kind, line.supp_statuses, line.supp_kinds) { n += 1 }
+            if boris.core.selected(r.kind, line.subj_statuses, line.subj_kinds) { n += 1 }
+            if boris.core.selected(r.kind, line.supp_statuses, line.supp_kinds) { n += 1 }
         }
     }
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
-    for i in 0..3 { n += limitation_ids_for(claim_ids[i]).len() }
+    for i in 0..3 { n += boris.core.limitation_ids_for(claim_ids[i]).len() }
     n
 }
 
-fn node_count_of(records: Vec<ArtifactRecord>, findings: Vec<Finding>) -> u64 {
+fn node_count_of(records: Vec<boris.core.ArtifactRecord>, findings: Vec<boris.core.ProofFinding>) -> u64 {
     1 + records.len() + 3 + findings.len() + 3 + 6
 }
 
@@ -193,7 +193,7 @@ fn strict_proof_html(html: str) -> str {
         }
         let token: str = html[i..end + 1].clone()
         if token == "<style>" {
-            match find_sub(bytes, end + 1, "</style>") {
+            match boris.core.find_sub(bytes, end + 1, "</style>") {
                 .Some(close) => {
                     out.push_str("<style type=\"text/css\">\n")
                     out.push_str(STRICT_PROOF_CSS)
@@ -242,12 +242,12 @@ fn strict_proof_html(html: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<CheckLine>, findings: Vec<Finding>, strict: bool) -> str {
+pub fn proof_html(target_name: str, records: Vec<boris.core.ArtifactRecord>, artifacts_text: str, checks_text: str, claims_text: str, touches_text: str, pack_text: str, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>, strict: bool) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let overall: str = overall_status(lines)
     let pbs: [u8] = pack_text
     w_lit(mut b, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"proof-pack-sha256\" content=\"")
-    b.push_str(sha256_hex(pbs))
+    b.push_str(boris.core.sha256_hex(pbs))
     w_lit(mut b, "\">\n<title>Publication Proof Pack \u{2014} ${target_name} ")
     h_esc(mut b, title_suffix(overall))
     w_lit(mut b, "</title>\n<style>\n")
@@ -278,7 +278,7 @@ pub fn proof_html(target_name: str, records: Vec<ArtifactRecord>, artifacts_text
     if strict { strict_proof_html(generated) } else { generated }
 }
 
-fn write_attention(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+fn write_attention(mut b: std.bytes.Bytes, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>) {
     let failed_checks: u64 = 0
     let failed_claims: u64 = 0
     let not_verified: u64 = 0
@@ -286,7 +286,7 @@ fn write_attention(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<
     for line in lines.view_of() {
         if line.status == "failed" { failed_checks += 1 }
         if line.id == "rendered-search\" && line.status == \"not-applicable" { search_na = true }
-        let (cstatus, _, _) = claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line.clone())
         if cstatus == "failed" { failed_claims += 1 }
         if cstatus == "not-verified" { not_verified += 1 }
     }
@@ -316,7 +316,7 @@ fn write_attention(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<
     let _ = first
 }
 
-fn count_kind_h(records: Vec<ArtifactRecord>, kind: str) -> u64 {
+fn count_kind_h(records: Vec<boris.core.ArtifactRecord>, kind: str) -> u64 {
     let n: u64 = 0
     for r in records.view_of() {
         if r.kind == kind { n += 1 }
@@ -324,7 +324,7 @@ fn count_kind_h(records: Vec<ArtifactRecord>, kind: str) -> u64 {
     n
 }
 
-fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRecord>, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>) {
     let passed: u64 = 0
     let failed: u64 = 0
     let incomplete_c: u64 = 0
@@ -343,7 +343,7 @@ fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, line
         if line.coverage == "complete" { cov_complete += 1 }
         if line.coverage == "incomplete" { cov_incomplete += 1 }
         if line.coverage == "not-applicable" { cov_na += 1 }
-        let (cstatus, _, _) = claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line.clone())
         if cstatus == "verified" { verified += 1 }
         if cstatus == "failed" { claims_failed += 1 }
         if cstatus == "not-verified" { claims_nv += 1 }
@@ -385,11 +385,11 @@ fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, line
     w_lit(mut b, ")</td></tr>\n        <tr><th>Findings</th><td>")
     b.push_u64(findings.len())
     w_lit(mut b, " total \u{2014} error ")
-    b.push_u64(count_sev(findings, 0, findings.len(), "error"))
+    b.push_u64(boris.core.count_sev(findings, 0, findings.len(), "error"))
     w_lit(mut b, ", warning ")
-    b.push_u64(count_sev(findings, 0, findings.len(), "warning"))
+    b.push_u64(boris.core.count_sev(findings, 0, findings.len(), "warning"))
     w_lit(mut b, ", info ")
-    b.push_u64(count_sev(findings, 0, findings.len(), "info"))
+    b.push_u64(boris.core.count_sev(findings, 0, findings.len(), "info"))
     w_lit(mut b, "</td></tr>\n        <tr><th>Claims</th><td>3 total \u{2014} verified ")
     b.push_u64(verified)
     w_lit(mut b, ", failed ")
@@ -407,7 +407,7 @@ fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, line
     w_lit(mut b, "</td></tr>\n      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
 }
 
-fn write_html_claims(mut b: std.bytes.Bytes, lines: Vec<CheckLine>) {
+fn write_html_claims(mut b: std.bytes.Bytes, lines: Vec<boris.core.CheckLine>) {
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
     let statements: [str; 3] = [
         "Every committed artifact record selected by the artifact-integrity check was inspected and matched its declared byte count and SHA-256 digest.",
@@ -416,7 +416,7 @@ fn write_html_claims(mut b: std.bytes.Bytes, lines: Vec<CheckLine>) {
     ]
     w_lit(mut b, "  <section id=\"claims\">\n    <h2>Claims</h2>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>#</th><th>Claim</th><th>Status</th><th>Evidence check</th><th>Statement</th><th>Limitations</th></tr>\n      </thead>\n      <tbody>\n")
     for i in 0..3 {
-        let (cstatus, _, _) = claim_for(lines[i].clone())
+        let (cstatus, _, _) = boris.core.claim_for(lines[i].clone())
         w_lit(mut b, "        <tr>\n          <td>")
         b.push_u64(i)
         w_lit(mut b, "</td>\n          <td>")
@@ -430,7 +430,7 @@ fn write_html_claims(mut b: std.bytes.Bytes, lines: Vec<CheckLine>) {
         w_lit(mut b, "</td>\n          <td>")
         h_esc(mut b, statements[i])
         w_lit(mut b, "</td>\n          <td>")
-        b.push_u64(limitation_ids_for(claim_ids[i]).len())
+        b.push_u64(boris.core.limitation_ids_for(claim_ids[i]).len())
         w_lit(mut b, "</td>\n        </tr>\n")
     }
     w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
@@ -473,7 +473,7 @@ fn write_html_limitations(mut b: std.bytes.Bytes, overall: str) {
     w_lit(mut b, "    </ul>\n  </section>\n\n")
 }
 
-fn finding_owner_check(lines: Vec<CheckLine>, findings: Vec<Finding>, fi: u64) -> (u64, u64) {
+fn finding_owner_check(lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>, fi: u64) -> (u64, u64) {
     let check_idx: u64 = 2
     if fi < lines[0].findings_count { check_idx = 0 }
     else if fi < lines[0].findings_count + lines[1].findings_count { check_idx = 1 }
@@ -482,7 +482,7 @@ fn finding_owner_check(lines: Vec<CheckLine>, findings: Vec<Finding>, fi: u64) -
     (check_idx, within)
 }
 
-fn write_html_findings(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+fn write_html_findings(mut b: std.bytes.Bytes, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>) {
     w_lit(mut b, "  <section id=\"findings\">\n    <h2>Findings</h2>\n")
     if findings.is_empty() {
         w_lit(mut b, "    <p class=\"empty\">No findings were recorded for this target. This section is intentionally empty; the absence of findings is not a claim of excellence.</p>\n  </section>\n\n")
@@ -490,7 +490,7 @@ fn write_html_findings(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: 
     }
     w_lit(mut b, "    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr><th>#</th><th>Finding</th><th>Check</th><th>Code</th><th>Severity</th><th>Subject</th></tr>\n      </thead>\n      <tbody>\n")
     for fi in 0..findings.len() {
-        let f: Finding = findings[fi]
+        let f: boris.core.ProofFinding = findings[fi]
         let (ci, within) = finding_owner_check(lines, findings, fi)
         w_lit(mut b, "        <tr>\n          <td>")
         b.push_u64(fi)
@@ -518,16 +518,16 @@ fn write_html_findings(mut b: std.bytes.Bytes, lines: Vec<CheckLine>, findings: 
     w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n    <p>No finding-to-artifact relationship is inferred from path resemblance; the subjects above are copied verbatim from the checks evidence.</p>\n  </section>\n\n")
 }
 
-fn write_html_checks(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>) {
+fn write_html_checks(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRecord>, lines: Vec<boris.core.CheckLine>) {
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
     w_lit(mut b, "  <section id=\"checks\">\n    <h2>Checks</h2>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr>\n          <th>#</th><th>Check</th><th>Status</th><th>Coverage</th><th>Eligible</th><th>Ran</th><th>Counts (eligible / checked / findings)</th><th>Subject artifacts</th><th>Supporting artifacts</th><th>Supported claims</th>\n        </tr>\n      </thead>\n      <tbody>\n")
     for ci in 0..3 {
-        let line: CheckLine = lines[ci]
+        let line: boris.core.CheckLine = lines[ci]
         let subject_ids: Vec<str> = []
         let supporting_ids: Vec<str> = []
         for r in records.view_of() {
-            if selected(r.kind, line.subj_statuses, line.subj_kinds) { subject_ids.push("artifact:${r.path}") }
-            if selected(r.kind, line.supp_statuses, line.supp_kinds) { supporting_ids.push("artifact:${r.path}") }
+            if boris.core.selected(r.kind, line.subj_statuses, line.subj_kinds) { subject_ids.push("artifact:${r.path}") }
+            if boris.core.selected(r.kind, line.supp_statuses, line.supp_kinds) { supporting_ids.push("artifact:${r.path}") }
         }
         w_lit(mut b, "        <tr>\n          <td>")
         b.push_u64(ci)
@@ -554,23 +554,23 @@ fn write_html_checks(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines
     w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n  </section>\n\n")
 }
 
-fn write_html_artifacts(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>) {
+fn write_html_artifacts(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRecord>, lines: Vec<boris.core.CheckLine>) {
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
     w_lit(mut b, "  <section id=\"artifacts\">\n    <h2>Artifacts</h2>\n    <details>\n      <summary>Artifact inventory (")
     b.push_u64(records.len())
     w_lit(mut b, " records)</summary>\n    <div class=\"table-wrap\">\n    <table>\n      <thead>\n        <tr>\n          <th>#</th><th>Path</th><th>Kind</th><th>Status</th><th>Required</th><th>Bytes</th><th>SHA-256</th><th>Related checks</th><th>Related claims</th>\n        </tr>\n      </thead>\n      <tbody>\n")
     for i in 0..records.len() {
-        let r: ArtifactRecord = records[i]
+        let r: boris.core.ArtifactRecord = records[i]
         let related_checks: Vec<str> = []
         let related_claims: Vec<str> = []
         for ci in 0..3 {
-            if selected(r.kind, lines[ci].subj_statuses, lines[ci].subj_kinds) {
+            if boris.core.selected(r.kind, lines[ci].subj_statuses, lines[ci].subj_kinds) {
                 related_checks.push(lines[ci].id.clone())
                 related_claims.push(claim_ids[ci].clone())
             }
         }
         for ci in 0..3 {
-            if selected(r.kind, lines[ci].supp_statuses, lines[ci].supp_kinds) {
+            if boris.core.selected(r.kind, lines[ci].supp_statuses, lines[ci].supp_kinds) {
                 related_checks.push(lines[ci].id.clone())
                 related_claims.push(claim_ids[ci].clone())
             }
@@ -594,7 +594,7 @@ fn write_html_artifacts(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, li
     w_lit(mut b, "      </tbody>\n    </table>\n    </div>\n    <p>Records that are not committed carry no committed-byte properties; no zero values are invented for them.</p>\n    </details>\n  </section>\n\n")
 }
 
-fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>, lines: Vec<CheckLine>, findings: Vec<Finding>) {
+fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRecord>, lines: Vec<boris.core.CheckLine>, findings: Vec<boris.core.ProofFinding>) {
     let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
     let node_ids: Vec<str> = ["target"]
     for r in records.view_of() { node_ids.push("artifact:${r.path}") }
@@ -637,7 +637,7 @@ fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>
         if gi == 1 {
             for r in records.view_of() {
                 for line in lines.view_of() {
-                    if selected(r.kind, line.subj_statuses, line.subj_kinds) {
+                    if boris.core.selected(r.kind, line.subj_statuses, line.subj_kinds) {
                         edges.push("artifact:${r.path}\x01check:${line.id}")
                     }
                 }
@@ -646,7 +646,7 @@ fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>
         if gi == 2 {
             for r in records.view_of() {
                 for line in lines.view_of() {
-                    if selected(r.kind, line.supp_statuses, line.supp_kinds) {
+                    if boris.core.selected(r.kind, line.supp_statuses, line.supp_kinds) {
                         edges.push("artifact:${r.path}\x01check:${line.id}")
                     }
                 }
@@ -663,7 +663,7 @@ fn write_html_relationships(mut b: std.bytes.Bytes, records: Vec<ArtifactRecord>
         }
         if gi == 5 {
             for i in 0..3 {
-                for lim in limitation_ids_for(claim_ids[i]).view_of() {
+                for lim in boris.core.limitation_ids_for(claim_ids[i]).view_of() {
                     edges.push("claim:${claim_ids[i]}\x01limitation:${lim}")
                 }
             }
@@ -708,7 +708,7 @@ fn write_html_inputs(target_name: str, mut b: std.bytes.Bytes, artifacts_text: s
         w_lit(mut b, "</td><td>")
         b.push_u64(bs.len())
         w_lit(mut b, "</td><td>")
-        h_code(mut b, sha256_hex(bs))
+        h_code(mut b, boris.core.sha256_hex(bs))
         w_lit(mut b, "</td><td>")
         h_code(mut b, formats[i])
         w_lit(mut b, "</td><td>1</td><td>")

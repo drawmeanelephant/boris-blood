@@ -122,8 +122,16 @@ fn mode_mismatch(selected: InputFormat, offender: InputFormat, provider: ScanPro
 }
 
 fn find_page(pages: Vec<Page>, id: str) -> Option<u64> {
-    for i in 0..pages.len() {
-        if pages[i].id == id { return .Some(i) }
+    // Graph validation runs after sorting by id.
+    let lo: u64 = 0
+    let hi = pages.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        match cmp_str(pages[mid].id, id) {
+            .Equal => return .Some(mid),
+            .Less => lo = mid + 1,
+            .Greater => hi = mid,
+        }
     }
     .None
 }
@@ -141,22 +149,16 @@ pub fn diag_cmp(a: Diagnostic, b: Diagnostic) -> Ordering {
 /// Follow parents from id; return cycle member ids in chain order, or
 /// empty when the chain ends, leaves the graph, or self-parents
 /// (self-parent gets EPARENTSELF, not a cycle diagnostic).
-fn cycle_members(pages: Vec<Page>, start: str) -> Vec<str> {
+fn cycle_members(pages: Vec<Page>, start: u64) -> Vec<str> {
     let chain: Vec<str> = []
-    loop (cur: str = start.clone()) {
-        let parent: str = match find_page(pages, cur) {
-            .Some(ci) => match pages[ci].parent.clone() {
-                .Some(p) => p,
-                .None => return [],
-            },
-            .None => return [],
-        }
-        if parent == cur { return [] }
+    loop (cur: u64 = start) {
+        let .Some(next) = pages[cur].parent_index else { return [] }
+        let parent = pages[next].id
         for ci in 0..chain.len() {
             if chain[ci] == parent { return chain.slice(ci, chain.len()) }
         }
         chain.push(parent.clone())
-        continue(parent)
+        continue(next)
     }
 }
 
@@ -267,8 +269,7 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
     let warnings: Vec<Diagnostic> = []
     let parse_failed: bool = false
     let parsed_count: u64 = 0
-    let claimed_ids: Vec<str> = []
-    let claimed_paths: Vec<str> = []
+    let claimed_paths: Map<str, str> = Map.new()
     for disc in discovered.view_of() {
         let text: str = match disc.text.clone() {
             .Some(t) => t,
@@ -341,23 +342,13 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
             .Some(v) => v,
             .None => disc.derived_id.clone(),
         }
-        let dup_at: u64 = 999999999
-        let is_dup: bool = {
-            let hit: bool = false
-            for ci in 0..claimed_ids.len() {
-                if claimed_ids[ci] == id { hit = true; dup_at = ci }
-            }
-            hit
-        }
-        if is_dup {
-            let first_path: str = claimed_paths[dup_at].clone()
+        if claimed_paths.lookup(id) is .Some(first_path) {
             let msg: str = "duplicate id \"${id}\" (also ${first_path})"
             diagnostics.push(with_page(make_diag(disc.source_path, "EDUPLICATEID", 1, 1, msg,
                 "Give each document a unique id (path-derived or id: override)"), id))
             continue
         }
-        claimed_ids.push(id.clone())
-        claimed_paths.push(disc.source_path.clone())
+        claimed_paths.insert(id.clone(), disc.source_path.clone())
         pages.push(Page {
             id: id, source_path: disc.source_path.clone(),
             parent: fm.parent.clone(), parent_index: .None,
@@ -408,7 +399,7 @@ fn compile_sources(inputs: Vec<SourceInput>, format: InputFormat, check_componen
     for pi in 0..pages.len() {
         let own_id: str = pages[pi].id.clone()
         if cycle_done.contains(own_id) { continue }
-        let members: Vec<str> = cycle_members(pages, own_id)
+        let members: Vec<str> = cycle_members(pages, pi)
         if members.is_empty() { continue }
         if !members.contains(own_id) { continue }
         let msg: str = cycle_message(members)

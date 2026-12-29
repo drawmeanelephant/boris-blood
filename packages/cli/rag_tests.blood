@@ -26,7 +26,7 @@ test "RAG publishes working and complete trees and preserves previous output on 
             let manifest = read_source(std.path.join(out, "manifest.json"), out)?
             let json = manifest.text ?? ""
             assert json.contains("\"structural_parent_count\":1")
-            assert json.contains(sha256_hex(source))
+            assert json.contains(boris.core.sha256_hex(source))
             let small = CliConfig { split_size: 5, ..config.clone() }
             assert run_rag(small, compiled)? == 1
             assert std.sys.Fs.exists(std.path.join(out, "working-1.md"))?
