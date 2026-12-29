@@ -68,7 +68,9 @@ class ProvenanceTests(unittest.TestCase):
     def test_host_screen_never_approves_unverified_host(self):
         m2 = {'system': 'Darwin', 'machine': 'arm64', 'cpu': 'Apple M2', 'ram_bytes': 16 * 1024 ** 3}
         self.assertEqual(benchmark_release.screen_host(m2)['status'], 'unverified')
-        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4'})['status'], 'ineligible')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4'})['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M3'})['status'], 'ineligible')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4', 'ram_bytes': 8 * 1024 ** 3})['status'], 'ineligible')
         linux = {'system': 'Linux', 'machine': 'x86_64', 'cpu': 'Intel Xeon', 'ram_bytes': None}
         self.assertEqual(benchmark_release.screen_host(linux)['status'], 'unverified')
         self.assertEqual(benchmark_release.screen_host({**linux, 'cpu': 'AMD Ryzen'})['status'], 'ineligible')

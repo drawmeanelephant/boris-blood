@@ -94,6 +94,15 @@ def validate_archive(path, metadata):
             raise ValueError('recorded verdict mismatch')
 
 
+def validate_platform(metadata, expected):
+    observed = metadata['observed_host']
+    valid = {'macos-arm64': ('Darwin', ('arm64',)),
+             'linux-x86_64': ('Linux', ('x86_64', 'amd64'))}
+    system, machines = valid[expected]
+    if observed['system'] != system or observed['machine'] not in machines or metadata['machine'] != observed['machine']:
+        raise ValueError('archive platform does not match requested platform')
+
+
 def verdict(archives, candidate_sha):
     result = {'candidate_sha': candidate_sha, 'platforms': {}}
     for name in ('linux-x86_64', 'macos-arm64'):
@@ -106,6 +115,7 @@ def verdict(archives, candidate_sha):
             if metadata['candidate_sha'] != candidate_sha:
                 result['platforms'][name] = {'verdict': 'fail', 'reason': 'candidate SHA mismatch'}
             else:
+                validate_platform(metadata, name)
                 validate_archive(Path(path), metadata)
                 # No current collector verifies all approved host, input,
                 # toolchain, child-RSS and proof requirements. Fail closed.
