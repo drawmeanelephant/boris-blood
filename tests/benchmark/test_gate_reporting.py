@@ -1,0 +1,45 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import benchmark_gate as gate
+
+
+def scenarios(cold='pass', leaf='pass', shared='pass'):
+    return {name: {'verdict': value, 'sets': [], 'retry_reason': None}
+            for name, value in [('cold', cold), ('leaf', leaf), ('shared', shared)]}
+
+
+class GateReportingTests(unittest.TestCase):
+    def test_single_fail_and_inconclusive_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / 'metadata.json').write_text(json.dumps({'candidate_sha': 'sha'}))
+            for state in ('fail', 'inconclusive', 'pass'):
+                with self.subTest(state=state), mock.patch.object(gate, 'validate_platform'), mock.patch.object(gate, 'validate_archive', return_value=scenarios(leaf=state)):
+                    result = gate.verdict({'linux-x86_64': p}, 'sha')
+                    self.assertEqual(result['verdict'], state if state != 'pass' else 'pending')
+                    self.assertEqual(result['qualification'], 'pending')
+                    self.assertEqual(result['platforms']['linux-x86_64']['scenarios']['leaf']['verdict'], state)
+
+    def test_suite_fail_dominates_inconclusive_and_pending(self):
+        outputs = [{'pinned': scenarios(cold='inconclusive'), 'generated': scenarios(shared='fail')},
+                   {'pinned': scenarios(), 'generated': scenarios()}]
+        with mock.patch.object(gate, 'validate_suite', side_effect=outputs):
+            result = gate.suite_verdict({}, 'sha')
+        self.assertEqual(result['verdict'], 'fail')
+        self.assertEqual(result['qualification'], 'pending')
+        self.assertEqual(result['platforms']['linux-x86_64']['fixtures']['generated']['shared']['verdict'], 'fail')
+
+    def test_invalid_dominates_noisy(self):
+        with mock.patch.object(gate, 'validate_suite', side_effect=[{'pinned': scenarios(cold='inconclusive'), 'generated': scenarios()}, ValueError('broken')]):
+            result = gate.suite_verdict({}, 'sha')
+        self.assertEqual(result['verdict'], 'fail')
+        self.assertIn('broken', result['platforms']['macos-arm64']['reason'])
+
+if __name__ == '__main__':
+    unittest.main()
