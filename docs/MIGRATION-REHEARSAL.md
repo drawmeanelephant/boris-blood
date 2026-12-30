@@ -133,9 +133,9 @@ It is an agent handoff kit, not evidence that this binary or its associated
 assets were deployed to Pages. No matching Linux/macOS deployment pair was
 identified. The original rollback and approval blockers therefore remain open.
 
-## Automated surrogate rehearsal for a453f39
+## Earlier automated surrogate rehearsal for a453f39
 
-The manual-only `Surrogate rollback rehearsal` workflow downloads the exact
+The earlier manual-only `Surrogate rollback rehearsal` workflow downloaded the
 #34 build artifacts from run 52661876002, checks the GitHub artifact ZIP and
 archive SHA-256 against fixed values, validates embedded source and inventory,
 and builds the pinned Zig oracle on Linux and macOS with Zig 0.17.1. It runs
@@ -169,9 +169,9 @@ restore matched 40 output files. Appending a byte to the archive and selecting
 the wrong platform each failed at the checksum check. The [hosted Linux and macOS runs](https://github.com/drawmeanelephant/boris-blood/actions/runs/52665722715) passed this focused surrogate rehearsal; the macOS result was a retry. The cancelled attempt is not evidence.
 
 
-## Pinned Pages profile: red reproduction
+## Historical pinned Pages profile: red reproduction
 
-The manual workflow now also runs the exact Pages profile from the pinned
+The manual workflow also runs the exact Pages profile from the pinned
 `.github/workflows/github-pages.yml`, using the base URL, origin and path
 recorded in [deployment evidence](https://github.com/drawmeanelephant/boris/actions/runs/51155580418/artifacts/17587484357).
 It runs plan, build, proof verify, IR and profile validation in sequential
@@ -181,7 +181,7 @@ complete dist and IR trees including generated proofs. It retains both trees
 and diagnostics on failure in a new exclusive evidence directory. Temporary
 work roots are owned by the probe; the proof corruption uses a disposable copy. A deliberately corrupted oracle `checks.json`
 is detected by the tree comparator; this does not claim `proof verify` detects
-that mutation. The workflow stays red on mismatch.
+that mutation. The workflow fails on mismatch.
 
 On macOS 27.4 arm64, the verified #34 a453f39 archive failed the pinned
 profile: Blood plan, build and validation exited 2 with `error: invalid
@@ -201,3 +201,27 @@ archive was inspected and removed because it contained an unnecessary local
 temporary path and full generated trees. No credential patterns were found.
 The locally rebuilt Zig binary was a surrogate. The deployed executable and
 matching assets, full qualification and release approval remain outstanding.
+
+
+## Corrected package rehearsal
+
+The workflow now uses the independently verified #34 artifacts from
+[run 52700642123](https://github.com/drawmeanelephant/boris-blood/actions/runs/52700642123),
+source `fced6ab5713befd6994288ad9303d4c533f771d2`, whose tree matches
+merge `e708801`. The Linux archive SHA-256 is
+`458706daef58a4d19fd2de7e1a16986300ce15cf28ecda004f5e7ba42864f4d1`;
+the macOS archive SHA-256 is
+`9bf7019d827b4e3810602ceaf8487a5cc01e834f85e20ddabd42456ec65b7d45`.
+Both remain rehearsal packages, not reviewed release candidates.
+
+On macOS 27.4 arm64, the complete local rehearsal passed: candidate and
+restored surrogate each passed 25/25 focused comparisons; the restored
+Zig binary and assets reproduced 40 files and captured output. The pinned
+Pages plan, build, proof verification, IR, diagnostics and complete output
+trees matched, including 45 dist files. The proof corruption control was
+detected by tree comparison. [Pages log](evidence/issue-35/pages-fced-macos.txt).
+The prior a453f39 failure above remains historical evidence; it does not
+describe this corrected package. The new workflow has not yet run on hosted
+Linux or macOS. The rebuilt oracle is a surrogate, not the deployed binary;
+actual previous binary and asset recovery, qualification and approval remain
+open.

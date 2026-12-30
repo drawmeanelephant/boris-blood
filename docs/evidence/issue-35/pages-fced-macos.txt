@@ -1,0 +1,2 @@
+proof corruption detected by tree comparison
+Pages profile, generated proof, IR and diagnostics match
