@@ -7,11 +7,22 @@ qualification is claimed by this implementation. `benchmark_release.py`
 collects **rehearsal** evidence only; `benchmark_gate.py` validates saved rehearsal evidence and always blocks release.
 Do not use a rehearsal result as qualification evidence.
 
+Collectors take a nonblocking advisory lock in the current account's private
+home-directory lock folder before touching an archive. It is shared across
+checkouts and TMPDIR settings for cooperating collectors using this account;
+a contender fails without changing its archive. The lock is released on
+process exit, and its stable file is retained to avoid splitting the lock.
+This does not establish host-wide isolation or exclude other users, unrelated
+workloads, or programs that do not cooperate with the lock. Host and workload
+approval remain unverified.
+
 The gate reports recomputed per-scenario results (and per-fixture results in
 suite mode). An exceeded wall-time or RSS ceiling is a rehearsal failure;
 otherwise a noisy result is inconclusive. Failure takes precedence over
 inconclusive and missing evidence. Passing rehearsal results still leave
 qualification pending, and the command exits nonzero in every case.
+In suite mode a wholly absent OS remains pending; a partially supplied or
+invalid platform suite fails. A failure takes precedence over pending.
 
 Once an archive directory is created, `collection-status.json` records an
 incomplete marker and the current scenario, set, pair and engine. Caught

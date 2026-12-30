@@ -243,8 +243,12 @@ def aggregate(states):
 def suite_verdict(archives, candidate_sha):
     result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for platform_name in ('linux-x86_64', 'macos-arm64'):
+        supplied = archives.get(platform_name)
+        if supplied is None or supplied == {} or (isinstance(supplied, dict) and set(supplied) == {'pinned', 'generated'} and all(value is None for value in supplied.values())):
+            result['platforms'][platform_name] = {'verdict': 'pending', 'reason': 'missing platform suite'}
+            continue
         try:
-            suite = validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
+            suite = validate_suite(supplied, candidate_sha, platform_name)
             fixtures = suite['fixtures']
             states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
             if suite['host_screen']['status'] == 'ineligible':
