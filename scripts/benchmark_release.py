@@ -22,6 +22,8 @@ from benchmark_budget import InvalidSample, evaluate_attempts
 import benchmark_filesystem
 
 SCENARIOS = ("cold", "leaf", "shared")
+RUNTIME_SETTINGS = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC',
+                    'HOME': '<private>/home', 'TMPDIR': '<private>/tmp'}
 PROOF_FILES = frozenset(("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"))
 TIMEOUT = 120
 
@@ -96,7 +98,7 @@ def clean_revision(repo, expected):
     return expected
 
 
-def run(binary, root, incremental, log):
+def run(binary, root, incremental, log, runtime):
     args = [str(binary), 'build', '--quiet', '--input', 'content', '--html-dir', 'dist']
     if incremental:
         args.append('--incremental')
@@ -111,23 +113,30 @@ def run(binary, root, incremental, log):
         pattern, multiplier = r'Maximum resident set size \(kbytes\):\s*(\d+)', 1024
     else:
         raise ValueError(f"unsupported platform: {system}")
-    start = time.monotonic()
-    process = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    runtime.mkdir(mode=0o700)
     try:
-        out, err = process.communicate(timeout=TIMEOUT)
-        code = process.returncode
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        out, err = process.communicate()
-        code = None
-    elapsed = time.monotonic() - start
+        home, temp = runtime / 'home', runtime / 'tmp'
+        home.mkdir(mode=0o700); temp.mkdir(mode=0o700)
+        env = {'PATH': RUNTIME_SETTINGS['PATH'], 'LC_ALL': 'C', 'TZ': 'UTC', 'HOME': str(home), 'TMPDIR': str(temp)}
+        start = time.monotonic()
+        process = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = process.communicate(timeout=TIMEOUT)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            out, err = process.communicate()
+            code = None
+        elapsed = time.monotonic() - start
+    finally:
+        shutil.rmtree(runtime)
     log.mkdir(parents=True)
     (log / 'stdout').write_bytes(out)
     (log / 'stderr').write_bytes(err)
     match = re.search(pattern, err.decode('utf-8', errors='replace'))
     result = {'command': args, 'exit_code': code, 'wall_seconds': elapsed,
               'peak_rss_bytes': int(match.group(1)) * multiplier if match else None,
-              'success': code == 0, 'timed_out': code is None}
+              'success': code == 0, 'timed_out': code is None, 'environment': dict(RUNTIME_SETTINGS)}
     (log / 'process.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
@@ -315,6 +324,7 @@ def _collect(args):
     observed_host = host_observation()
     metadata = {'mode': 'rehearsal', 'qualification': 'pending', 'collection_status': 'incomplete', 'platform': platform.platform(),
                 'machine': platform.machine(), 'observed_host': observed_host, 'host_screen': screen_host(observed_host), 'candidate_sha': args.candidate_sha,
+                'runtime_environment': dict(RUNTIME_SETTINGS),
                 'oracle_revision': args.oracle_revision, 'blood_toolchain': args.blood_toolchain,
                 'zig_toolchain': args.zig_toolchain, 'host_details': args.host_details,
                 'build_records': bool(build_paths['zig']),
@@ -351,7 +361,7 @@ def _collect(args):
                         prepare(source, root)
                         log = set_dir / ('warmup' if i < 0 else f'pair-{i+1:02d}') / engine
                         if scenario != 'cold':
-                            primed = run(binaries[engine], root, True, log / 'prime')
+                            primed = run(binaries[engine], root, True, log / 'prime', tmp / 'runtime')
                             if not primed['success']:
                                 raise ValueError(f'{scenario} {engine}: prime failed')
                             check_inputs(root, source_manifest, proof_path, log / 'prime', f'{scenario} {engine} prime')
@@ -365,7 +375,7 @@ def _collect(args):
                             raise ValueError(f'{scenario}: prepared input differs from expected edit')
                         log.mkdir(parents=True, exist_ok=True)
                         (log / 'input-manifest.json').write_text(json.dumps(actual_input, sort_keys=True) + '\n')
-                        result = run(binaries[engine], root, scenario != 'cold', log / 'measured')
+                        result = run(binaries[engine], root, scenario != 'cold', log / 'measured', tmp / 'runtime')
                         if not result['success']:
                             raise ValueError(f'{scenario} {engine}: build failed or timed out')
                         check_inputs(root, expected_input, proof_path, log / 'measured', f'{scenario} {engine} measured')
@@ -383,7 +393,7 @@ def _collect(args):
                             if clean.exists(): shutil.rmtree(clean)
                             prepare(source, clean)
                             edit(clean, *edits[scenario])
-                            clean_result = run(binaries[engine], clean, True, log / 'clean')
+                            clean_result = run(binaries[engine], clean, True, log / 'clean', tmp / 'runtime')
                             if clean_result['success']:
                                 check_inputs(clean, expected_input, proof_path, log / 'clean', f'{scenario} {engine} clean')
                             clean_tree = manifest(clean / 'dist') if clean_result['success'] else None
