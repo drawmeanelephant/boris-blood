@@ -51,7 +51,20 @@ class CollectionTests(unittest.TestCase):
             args.expected_fixture = pin
             scratch = root / 'alternate scratch'
             scratch.mkdir()
-            with mock.patch.object(tempfile, 'tempdir', str(scratch)), mock.patch.object(
+            # Exercise the real process and RSS parser, but keep host noise out
+            # of the synthetic baseline. Explicit ratio cases follow below.
+            run_process = benchmark_release.run
+
+            def stable_run(binary, root, incremental, log):
+                result = run_process(binary, root, incremental, log)
+                self.assertGreater(result['wall_seconds'], 0)
+                self.assertGreater(result['peak_rss_bytes'], 0)
+                result.update(wall_seconds=1.0, peak_rss_bytes=1024)
+                (log / 'process.json').write_text(json.dumps(result, indent=2) + '\n')
+                return result
+
+            with mock.patch.object(benchmark_release, 'run', stable_run), mock.patch.object(
+                    tempfile, 'tempdir', str(scratch)), mock.patch.object(
                     benchmark_release.benchmark_filesystem, 'observe', wraps=benchmark_release.benchmark_filesystem.observe) as observe:
                 results = benchmark_release.collect(args)
             self.assertEqual(observe.call_args.args[0].parent, scratch)
