@@ -11,6 +11,7 @@ blood check
 blood lint
 blood build boris.main -o "$tmp/boris-blood"
 python3 -B tests/test_cli_inventory.py
+python3 -B -m unittest discover -s tests/benchmark
 python3 tests/graph_properties.py "$tmp/boris-blood"
 python3 tests/fuzz_ingest.py "$tmp/boris-blood"
 python3 tests/watch_integration.py "$tmp/boris-blood"
