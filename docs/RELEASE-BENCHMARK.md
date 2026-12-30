@@ -215,6 +215,72 @@ lifetime maxima can combine peaks from different times. A validated mechanism
 covering all descendants and the agreed RSS semantics is still needed on both
 platforms. Until then, `/usr/bin/time` is retained only as rehearsal evidence.
 
+## Darwin process-event diagnostic
+
+`scripts/benchmark_darwin_proc.c` is an independent, untimed diagnostic. It
+starts one command suspended in a new process group, registers Darwin
+`EVFILT_PROC` fork/exec/exit notifications, resumes it, and emits one JSON
+record. It is not called by the collector or release gate and cannot qualify
+RSS. `observed-no-child` means only that this invocation produced no fork or
+exec notification; notification losslessness is unverified, so qualification
+stays pending.
+
+On macOS, build and run it with an absolute executable path. Arguments after
+the executable are passed through to that process:
+
+```sh
+cc -Wall -Wextra -Werror scripts/benchmark_darwin_proc.c -o /tmp/benchmark-darwin-proc
+/tmp/benchmark-darwin-proc 30 0 -- /absolute/path/to/compiler --version
+```
+
+The JSON records the exact argument vector, raw event flags, system and kernel
+strings, exit status, `wait4` max RSS (bytes on Darwin), whether the leader was
+reaped, setup time from just before `posix_spawn` through event registration
+and resume, and time
+from just before `posix_spawn` through the exit event. The optional delay
+allows events to accumulate before reading and is capped at 1000 ms. A fork or
+exec event, abnormal/missing exit, setup/event error, or timeout is rejected.
+Rejected live children receive SIGKILL by process group and PID; cleanup
+drains for a bounded interval and then makes bounded `wait4` attempts for the
+leader. `cleanup_attempted`, `group_kill_errno`, `cleanup_seconds`, and
+`reaped` expose the result. Descendants cannot be reaped by this process after
+they are reparented, but process-group termination is attempted. The JSON is
+diagnostic output, not a complete process-tree accounting protocol.
+
+Run the no-dependency regression tests on macOS with:
+
+```sh
+python3 -B -m unittest tests/benchmark/test_darwin_proc.py
+```
+
+They cover a thread-only command, short fork and `posix_spawn` commands with a
+delayed event read, an exec command, a process-group cleanup case and a
+timeout. The thread-only case is explicitly inconclusive; it is not asserted
+as proof that a compiler is single-process. Other operating systems skip these
+Darwin-specific tests.
+
+For an untimed smoke run of both built compiler executables against the pinned
+fixture, first prepare it using the pinned oracle export and make separate
+pristine copies so one compiler's generated files cannot affect the other:
+
+```sh
+python3 scripts/benchmark_pinned_fixture.py /path/to/zig-export /tmp/pinned-site /tmp/pinned-evidence
+cp -R /tmp/pinned-site /tmp/pinned-blood-site
+cp -R /tmp/pinned-site /tmp/pinned-zig-site
+cc -Wall -Wextra -Werror scripts/benchmark_darwin_proc.c -o /tmp/benchmark-darwin-proc
+cd /tmp/pinned-blood-site
+/tmp/benchmark-darwin-proc 120 0 -- /absolute/path/to/blood-binary build --quiet --input content --html-dir dist
+cd /tmp/pinned-zig-site
+/tmp/benchmark-darwin-proc 120 0 -- /absolute/path/to/zig-binary build --quiet --input content --html-dir dist
+```
+
+Use the release compiler binaries corresponding to the pinned revisions. The
+JSON records the exact command line; retain each record with the executable
+digest alongside it. A build that exits without observed fork/exec remains only
+an inconclusive diagnostic;
+the collector, approved protocol, qualification and release status are
+unchanged. The smoke commands are manual and do not create benchmark archives.
+
 ## Process-creation experiments
 
 `python3 scripts/benchmark_process_probe.py` runs untimed Darwin canaries under
