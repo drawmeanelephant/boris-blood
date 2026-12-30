@@ -174,8 +174,8 @@ mismatch as a failure; explicitly skipping it does not make it a match.
 
 ## Release blockers in priority order
 
-1. **Resolve concurrent failure compatibility.** Blood reports the first failing
-   page in source order. The pinned Zig renderer can print multiple page errors
+1. **Resolve concurrent failure compatibility.** Blood reports errors in source
+   order from the first failing bounded batch and does not claim a later batch. The pinned Zig renderer can print multiple page errors
    in worker completion order, so exact diagnostics are not guaranteed when
    multiple pages fail concurrently. `tests/jobs_parity.py` covers matching
    clean, warm and single-failure builds and Blood's deterministic failure rule.
@@ -198,14 +198,14 @@ mismatch as a failure; explicitly skipping it does not make it a match.
    from CI run 52654766994 captured three nonquiet and two quiet `-j 4` stream
    variants in the clean case, and one each in the warm case. All contained
    diagnostics for b.md, c.md and d.md, in varying order; the Blood stream
-   contained only b.md. All prior output trees were preserved. Zig's
+   at that earlier candidate revision contained only b.md. All prior output trees were preserved. Zig's
    worker code checks its shared error before claiming work, but already-running
    workers can each emit a diagnostic before recording that error. Reproducing
    one timing-dependent byte sequence cannot guarantee parity on the next run.
-   The missing messages are a known correctness gap, not just an ordering gap.
-   A deterministic replacement must define which pages to attempt after a failure:
-   emitting every precomputed error can add errors for pages Zig never claimed,
-   while emitting only the first drops messages from already-running Zig workers.
+   Blood now drains each claimed batch and reports all its failures in source
+   order, then stops before claiming more pages. This bounded policy avoids
+   reporting unclaimed pages but cannot reproduce every timing-dependent Zig
+   choice of which pages were in flight.
 2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.

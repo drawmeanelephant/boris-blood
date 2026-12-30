@@ -1019,8 +1019,11 @@ test "page workers overlap with isolated render results and preserve source orde
         let before = std.sys.Fs.read(std.path.join(out, "a.html"))?
         std.sys.write_text(std.path.join(content, "b.md"), "# Beta\n\n<div>raw</div>\n")?
         std.sys.write_text(std.path.join(content, "c.md"), "# Gamma\n\n<div>raw</div>\n")?
+        std.sys.write_text(std.path.join(content, "d.md"), "# Delta\n\n<div>raw</div>\n")?
+        std.sys.write_text(std.path.join(content, "e.md"), "# Epsilon\n\n<div>raw</div>\n")?
         let failing_config = config.clone()
         failing_config.xhtml = true
+        failing_config.jobs = 4
         let failed_compiled = boris.core.compile(discover_inputs(content)?.inputs)
         let failed_stats = BuildStats {}
         let failed_preflight = match preflight_html(failing_config, failed_compiled, mut failed_stats)? {
@@ -1042,8 +1045,15 @@ test "page workers overlap with isolated render results and preserve source orde
             assert run_build_target(failing_config, mut local_stats)? == 1
             std.sys.Stdio.Capture.stderr_bytes()
         }
-        assert err1 == err2
-        assert std.text.from_utf8(err1)?.contains("EXHTML")
+        let first = std.text.from_utf8(err1)?
+        let expected = first.clone()
+        for index in 2..4 {
+            if render_page_result(failing_config, failed_preflight, RenderCache {}, index) is .Diagnostics(ds) {
+                expected = "${expected}${diagnostics_text(ds)}"
+            } else { assert false }
+        }
+        assert std.text.from_utf8(err2)? == expected
+        assert !expected.contains("e.md")
         assert std.sys.Fs.read(std.path.join(out, "a.html"))? == before
         assert !std.sys.Fs.exists("${out}.boris-stage")?
     }

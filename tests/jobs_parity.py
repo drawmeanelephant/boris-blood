@@ -20,9 +20,11 @@ def main():
         for name in 'abcd':
             (root / 'content' / f'{name}.md').write_text(f'# {name.upper()}\n\nBody {name}.\n')
 
-        def run(binary, jobs, incremental=False, xhtml=False):
+        def run(binary, jobs, incremental=False, xhtml=False, quiet=True):
             command = [binary, 'build', '--input', 'content', '--html-dir', 'dist',
-                       '--html-layout', 'layout.html', '--jobs', str(jobs), '--quiet']
+                       '--html-layout', 'layout.html', '--jobs', str(jobs)]
+            if quiet:
+                command.append('--quiet')
             if incremental:
                 command.append('--incremental')
             if xhtml:
@@ -60,16 +62,41 @@ def main():
             assert errors[binary, 1] == errors[binary, 4], binary
         assert errors[binaries[0], 4] == errors[binaries[1], 4]
         # Multiple Zig workers can report multiple errors in completion order.
-        # Blood deliberately reports the first source-order failure consistently.
+        # Capture each serial oracle diagnostic, then require the exact ordered
+        # claimed-batch stream, excluding the unclaimed fifth page.
+        (root / 'content' / 'b.md').write_text('# B\n')
         (root / 'content' / 'c.md').write_text('# Also bad\n\n<div>raw</div>\n')
+        c_error = run(binaries[0], 1, xhtml=True)[2]
+        (root / 'content' / 'c.md').write_text('# C\n')
+        (root / 'content' / 'd.md').write_text('# Also bad\n\n<div>raw</div>\n')
+        d_error = run(binaries[0], 1, xhtml=True)[2]
+        (root / 'content' / 'b.md').write_text('# Bad\n\n<div>raw</div>\n')
+        (root / 'content' / 'c.md').write_text('# Also bad\n\n<div>raw</div>\n')
+        (root / 'content' / 'e.md').write_text('# Unclaimed\n\n<div>raw</div>\n')
+        expected = errors[binaries[0], 1][2] + c_error + d_error
         observed = []
         for _ in range(5):
             result = run(binaries[1], 4, xhtml=True)
             assert result[0] == 1 and result[3] == {'sentinel': b'prior'}
             observed.append(result[2])
         assert all(err == observed[0] for err in observed)
-        assert b'b.md' in observed[0] and b'c.md' not in observed[0]
-        print('jobs parity: clean, warm, single render failure and publication passed')
+        assert observed[0] == expected
+        assert b'e.md' not in observed[0]
+        for incremental in (False, True):
+            for quiet in (False, True):
+                for jobs in (1, 4):
+                    shutil.rmtree(root / 'dist', ignore_errors=True)
+                    for name in 'abcde':
+                        (root / 'content' / f'{name}.md').write_text(f'# {name.upper()}\n')
+                    assert run(binaries[1], jobs, incremental=incremental, xhtml=True)[0] == 0
+                    prior = run(binaries[1], jobs, incremental=incremental, xhtml=True)[3]
+                    for name in 'bcde':
+                        (root / 'content' / f'{name}.md').write_text('# Bad\n\n<div>raw</div>\n')
+                    got = run(binaries[1], jobs, incremental=incremental, xhtml=True, quiet=quiet)
+                    progress = b'' if quiet else (b'  cached dist/a.html\n' if incremental else b'  wrote dist/a.html\n')
+                    wanted = (progress + errors[binaries[0], 1][2]) if jobs == 1 else expected
+                    assert got == (1, b'', wanted, prior), (incremental, quiet, jobs, got[:3], wanted)
+        print('jobs parity: clean, warm, exact ordered failures and publication passed')
 
 
 if __name__ == '__main__':

@@ -2066,53 +2066,69 @@ fn render_page_result(config: CliConfig, preflight: HtmlPreflight, cache: Render
 fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: RenderCache, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let rendered_pages: Vec<HtmlPage> = []
     let analyses = read_doctor(config) ?? Map.new<str, DoctorAnalysis>()
-    let results: Vec<PageRenderResult> = std.tasks.for_n_bounded<PageRenderResult>(preflight.rewritten.len(), config.jobs, |ordinal: u64| -> PageRenderResult {
-        render_page_result(config, preflight, cache, ordinal)
-    })
-    for ordinal in 0..preflight.rewritten.len() {
-        let rewritten = preflight.rewritten[ordinal]
-        let index: u64 = rewritten.page
-        let page: boris.core.Page = preflight.pages[index]
-        if !config.layout_rules.is_empty() {
-            let selector = match selected_rule(config.layout_rules, page) { .Ok(value) => value, .Err(_) => "" }
-            let layout = selected_layout(config, preflight, page)
-            let label = if !config.layout_label.is_empty() {
-                let root = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
-                std.path.relative(root, layout.path)
-            } else { layout.path.clone() }
-            let message = if selector.is_empty() { "layout fallback selected ${label}" } else { "layout rule ${selector} selected ${label}" }
-            let diagnostic = boris.core.with_page(boris.core.make_diag(page.source_path, "ILAYOUTSELECTED", 0, 0, message, ""), page.id)
-            diagnostic.is_info = true
-            stats.diagnostics.push(diagnostic)
-        }
-        let route = html_route(page.id)
-        let html = match results[ordinal].clone() {
-            .Cached(html) => {
-                stats.cached_pages += 1
-                if !config.quiet { std.sys.Stdio.eprintln("  cached ${config.html_dir}/${route}") }
-                rendered_pages.push(HtmlPage { analysis: restore_doctor(analyses, route, html), source_path: page.source_path.clone(),
-                    draft: boris.core.is_draft(page), route: route, html: html })
-                continue
-            },
-            .Rendered(html) => html,
-            .ImageError(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
-            .Diagnostics(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
-        }
-        // The oracle reports each page as it is rendered, before a later
-        // page can fail the build.
-        if config.command == "build" && !config.quiet {
-            let label = if config.incremental && !stats.changed_sources.contains(page.source_path) && page_output_reusable(std.path.join(config.html_dir, route), html) {
-                "unchanged"
-            } else { "wrote" }
-            std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
-        }
-        rendered_pages.push(HtmlPage {
-            analysis: restore_doctor(analyses, route, html),
-            source_path: preflight.pages[index].source_path.clone(),
-            draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
-            route: route,
-            html: html,
+    loop (start: u64 = 0) {
+        if start >= preflight.rewritten.len() { break }
+        let remaining = preflight.rewritten.len() - start
+        let count = if remaining < config.jobs { remaining } else { config.jobs }
+        let results: Vec<PageRenderResult> = std.tasks.for_n_bounded<PageRenderResult>(count, config.jobs, |offset: u64| -> PageRenderResult {
+            render_page_result(config, preflight, cache, start + offset)
         })
+        let failure: u8 = 0
+        for offset in 0..count {
+            match results[offset].clone() {
+                .ImageError(diagnostic) => { failure = report_image_failure(config, diagnostic, mut stats)? },
+                .Diagnostics(diagnostics) => { failure = report_diagnostics(diagnostics, mut stats)? },
+                _ => {},
+            }
+        }
+        if failure != 0 { return .Err(failure) }
+        for offset in 0..count {
+            let ordinal = start + offset
+            let rewritten = preflight.rewritten[ordinal]
+            let index: u64 = rewritten.page
+            let page: boris.core.Page = preflight.pages[index]
+            if !config.layout_rules.is_empty() {
+                let selector = match selected_rule(config.layout_rules, page) { .Ok(value) => value, .Err(_) => "" }
+                let layout = selected_layout(config, preflight, page)
+                let label = if !config.layout_label.is_empty() {
+                    let root = std.path.parent(std.sys.Fs.resolve(config.plan_profile)?) ?? "."
+                    std.path.relative(root, layout.path)
+                } else { layout.path.clone() }
+                let message = if selector.is_empty() { "layout fallback selected ${label}" } else { "layout rule ${selector} selected ${label}" }
+                let diagnostic = boris.core.with_page(boris.core.make_diag(page.source_path, "ILAYOUTSELECTED", 0, 0, message, ""), page.id)
+                diagnostic.is_info = true
+                stats.diagnostics.push(diagnostic)
+            }
+            let route = html_route(page.id)
+            let html = match results[offset].clone() {
+                .Cached(html) => {
+                    stats.cached_pages += 1
+                    if !config.quiet { std.sys.Stdio.eprintln("  cached ${config.html_dir}/${route}") }
+                    rendered_pages.push(HtmlPage { analysis: restore_doctor(analyses, route, html), source_path: page.source_path.clone(),
+                        draft: boris.core.is_draft(page), route: route, html: html })
+                    continue
+                },
+                .Rendered(html) => html,
+                .ImageError(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
+                .Diagnostics(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
+            }
+            // The oracle reports each page as it is rendered, before a later
+            // page can fail the build.
+            if config.command == "build" && !config.quiet {
+                let label = if config.incremental && !stats.changed_sources.contains(page.source_path) && page_output_reusable(std.path.join(config.html_dir, route), html) {
+                    "unchanged"
+                } else { "wrote" }
+                std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
+            }
+            rendered_pages.push(HtmlPage {
+                analysis: restore_doctor(analyses, route, html),
+                source_path: preflight.pages[index].source_path.clone(),
+                draft: preflight.pages[index].status == .Some(boris.core.Status.Draft),
+                route: route,
+                html: html,
+            })
+        }
+        continue(start + count)
     }
     .Ok(rendered_pages)
 }
