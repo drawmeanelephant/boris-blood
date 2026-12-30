@@ -176,51 +176,63 @@ invalidation, failure diagnostics and clean rebuilds.
 The full parity runner reports the intentional Blood-only `spike-validate`
 mismatch as a failure; explicitly skipping it does not make it a match.
 
-## Release blockers in priority order
+## Approved parallel failure behavior (#126)
 
-1. **Resolve concurrent failure compatibility.** Blood reports errors in source
-   order from the first failing bounded batch and does not claim a later batch. The pinned Zig renderer can print multiple page errors
-   in worker completion order, so exact diagnostics are not guaranteed when
-   multiple pages fail concurrently. `tests/jobs_parity.py` covers matching
-   clean, warm and single-failure builds and Blood's deterministic failure rule.
+Only when multiple pages fail simultaneously in a parallel build may the
+set and order of reported errors differ from Zig. Blood reports every error
+in the first failing batch in source order and starts no later batch.
+Serial diagnostics, single parallel failures and all other byte comparisons
+remain unchanged. This decision does not authorize a release.
 
-   A 30-run probe on macOS arm64 used three invalid XHTML pages with `-j 1`
-   and `-j 4`, with and without incremental mode and quiet mode. For every
-   `-j 4` combination, pinned Zig produced six distinct byte-level stream
-   variants; its `-j 1` runs and both Blood settings produced one variant per
-   combination. Every failed run left the full prior tree, including cache
-   files and a binary sentinel, byte-identical. The [raw observations](evidence/issue-126/jobs-failures-macos-arm64.json)
-   include complete stdout and stderr as base64, readable stderr, exit codes,
-   frequencies and a digest inventory. The oracle source revision is
-   `b19bccc3b3acb8be20692d6c7c32750affc982be`; the candidate was commit
-   `e97a85aee1cbf89863f1b6735585a7df793e9570`.
+`tests/jobs_parity.py` builds the expected stream from individual serial
+Zig diagnostics. With four workers it requires errors for b, c and d in
+that order, excludes the unclaimed page e and verifies the prior output.
+In the [macOS probe at fd9110f](https://github.com/drawmeanelephant/boris-blood/actions/runs/52665722507/job/162984765995),
+Zig reported only b once and all three errors 29 times across 30 identical
+nonquiet warm runs. Blood reported b, c and d every time.
 
-   Run `python3 -B tests/jobs_failure_probe.py --oracle ZIG_BIN --candidate
-   BLOOD_BIN --out jobs-failures.json` to repeat this experiment. Both macOS
-   and Ubuntu parity jobs run it and retain the JSON in their parity artifacts.
-   The [Ubuntu x86_64 observations](evidence/issue-126/jobs-failures-ubuntu-x86_64.json)
-   from CI run 52654766994 captured three nonquiet and two quiet `-j 4` stream
-   variants in the clean case, and one each in the warm case. All contained
-   diagnostics for b.md, c.md and d.md, in varying order; the Blood stream
-   at that earlier candidate revision contained only b.md. All prior output trees were preserved. Zig's
-   worker code checks its shared error before claiming work, but already-running
-   workers can each emit a diagnostic before recording that error. Reproducing
-   one timing-dependent byte sequence cannot guarantee parity on the next run.
-   Blood now drains each claimed batch and reports all its failures in source
-   order, then stops before claiming more pages. This bounded policy avoids
-   reporting unclaimed pages but cannot reproduce every timing-dependent Zig
-   choice of which pages were in flight.
-2. **Extend incremental reuse.** Fragment targets with adapter inputs still
-   render during preflight. Markdown fragment targets reuse verified heading
-   rows on warm incremental builds.
-3. **Restore the automation interface.** The minimal profile now
+### Earlier scheduling observations
+
+A 30-run probe on macOS arm64 used three invalid XHTML pages with `-j 1`
+and `-j 4`, with and without incremental mode and quiet mode. For every
+`-j 4` combination, pinned Zig produced six distinct byte-level stream
+variants; its `-j 1` runs and both Blood settings produced one variant per
+combination. Every failed run left the full prior tree, including cache
+files and a binary sentinel, byte-identical. The [raw observations](evidence/issue-126/jobs-failures-macos-arm64.json)
+include complete stdout and stderr as base64, readable stderr, exit codes,
+frequencies and a digest inventory. The oracle source revision is
+`b19bccc3b3acb8be20692d6c7c32750affc982be`; the candidate was commit
+`e97a85aee1cbf89863f1b6735585a7df793e9570`.
+
+Run `python3 -B tests/jobs_failure_probe.py --oracle ZIG_BIN --candidate
+BLOOD_BIN --out jobs-failures.json` to repeat this experiment. Both macOS
+and Ubuntu parity jobs run it and retain the JSON in their parity artifacts.
+The [Ubuntu x86_64 observations](evidence/issue-126/jobs-failures-ubuntu-x86_64.json)
+from CI run 52654766994 captured three nonquiet and two quiet `-j 4` stream
+variants in the clean case, and one each in the warm case. All contained
+diagnostics for b.md, c.md and d.md, in varying order; the Blood stream
+at that earlier candidate revision contained only b.md. All prior output trees were preserved. Zig's
+worker code checks its shared error before claiming work, but already-running
+workers can each emit a diagnostic before recording that error. Reproducing
+one timing-dependent byte sequence cannot guarantee parity on the next run.
+Blood now drains each claimed batch and reports all its failures in source
+order, then stops before claiming more pages. This bounded policy avoids
+reporting unclaimed pages but cannot reproduce every timing-dependent Zig
+choice of which pages were in flight.
+
+## Additional compatibility checks
+
+1. **Incremental reuse.** Warm builds can skip unchanged adapter and
+   publication head renders (#129). The preflight probe measures body renders
+   separately from publication counters.
+2. **Automation interface.** The minimal profile now
    matches for build, validate and plan. The sampled watch, init and
    explicit theme and target layout commands also match. CLI and profile layout
    rules support exact IDs, segment globs and resolved graph roles. Exact IDs win
    over globs, the most specific glob wins over roles, and equally specific
-   matching globs are refused. Explicit theme builds with profile verification
-   metadata remain unsupported.
-4. **Complete independent evidence.** The five hostile trees now have
+   matching globs are refused. The two Standard.site verification cases
+   remain excluded under #23.
+3. **Independent evidence.** The five hostile trees now have
    fixture-specific independent checks in `tests/hostile_invariants.py`, in
    addition to Zig byte comparisons. Bounded parser, component and renderer
    tests and their remaining gaps are recorded in `docs/FUZZ-125.md`.
