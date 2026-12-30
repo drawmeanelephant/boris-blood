@@ -1,5 +1,11 @@
 # Replacing Zig Boris with Blood
 
+> **Status note (2026-12-30):** The cutover criteria and contracts in this
+> spec remain normative. "What the scout established" and the first work
+> package are the 2026-12-24 baseline, kept as the historical record of
+> where the port started; they no longer describe the current code.
+> Current status and remaining work: [PLAN.md](PLAN.md).
+
 Proposed 2026-12-24. **Proceed with an offline compiler slice. Keep Zig
 as the release binary until the full replacement passes.** The first
 milestone is a site an existing Boris user can build unchanged, not a

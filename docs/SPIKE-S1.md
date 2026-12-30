@@ -1,5 +1,9 @@
 # Phase 0 spike S1 — renderer parity (pkg/md vs Oliver/Boris)
 
+> **Historical (2026-12-30):** This spike's GO verdict led to the
+> EventStream plan, which M3 later superseded with the Boris-owned
+> parser/serializer; see [PLAN.md](PLAN.md). Kept as the spike record.
+
 Date: 2026-12-24. Toolchains: blood 0.0.21, zig boris v2026.12.3 oracle.
 Corpus: spike/probe.md rendered by (a) Zig boris full-site build, body
 fragment extracted from dist/probe.html, (b) this repo's CLI per flavor.
