@@ -128,8 +128,13 @@ class CollectionTests(unittest.TestCase):
             trusted = {'pinned': benchmark_release.digest(args.archive / 'fixture-pin.json'),
                        'generated': benchmark_release.digest(second_pin)}
             suite = {'pinned': args.archive, 'generated': second}
-            with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'):
+            build = {engine: {key: 'same' for key in ('source_revision', 'source_tree', 'source_tar_sha256', 'argv', 'build_tool_sha256', 'tool_version', 'environment', 'artifact_path', 'artifact_sha256')} for engine in ('zig', 'blood')}
+            with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'), mock.patch.object(benchmark_gate, 'suite_build_records', return_value=build):
                 benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                changed_build = {engine: dict(row) for engine, row in build.items()}
+                changed_build['zig']['source_tree'] = 'different'
+                with mock.patch.object(benchmark_gate, 'suite_build_records', side_effect=[build, changed_build]), self.assertRaisesRegex(ValueError, 'build records differ'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
                 self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'fail')
                 with mock.patch.object(benchmark_gate, 'validate_platform'), mock.patch.object(benchmark_gate, 'screen_host', return_value={'status': 'unverified', 'reasons': []}):
                     self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'pending')

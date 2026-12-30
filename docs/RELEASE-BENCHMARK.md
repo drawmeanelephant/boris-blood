@@ -119,9 +119,17 @@ python3 scripts/benchmark_gate.py --candidate-sha SHA \
 
 Suite mode checks both archives and all three scenarios per fixture, their
 recorded input manifests, and matching host, toolchain, revision and binary
-metadata. It always reports pending for valid rehearsal evidence. Matching
+metadata. Qualification remains pending even when all rehearsal checks pass.
+Over-budget results fail and noisy results are inconclusive. Matching
 host metadata is not proof of physical host identity or isolation. Existing
 single-archive `--linux` and `--macos` validation remains available.
+Suite archives require both build records, matching across the two fixtures.
+The toolchain fields must match the captured tool `--version` output for Blood
+and `version` output for Zig. Blood's required command is
+`blood build boris.main --release`. The pinned Zig release HTML smoke and
+Pages workflow use `zig build -Doptimize=ReleaseSafe`, required here. The
+separate performance regression workflow uses ReleaseFast. The gate checks
+record consistency but cannot authenticate execution.
 The collector observes the filesystem containing its actual temporary build
 directory, outside measured runs. It records filesystem type and, when
 observable, network/local and rotational properties without storing the mount
@@ -145,15 +153,17 @@ build flags or toolchain. These limitations keep qualification blocked.
 
 ## Rehearsal build provenance
 
-The optional `benchmark_build.py` command exports a clean Git revision to a
+The `benchmark_build.py` command exports a clean Git revision to a
 temporary directory and builds there, leaving the checkout untouched. It stores
 the source tar, source revision and tree, command and flags, selected environment,
-build tool digest, logs and binary. For example (the artifact location depends on
-the toolchain):
+build tool digest, logs and binary. The Blood build runs `blood pkg fetch` in the isolated export
+and rejects lockfile changes. An explicit `-o` must match `--artifact`.
 
 ```sh
 python3 scripts/benchmark_build.py --repo BLOOD_CHECKOUT --revision FULL_SHA \
-  --artifact ARTIFACT_PATH --archive BLOOD_BUILD_RECORD -- blood build boris.main --release
+  --artifact boris --archive BLOOD_BUILD_RECORD -- blood build boris.main --release -o boris
+python3 scripts/benchmark_build.py --repo ZIG_CHECKOUT --revision ORACLE_SHA \
+  --artifact zig-out/bin/boris --archive ZIG_BUILD_RECORD -- zig build -Doptimize=ReleaseSafe
 ```
 
 Use both `--candidate-build-record` and `--oracle-build-record` with the
