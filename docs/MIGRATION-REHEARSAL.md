@@ -132,3 +132,39 @@ its own checksum file verifies and its manifest identifies source
 It is an agent handoff kit, not evidence that this binary or its associated
 assets were deployed to Pages. No matching Linux/macOS deployment pair was
 identified. The original rollback and approval blockers therefore remain open.
+
+## Automated surrogate rehearsal for a453f39
+
+The manual-only `Surrogate rollback rehearsal` workflow downloads the exact
+#34 build artifacts from run 52661876002, checks the GitHub artifact ZIP and
+archive SHA-256 against fixed values, validates embedded source and inventory,
+and builds the pinned Zig oracle on Linux and macOS with Zig 0.17.1. It runs
+only local compiler commands and uploads logs; it never publishes a site.
+Artifact expiration makes the workflow fail closed. It does not establish a
+reviewed release candidate or actual deployed rollback.
+
+To reproduce with a verified archive, an independently rebuilt pinned oracle,
+and an evidence directory outside both checkouts:
+
+```sh
+python3 scripts/rollback_rehearsal.py --archive "$ARCHIVE" --platform macos \
+  --oracle-root "$ORACLE" --evidence "$EVIDENCE"
+```
+
+Use `--platform linux` on Linux. The parity runner validates the pinned corpus.
+The candidate comparison and the restored surrogate comparison each cover the
+repository-content case and three proof-verification fixtures, including raw
+stdout, stderr, exit codes and complete site tree snapshots. The separate
+restore probe injects an output mismatch and replaces the executable and changes
+a theme asset; it restores its surrogate binary and themes/static together,
+then compares a clean build's output file hashes and raw logs. The proof
+fixtures are verification inputs, not a comparison of all generated proof
+packs. Neither this focused comparison nor its surrogate proves actual
+release-input parity, external publication, or restoration of the deployed
+binary. The previous executable and assets, qualification gates, and approval
+remain outstanding.
+
+Local macOS 27.4 arm64 check: candidate and restored parity both passed 25/25;
+restore matched 40 output files. Appending a byte to the archive and selecting
+the wrong platform each failed at the checksum check. Hosted workflow results
+for this automation have not yet been run or claimed.

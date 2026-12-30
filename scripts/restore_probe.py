@@ -26,6 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle-root', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
+    parser.add_argument('--parity-log', type=Path)
     args = parser.parse_args()
     source = args.oracle_root.resolve()
     candidate = args.candidate.resolve()
@@ -66,6 +67,15 @@ def main():
         print('restored oracle binary, themes and static together; clean build stdout/stderr and dist file hashes match baseline')
         print('oracle binary sha256', before[0])
         print('dist files', len(baseline[2]))
+        if args.parity_log:
+            repository = Path(__file__).resolve().parent.parent
+            result = subprocess.run(['python3', str(repository / 'scripts/parity.py'),
+                '--oracle', str(source / 'zig-out/bin/boris'), '--candidate', str(active / 'boris'),
+                '--corpus', str(source), '--cases',
+                'repo-content,proof-verify-report,proof-verify-missing,proof-verify-tampered'],
+                cwd=repository, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            args.parity_log.write_bytes(result.stdout)
+            require(result.returncode == 0, 'restored binary parity failed')
 
 
 if __name__ == '__main__':
