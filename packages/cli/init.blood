@@ -269,7 +269,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
         out.push_str("\nconventions:\n")
         out.push_bytes(init_decode(report.conventions))
         out.push_str("\n")
-        let _ = try std.sys.Stdio.write_err_bytes(out.view_of())
+        let _: () = try { std.sys.Stdio.write_err_bytes(out.view_of())? } catch { std.sys.IoError { .. } => {} }
     }
     0
 }

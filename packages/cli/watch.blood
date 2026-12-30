@@ -240,7 +240,7 @@ fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys
     let state = WatchState {}
     if config.watch_json { std.sys.Stdio.write_err_bytes(boris.core.render_hello(boris.core.COMPILER_ID))? }
     // Snapshot before compiling so changes during any build survive to the next poll.
-    let _ = try watch_poll(config, mut watcher)
+    let _: Vec<boris.core.Event> = try { watch_poll(config, mut watcher)? } catch { std.sys.IoError { .. } => [] }
     let first = watch_cycle(config, .None, mut state)?
     if first > 1 { return first }
     if config.watch_json {
