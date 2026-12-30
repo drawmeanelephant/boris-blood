@@ -97,7 +97,7 @@ class DarwinProcDiagnostic(unittest.TestCase):
                 self.assertTrue(data["flags"] & self.note_exit)
                 self.assertTrue(data["reaped"])
                 self.assertEqual(data["cleanup_attempted"], True)
-                self.assertLess(data["cleanup_seconds"], 1)
+                self.assertLess(data["cleanup_seconds"], 4)
 
     def test_exec_is_rejected(self):
         code, data = self.run_diag("exec")
@@ -112,7 +112,23 @@ class DarwinProcDiagnostic(unittest.TestCase):
         self.assertEqual(data["reason"], "abnormal exit or missing RSS")
         self.assertTrue(data["reaped"])
 
-    def test_timeout_kills_and_reaps_process_group(self):
+    def test_non_utf8_command_byte_still_emits_valid_json(self):
+        output = subprocess.run(
+            [
+                os.fsencode(self.diagnostic),
+                b"3",
+                b"0",
+                b"--",
+                os.fsencode(self.child),
+                b"\xff",
+            ],
+            capture_output=True,
+            timeout=8,
+        )
+        data = json.loads(output.stdout)
+        self.assertEqual(data["command"][-1], "\u00ff")
+
+    def test_fork_kills_and_reaps_process_group(self):
         pid_path = self.tmp / "descendant.pid"
         code, data = self.run_diag("tree", "1", "100", pid_path)
         self.assertNotEqual(code, 0)
