@@ -1,14 +1,18 @@
 """Collect paired benchmark evidence. See docs/RELEASE-BENCHMARK.md."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import shutil
 import signal
 import subprocess
+import stat
 import sys
 import tempfile
 import time
@@ -414,7 +418,42 @@ def write_collection_status(archive, status, reason):
     os.replace(temporary, target)
 
 
+@contextmanager
+def collector_lock():
+    """Serialize cooperating collectors for this account, independent of TMPDIR."""
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    directory = home / '.boris-benchmark-lock'
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory_fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('benchmark lock directory is not private')
+        fd = os.open('collector.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+                raise ValueError('benchmark lock file is not private')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError('another benchmark collector is running for this user') from exc
+            yield
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory_fd)
+
+
 def collect(args):
+    with collector_lock():
+        return collect_locked(args)
+
+
+def collect_locked(args):
     archive = args.archive.resolve()
     existed = archive.exists()
     try:

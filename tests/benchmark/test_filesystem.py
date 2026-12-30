@@ -72,7 +72,7 @@ class FilesystemTests(unittest.TestCase):
     def test_suite_screen_is_recomputed(self):
         data = {'fixtures': {'pinned': {'cold': {'verdict': 'pass'}}}, 'host_screen': {'status': 'ineligible', 'reasons': ['rotational']}}
         with mock.patch.object(gate, 'validate_suite', return_value=data):
-            result = gate.suite_verdict({}, 'sha')
+            result = gate.suite_verdict({'linux-x86_64': {'pinned': 'a', 'generated': 'b'}}, 'sha')
         self.assertEqual(result['verdict'], 'fail')
         self.assertEqual(result['platforms']['linux-x86_64']['host_screen']['status'], 'ineligible')
         self.assertEqual(result['qualification'], 'pending')
