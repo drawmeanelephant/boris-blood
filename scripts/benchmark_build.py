@@ -27,6 +27,11 @@ def build(repo, revision, artifact, archive, command):
         raise ValueError('build executable not found')
     executable = str(Path(executable).resolve())
     tool_sha = digest(Path(executable))
+    tool_name = Path(executable).name
+    version_args = {'blood': ['--version'], 'zig': ['version']}.get(tool_name)
+    tool_version = None
+    if version_args:
+        tool_version = subprocess.check_output([executable, *version_args], text=True, stderr=subprocess.STDOUT, timeout=30).strip()
     source_tar = subprocess.check_output(['git', '-C', str(repo), 'archive', '--format=tar', revision])
     tree = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', revision + '^{tree}'], text=True).strip()
     archive.mkdir(parents=True, exist_ok=False)
@@ -40,6 +45,15 @@ def build(repo, revision, artifact, archive, command):
         with tarfile.open(fileobj=io.BytesIO(source_tar)) as tar:
             tar.extractall(source, filter='data')
         env = {'PATH': os.environ.get('PATH', ''), 'HOME': str(home), 'LC_ALL': 'C', 'TMPDIR': str(root)}
+        if tool_name == 'blood' and command[1:3] == ['build', 'boris.main']:
+            lock = source / 'package.lock'
+            locked = digest(lock)
+            fetch = subprocess.run([executable, 'pkg', 'fetch'], cwd=source, env=env,
+                                   capture_output=True, timeout=600)
+            (archive / 'fetch.stdout').write_bytes(fetch.stdout)
+            (archive / 'fetch.stderr').write_bytes(fetch.stderr)
+            if fetch.returncode or digest(lock) != locked:
+                raise ValueError('Blood dependency fetch failed or changed package.lock')
         process = subprocess.run([executable, *command[1:]], cwd=source, env=env,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         (archive / 'stdout').write_bytes(process.stdout)
@@ -54,6 +68,7 @@ def build(repo, revision, artifact, archive, command):
         record = {'mode': 'rehearsal', 'source_revision': revision, 'source_tree': tree,
                   'source_tar_sha256': hashlib.sha256(source_tar).hexdigest(),
                   'argv': [executable, *command[1:]], 'build_tool_sha256': tool_sha,
+                  'tool_version': tool_version,
                   'environment': {'PATH': env['PATH'], 'LC_ALL': env['LC_ALL'],
                                   'HOME': 'temporary empty directory', 'TMPDIR': 'temporary directory'},
                   'artifact_path': str(artifact), 'artifact_sha256': digest(archive / 'artifact'),

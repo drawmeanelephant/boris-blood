@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -140,6 +141,46 @@ def validate_platform(metadata, expected):
         raise ValueError('archive platform does not match requested platform')
 
 
+def suite_build_records(path, metadata):
+    if metadata.get('build_records') is not True:
+        raise ValueError('suite requires both build records')
+    records = {}
+    commands = {'blood': ['build', 'boris.main', '--release'],
+                'zig': ['build', '-Doptimize=ReleaseSafe']}
+    for engine, revision in (('blood', metadata['candidate_sha']), ('zig', metadata['oracle_revision'])):
+        build_dir = path / 'builds' / engine
+        if digest(build_dir / 'build.json') != metadata['build_record_sha256'][engine]:
+            raise ValueError(f'{engine} build record changed')
+        record = verify(build_dir, revision, build_dir / 'artifact')
+        argv = record.get('argv')
+        env = record.get('environment')
+        allowed = [commands[engine]]
+        if engine == 'blood':
+            allowed.append([*commands[engine], '-o', record.get('artifact_path')])
+        if (not isinstance(argv, list) or not argv or not isinstance(argv[0], str)
+                or not Path(argv[0]).is_absolute() or Path(argv[0]).name != engine
+                or argv[1:] not in allowed):
+            raise ValueError(f'{engine} release build command mismatch')
+        if (not re.fullmatch(r'[0-9a-f]{40}', record.get('source_revision', ''))
+                or not re.fullmatch(r'[0-9a-f]{40}', record.get('source_tree', ''))
+                or not re.fullmatch(r'[0-9a-f]{64}', record.get('source_tar_sha256', ''))
+                or not re.fullmatch(r'[0-9a-f]{64}', record.get('artifact_sha256', ''))
+                or not re.fullmatch(r'[0-9a-f]{64}', record.get('build_tool_sha256', ''))
+                or not isinstance(record.get('tool_version'), str) or not record['tool_version'].strip()
+                or record['tool_version'] != metadata[engine + '_toolchain']
+                or not isinstance(env, dict) or not isinstance(env.get('PATH'), str) or not env['PATH']
+                or env.get('LC_ALL') != 'C' or env.get('HOME') != 'temporary empty directory'
+                or env.get('TMPDIR') != 'temporary directory'):
+            raise ValueError(f'{engine} build record schema or toolchain mismatch')
+        artifact = record.get('artifact_path')
+        if not isinstance(artifact, str) or not artifact or artifact == '.' or Path(artifact).is_absolute() or '..' in Path(artifact).parts:
+            raise ValueError(f'{engine} invalid build artifact path')
+        if record['artifact_sha256'] != metadata['binaries'][engine]['sha256']:
+            raise ValueError(f'{engine} executable mismatch')
+        records[engine] = record
+    return records
+
+
 def validate_suite(archives, candidate_sha, platform_name):
     """Check both approved fixture archives; this does not qualify a release."""
     if set(archives) != set(TRUSTED_FIXTURE_PINS) or any(archives[k] is None for k in TRUSTED_FIXTURE_PINS):
@@ -148,6 +189,7 @@ def validate_suite(archives, candidate_sha, platform_name):
     if len(set(paths.values())) != 2:
         raise ValueError('fixture archives must be distinct')
     records = {}
+    builds = {}
     fixtures = {}
     for role, path in paths.items():
         metadata = read_json(path / 'metadata.json')
@@ -158,6 +200,7 @@ def validate_suite(archives, candidate_sha, platform_name):
         if metadata.get('require_boris_proof') is not True or metadata.get('proof_path') != 'dist/_boris/proof':
             raise ValueError('suite requires complete Boris proof evidence')
         validate_platform(metadata, platform_name)
+        builds[role] = suite_build_records(path, metadata)
         try:
             fixtures[role] = validate_archive(path, metadata, bound_proof=True)
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
@@ -183,6 +226,9 @@ def validate_suite(archives, candidate_sha, platform_name):
     for engine in ('zig', 'blood'):
         if first['binaries'][engine]['sha256'] != second['binaries'][engine]['sha256']:
             raise ValueError('fixture archives use different binaries')
+        fields = ('source_revision', 'source_tree', 'source_tar_sha256', 'argv', 'build_tool_sha256', 'tool_version', 'environment', 'artifact_path', 'artifact_sha256')
+        if any(builds['pinned'][engine][key] != builds['generated'][engine][key] for key in fields):
+            raise ValueError(f'{engine} fixture build records differ')
     return {'fixtures': fixtures, 'host_screen': screen_host(first['observed_host'])}
 
 
