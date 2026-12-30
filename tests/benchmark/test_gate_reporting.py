@@ -27,8 +27,8 @@ class GateReportingTests(unittest.TestCase):
                     self.assertEqual(result['platforms']['linux-x86_64']['scenarios']['leaf']['verdict'], state)
 
     def test_suite_fail_dominates_inconclusive_and_pending(self):
-        outputs = [{'pinned': scenarios(cold='inconclusive'), 'generated': scenarios(shared='fail')},
-                   {'pinned': scenarios(), 'generated': scenarios()}]
+        outputs = [{'fixtures': {'pinned': scenarios(cold='inconclusive'), 'generated': scenarios(shared='fail')}, 'host_screen': {'status': 'unverified'}},
+                   {'fixtures': {'pinned': scenarios(), 'generated': scenarios()}, 'host_screen': {'status': 'unverified'}}]
         with mock.patch.object(gate, 'validate_suite', side_effect=outputs):
             result = gate.suite_verdict({}, 'sha')
         self.assertEqual(result['verdict'], 'fail')
@@ -36,7 +36,7 @@ class GateReportingTests(unittest.TestCase):
         self.assertEqual(result['platforms']['linux-x86_64']['fixtures']['generated']['shared']['verdict'], 'fail')
 
     def test_invalid_dominates_noisy(self):
-        with mock.patch.object(gate, 'validate_suite', side_effect=[{'pinned': scenarios(cold='inconclusive'), 'generated': scenarios()}, ValueError('broken')]):
+        with mock.patch.object(gate, 'validate_suite', side_effect=[{'fixtures': {'pinned': scenarios(cold='inconclusive'), 'generated': scenarios()}, 'host_screen': {'status': 'unverified'}}, ValueError('broken')]):
             result = gate.suite_verdict({}, 'sha')
         self.assertEqual(result['verdict'], 'fail')
         self.assertIn('broken', result['platforms']['macos-arm64']['reason'])
