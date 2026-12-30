@@ -49,7 +49,13 @@ class CollectionTests(unittest.TestCase):
                 'leaf': {'path': args.leaf, 'sha256': hashlib.sha256(leaf.read_bytes()).hexdigest()},
                 'shared': {'path': args.shared, 'sha256': hashlib.sha256(shared.read_bytes()).hexdigest()}}}))
             args.expected_fixture = pin
-            results = benchmark_release.collect(args)
+            scratch = root / 'alternate scratch'
+            scratch.mkdir()
+            with mock.patch.object(tempfile, 'tempdir', str(scratch)), mock.patch.object(
+                    benchmark_release.benchmark_filesystem, 'observe', wraps=benchmark_release.benchmark_filesystem.observe) as observe:
+                results = benchmark_release.collect(args)
+            self.assertEqual(observe.call_args.args[0].parent, scratch)
+            self.assertNotIn(str(scratch), (args.archive / 'metadata.json').read_text())
             self.assertEqual(set(results), {'cold', 'leaf', 'shared'})
             samples = json.loads((args.archive / 'shared/set-01/samples.json').read_text())
             self.assertEqual(len(samples), 10)
@@ -112,8 +118,20 @@ class CollectionTests(unittest.TestCase):
             with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'):
                 benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
                 self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'fail')
-                with mock.patch.object(benchmark_gate, 'validate_platform'):
+                with mock.patch.object(benchmark_gate, 'validate_platform'), mock.patch.object(benchmark_gate, 'screen_host', return_value={'status': 'unverified', 'reasons': []}):
                     self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'pending')
+                meta_files = [args.archive / 'metadata.json', metadata_file]
+                saved_metadata = [p.read_text() for p in meta_files]
+                for p, raw in zip(meta_files, saved_metadata):
+                    altered = json.loads(raw)
+                    altered['observed_host']['build_filesystem'] = {'filesystem': None, 'local': None, 'rotational': True}
+                    altered['host_screen'] = {'status': 'unverified', 'reasons': []}
+                    p.write_text(json.dumps(altered))
+                with mock.patch.object(benchmark_gate, 'validate_platform'):
+                    report = benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')
+                self.assertEqual(report['verdict'], 'fail')
+                self.assertEqual(report['platforms'][PLATFORM]['host_screen']['status'], 'ineligible')
+                for p, raw in zip(meta_files, saved_metadata): p.write_text(raw)
                 original_meta = metadata_file.read_text()
                 for change in ({'require_boris_proof': False}, {'proof_path': None}):
                     altered = json.loads(original_meta)

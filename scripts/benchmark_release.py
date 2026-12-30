@@ -15,6 +15,7 @@ import time
 import traceback
 
 from benchmark_budget import InvalidSample, evaluate_attempts
+import benchmark_filesystem
 
 SCENARIOS = ("cold", "leaf", "shared")
 PROOF_FILES = frozenset(("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"))
@@ -211,6 +212,15 @@ def screen_host(info):
         # MemTotal excludes reserved memory; it cannot establish installed RAM.
     else:
         reasons.append('unsupported operating system')
+    storage = info.get('build_filesystem') or {}
+    if not isinstance(storage, dict):
+        reasons.append('invalid build filesystem observation')
+        storage = {}
+    filesystem = storage.get('filesystem')
+    if filesystem and system == 'Darwin' and filesystem != 'apfs': reasons.append('macOS build filesystem is not APFS')
+    if filesystem and system == 'Linux' and filesystem != 'ext4': reasons.append('Linux build filesystem is not ext4')
+    if storage.get('local') is False: reasons.append('build filesystem is network-backed')
+    if storage.get('rotational') is True: reasons.append('build storage is rotational')
     return {'status': 'ineligible' if reasons else 'unverified', 'reasons': reasons,
             'unverified': ['specific approved host identity', 'dedicated host and core allocation', 'installed RAM where not observable',
                            'filesystem and local SSD', 'power settings and competing workload']}
@@ -300,6 +310,9 @@ def _collect(args):
     verdicts = {}
     with tempfile.TemporaryDirectory(prefix='boris-bench-') as temp:
         tmp = Path(temp)
+        observed_host['build_filesystem'] = benchmark_filesystem.observe(tmp, observed_host['system'])
+        metadata['host_screen'] = screen_host(observed_host)
+        (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
         for scenario in SCENARIOS:
             attempts = []
             retry_reason = None

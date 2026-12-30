@@ -122,6 +122,15 @@ recorded input manifests, and matching host, toolchain, revision and binary
 metadata. It always reports pending for valid rehearsal evidence. Matching
 host metadata is not proof of physical host identity or isolation. Existing
 single-archive `--linux` and `--macos` validation remains available.
+The collector observes the filesystem containing its actual temporary build
+directory, outside measured runs. It records filesystem type and, when
+observable, network/local and rotational properties without storing the mount
+path or disk identifier. Linux uses the longest matching mountinfo entry and
+sysfs rotational information; macOS uses `df` and `diskutil` information.
+Unknown or ambiguous values remain unverified. The suite recomputes its host
+screen from observations and rejects non-APFS macOS, non-ext4 Linux, known
+network storage and known rotational storage. Matching observations do not
+establish approved host identity, local SSD, isolation or qualification.
 For each suite archive, collect with `--require-boris-proof`; this selects
 `dist/_boris/proof` and requires all six standard proof files. The suite checks
 the retained proof bytes against the corresponding output subtree for every

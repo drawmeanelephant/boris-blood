@@ -7,7 +7,7 @@ import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
-from benchmark_release import digest, manifest, trees_equal, validate_fixture_pin, verify_proof_inventory
+from benchmark_release import digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 TRUSTED_FIXTURE_PINS = {
     'pinned': '90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194',
@@ -183,7 +183,7 @@ def validate_suite(archives, candidate_sha, platform_name):
     for engine in ('zig', 'blood'):
         if first['binaries'][engine]['sha256'] != second['binaries'][engine]['sha256']:
             raise ValueError('fixture archives use different binaries')
-    return fixtures
+    return {'fixtures': fixtures, 'host_screen': screen_host(first['observed_host'])}
 
 
 def aggregate(states):
@@ -198,9 +198,12 @@ def suite_verdict(archives, candidate_sha):
     result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for platform_name in ('linux-x86_64', 'macos-arm64'):
         try:
-            fixtures = validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
+            suite = validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
+            fixtures = suite['fixtures']
             states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
-            result['platforms'][platform_name] = {'verdict': aggregate(states), 'fixtures': fixtures, 'reason': 'rehearsal cannot qualify'}
+            if suite['host_screen']['status'] == 'ineligible':
+                states.append('fail')
+            result['platforms'][platform_name] = {'verdict': aggregate(states), 'fixtures': fixtures, 'host_screen': suite['host_screen'], 'reason': 'rehearsal cannot qualify'}
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
             result['platforms'][platform_name] = {'verdict': 'fail', 'reason': f'invalid or incomplete fixture suite: {exc}'}
     result['verdict'] = aggregate([p['verdict'] for p in result['platforms'].values()])
