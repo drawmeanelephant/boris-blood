@@ -1,0 +1,63 @@
+name: Surrogate rollback rehearsal
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rehearsal:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            artifact: 18204675281
+            artifact_sha: 5a4d8a7b1770e95a5f76de2948e9b1d88c2737eee536bdd4ea87e73cbc90fc2b
+            zig_asset: zig-x86_64-linux-0.17.1.tar.xz
+            zig_sha: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          - os: macos-15
+            platform: macos
+            artifact: 18204231005
+            artifact_sha: 251955c003738bf12b831824022821e21ea32ffd8f68834a2eae8fa3f2094bd1
+            zig_asset: zig-aarch64-macos-0.17.1.tar.xz
+            zig_sha: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: drawmeanelephant/boris
+          ref: b19bccc3b3acb8be20692d6c7c32750affc982be
+          path: oracle-src
+          persist-credentials: false
+      - name: Verify transferred artifact and Zig
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/package" "$RUNNER_TEMP/evidence"
+          gh api repos/drawmeanelephant/boris-blood/actions/artifacts/${{ matrix.artifact }}/zip > "$RUNNER_TEMP/package.zip"
+          echo '${{ matrix.artifact_sha }}  '"$RUNNER_TEMP/package.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/package.zip" -d "$RUNNER_TEMP/package"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" 'https://ziglang.org/download/0.17.1/${{ matrix.zig_asset }}'
+          echo '${{ matrix.zig_sha }}  '"$RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${{ matrix.zig_asset }}" | sed 's/\.tar\.xz$//' >> "$GITHUB_PATH"
+      - name: Build pinned surrogate and rehearse locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C oracle-src rev-parse HEAD)" = b19bccc3b3acb8be20692d6c7c32750affc982be
+          (cd oracle-src && zig build -Dvcs-revision=)
+          python3 scripts/rollback_rehearsal.py --archive "$RUNNER_TEMP"/package/*.tar.gz --platform '${{ matrix.platform }}' --oracle-root "$GITHUB_WORKSPACE/oracle-src" --evidence "$RUNNER_TEMP/evidence" 2>&1 | tee "$RUNNER_TEMP/evidence/run.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: surrogate-rollback-${{ matrix.platform }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
