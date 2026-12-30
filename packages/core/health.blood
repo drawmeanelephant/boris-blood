@@ -1,11 +1,13 @@
 namespace boris.core
 
+@derive(Copy)
 pub struct KindCounts {
     pub parent: u64
     pub include: u64
     pub reference: u64
 }
 
+@derive(Copy)
 pub struct DirectionCounts {
     pub pages: KindCounts
     pub sources: KindCounts

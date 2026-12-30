@@ -73,6 +73,7 @@ fn scan_tag(html: [u8], start: u64) -> TagScan {
 }
 
 /// One-based line and column of an offset that only moves forward.
+@derive(Copy)
 pub struct SourceCursor {
     offset: u64
     pub line: u64
@@ -288,6 +289,7 @@ fn decoded_attribute(value: str) -> str {
     finish(mut out)
 }
 
+@derive(Copy)
 struct TableEdge {
     offset: u64
     closing: bool

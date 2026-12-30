@@ -105,7 +105,7 @@ test "images must come from the page's own asset tree" {
     let (compiled, _) = first_page_body("# A\n")
     let page = compiled.pages[0].clone()
     let assets: PageAssets = PageAssets { files: [], owners: [] }
-    assert rewrite_images("![web](https://e.com/a.png) `![x](y.png)`\n", page.clone(), assets.clone()) is .Ok(_)
+    assert rewrite_images("![web](https://e.com/a.png) `![x](y.png)`\n", page, assets) is .Ok(_)
     match rewrite_images("text\n\n ![x](y.png)\n", page, assets) {
         .Ok(_) => assert false,
         .Err(diagnostic) => assert diagnostic.code == "EASSET" && diagnostic.line == 3,

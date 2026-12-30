@@ -2,7 +2,7 @@ namespace boris
 
 /// No stage writes through a reused inode. Stage other assets before linking
 /// verified pages, then write proof files only in the reserved namespace.
-fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, changed_sources: Set<str>) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, changed_sources: Set<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let written: u64 = 0
     for page in pages.view_of() {
         let dest = std.path.join(stage, page.route)
@@ -101,7 +101,7 @@ fn commit_tree(stage: str, out: str, backup: str) needs { std.sys.Fs } fails { s
     // Merge only compiler-owned staged entries so deployment/static files that
     // happen to share the target tree survive a rebuild.
     merge_tree(stage, out)?
-    let _ = try std.sys.Fs.remove_tree(stage)
+    let _: () = std.sys.Fs.remove_tree(stage) ?? ()
 }
 
 fn walk_output_files(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -158,12 +158,12 @@ fn scrub_stale_outputs(config: CliConfig, records: Vec<boris.core.ArtifactRecord
             let bytes = try { std.sys.Fs.read(std.path.join(out, rel))? } catch { std.sys.IoError { .. } => continue }
             if boris.core.sha256_hex(bytes.view_of()) != digest { continue }
         } else if !stale_page && !stale_asset { continue }
-        let _ = try std.sys.Fs.remove(std.path.join(out, rel))
+        let _: () = std.sys.Fs.remove(std.path.join(out, rel)) ?? ()
         remove_empty_parents(out, rel, path_has_dot_assets_segment(rel))
     }
 }
 
 fn clean_transaction(transaction: str, backup: str) needs { std.sys.Fs } {
     // If rollback itself failed, leave the previous tree for recovery.
-    if !(try { std.sys.Fs.exists(backup)? } catch { std.sys.IoError { .. } => true }) { let _ = try std.sys.Fs.remove_tree(transaction) }
+    if !(try { std.sys.Fs.exists(backup)? } catch { std.sys.IoError { .. } => true }) { let _: () = std.sys.Fs.remove_tree(transaction) ?? () }
 }

@@ -53,7 +53,7 @@ pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<boris.core.
         if !exists {
             missing_count += 1
             findings.push(boris.core.make_finding("ARTIFACT_MISSING", "artifact", "error", "publication",
-                "artifact", r.path.clone(), .Some(boris.core.Loc { path: r.path.clone(), line: 1, col: 1 }),
+                "artifact", r.path, .Some(boris.core.Loc { path: r.path.clone(), line: 1, col: 1 }),
                 "committed artifact file is missing", "a regular file beneath the target root", [],
                 "Regenerate the selected publication target.", "regenerate"))
             continue
@@ -177,7 +177,7 @@ pub fn overall_status(lines: Vec<boris.core.CheckLine>) -> str {
         if line.status == "failed" { return "attention-required" }
     }
     for line in lines.view_of() {
-        let (cstatus, _, _) = boris.core.claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line)
         if cstatus == "failed" || cstatus == "not-verified" { return "attention-required" }
     }
     "verified"
@@ -358,7 +358,7 @@ fn proof_pack_json(target_name: str, records: Vec<boris.core.ArtifactRecord>, ar
     }
     for i in 0..3 {
         let line: boris.core.CheckLine = lines[i]
-        let (cstatus, _, _) = boris.core.claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line)
         if i > 0 { w_lit(mut b, ",") }
         w_lit(mut b, "\n    {\n      \"claim_index\": ")
         b.push_u64(i)
@@ -447,7 +447,7 @@ fn write_pack_summary(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRe
     let claims_failed: u64 = 0
     let claims_nv: u64 = 0
     for line in lines.view_of() {
-        let (cstatus, _, _) = boris.core.claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line)
         if cstatus == "verified" { claims_verified += 1 }
         if cstatus == "failed" { claims_failed += 1 }
         if cstatus == "not-verified" { claims_nv += 1 }

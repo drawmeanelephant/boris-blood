@@ -237,6 +237,7 @@ fn link_title(src: [u8], lines: [TextLine], start: u64, end: u64) -> Option<Span
     .None
 }
 
+@derive(Copy)
 struct LinkTail {
     end: u64
     dest: Span
@@ -456,6 +457,7 @@ fn code_text(raw: [u8]) -> Vec<u8> {
     out
 }
 
+@derive(Copy)
 struct AutolinkScan {
     content: Span
     email: bool

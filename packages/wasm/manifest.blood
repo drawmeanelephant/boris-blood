@@ -4,7 +4,7 @@ const PROFILE: str = "embed-ir+html+evidence"
 
 const ISOLATE_MIB: u64 = 128
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 struct Limits {
     isolate_memory_mib: u64 = ISOLATE_MIB
     release_small_max_mib: u64 = 8

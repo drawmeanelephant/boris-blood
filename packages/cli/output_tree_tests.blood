@@ -45,7 +45,7 @@ test "byte-identical dist inventory: minimal fixture emits exactly expected file
         std.sys.write_text(std.path.join(static_dir, "robots.txt"), "User-agent: *\n")?
         // build with explicit theme layout + static
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", themed_layout.clone(), "--static-dir", static_dir.clone(), "--quiet"]) == 0
-        let files: Vec<str> = collect_dist_files(dist.clone())?
+        let files: Vec<str> = collect_dist_files(dist)?
         // expected oracle inventory for this minimal input (pages + deterministic ordering)
         let expected: Vec<str> = [
             "_boris/proof/artifacts.json",
@@ -72,7 +72,7 @@ test "byte-identical dist inventory: minimal fixture emits exactly expected file
         for f in with_extra.view_of() { if f == "extra.html" { has_extra = true } }
         assert has_extra
         std.sys.Fs.remove(extra)?
-        let restored: Vec<str> = collect_dist_files(dist.clone())?
+        let restored: Vec<str> = collect_dist_files(dist)?
         assert restored.len() == expected.len()
         for i in 0..expected.len() { assert restored[i] == expected[i] }
     }

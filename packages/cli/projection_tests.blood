@@ -27,7 +27,7 @@ test "default build: no spurious projection artifacts (sitemap/rss/llms/rag/cont
         assert !std.sys.Fs.exists(std.path.join(dist, "_boris/rag.json"))?
         assert !std.sys.Fs.exists(std.path.join(dist, ".boris-cache"))?
         // no other _boris subdirectories beyond search/proof
-        let files: Vec<str> = collect_files(dist.clone())?
+        let files: Vec<str> = collect_files(dist)?
         for f in files.view_of() {
             if f.starts_with("_boris/") {
                 assert f.starts_with("_boris/search/") || f.starts_with("_boris/proof/")

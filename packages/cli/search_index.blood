@@ -134,6 +134,7 @@ fn whitespace_only(s: str) -> bool {
     true
 }
 
+@derive(Copy)
 struct SearchRoot {
     start: u64
     end: u64

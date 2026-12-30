@@ -82,7 +82,7 @@ fn is_ancestor(pages: Vec<Page>, current: u64, idx: u64) -> bool {
     }
 }
 
-fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<Page>, current: u64, cur_route: str, idx: u64, is_root: bool, strict: bool) {
+priv fn append_nav_node(mut b: std.bytes.Bytes, pages: Vec<Page>, current: u64, cur_route: str, idx: u64, is_root: bool, strict: bool) {
     let p: Page = pages[idx]
     let is_current: bool = idx == current
     let is_anc: bool = !is_current && is_ancestor(pages, current, idx)
@@ -436,7 +436,7 @@ pub struct RelView {
     pub kind: str
 }
 
-fn render_view_list(pages: Vec<Page>, views: Vec<RelView>, cur_route: str, backlinks: bool, strict: bool) -> str {
+priv fn render_view_list(pages: Vec<Page>, views: Vec<RelView>, cur_route: str, backlinks: bool, strict: bool) -> str {
     if views.is_empty() { return "" }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     if backlinks {

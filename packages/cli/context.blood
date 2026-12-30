@@ -76,6 +76,7 @@ fn context_selection(pages: Vec<boris.core.Page>, scope: str) -> Vec<u64> {
 
 // YAML has its own escapes for Unicode line breaks. Keep Markdown headings
 // on one line and prevent a trailing run of hashes becoming an ATX closer.
+@derive(Copy)
 enum ContextText {
     Yaml
     Heading

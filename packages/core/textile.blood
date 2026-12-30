@@ -247,8 +247,7 @@ fn convert_inline(mut out: std.bytes.Bytes, text: str, line_no: u64, base_col: u
             }
         }
         if c == 46 && i > 0 && i + 1 < bs.len() && is_space_byte(bs[i+1]) {
-            let all_digits: bool = true
-            for k in 0..i { if bs[k] < 48 || bs[k] > 57 { all_digits = false; break } }
+            let all_digits: bool = for k in 0..i { if bs[k] < 48 || bs[k] > 57 { break false } } else { true }
             if all_digits { out.push_byte(92) }
         }
         append_markdown_byte(mut out, c)

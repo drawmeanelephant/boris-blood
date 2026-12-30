@@ -4,11 +4,13 @@ pub const DEBOUNCE_MS: u64 = 100
 pub const MAX_DEBOUNCE_BURST_MS: u64 = 2000
 pub const IDLE_POLL_MS: u64 = 500
 
+@derive(Copy)
 pub struct FileStamp {
     pub mtime_ns: i64
     pub size: u64
 }
 
+@derive(Copy)
 pub enum EventKind {
     Create
     Modify
@@ -30,13 +32,11 @@ pub fn fake_watcher_new() -> FakeWatcher {
 }
 
 pub fn fake_push(mut w: FakeWatcher, path: str, kind: EventKind) {
-    w.queued.push(Event { path: path.clone(), kind: kind.clone() })
+    w.queued.push(Event { path: path.clone(), kind })
 }
 
 pub fn fake_poll(mut w: FakeWatcher) -> Vec<Event> {
-    let out: Vec<Event> = w.queued.clone()
-    w.queued.clear()
-    out
+    std.mem.take(mut w.queued)
 }
 
 pub fn coalesce(events: Vec<Event>) -> Vec<str> {
@@ -154,8 +154,8 @@ test "polling records both halves of a rename and same-mtime size changes" {
     let w = polling_watcher_new(["content"])
     let a = FileStamp { mtime_ns: 1, size: 10 }
     let before = Map.new<str, FileStamp>()
-    before.insert("content/a.md", a.clone())
-    before.insert("content/b.md", a.clone())
+    before.insert("content/a.md", a)
+    before.insert("content/b.md", a)
     let _ = polling_diff(mut w, move before, "content")
     let after = Map.new<str, FileStamp>()
     after.insert("content/b.md", FileStamp { mtime_ns: 1, size: 11 })

@@ -144,7 +144,7 @@ pub fn compile_bytes(files: Vec<BundleFile>, config: EmbedConfig) -> EmbedResult
         .Err(d) => return rejected_bundle(d),
         .Ok(v) => v,
     }
-    let compiled = compile_sources(inputs.clone(), config.input_format, true, .Memory)
+    let compiled = compile_sources(inputs, config.input_format, true, .Memory)
     let ok = compiled.diagnostics.is_empty()
     let manifest: str = if ok { manifest_json(compiled.pages, "") } else { "" }
     let artifacts: Vec<EmbedArtifact> = []

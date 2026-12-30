@@ -285,8 +285,8 @@ test "job settings produce identical dist and compiler diagnostics are stable" {
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out1.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "1"]) == 0
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out4.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "4"]) == 0
         // compare file trees: same set and same contents
-        let list1: Vec<str> = collect_files(out1.clone())?
-        let list4: Vec<str> = collect_files(out4.clone())?
+        let list1: Vec<str> = collect_files(out1)?
+        let list4: Vec<str> = collect_files(out4)?
         list1.sort_by(|a,b| boris.core.cmp_str(a,b))
         list4.sort_by(|a,b| boris.core.cmp_str(a,b))
         assert list1.len() == list4.len()
@@ -297,7 +297,7 @@ test "job settings produce identical dist and compiler diagnostics are stable" {
         // repeated runs stable (out1 second run)
         let out1b: str = std.path.join(root, "dist1b")
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out1b.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "1"]) == 0
-        let list1b: Vec<str> = collect_files(out1b.clone())?
+        let list1b: Vec<str> = collect_files(out1b)?
         list1b.sort_by(|a,b| boris.core.cmp_str(a,b))
         assert list1b.len() == list1.len()
         for i in 0..list1b.len() { assert list1b[i] == list1[i] }
@@ -313,8 +313,8 @@ test "job settings produce identical dist and compiler diagnostics are stable" {
 
         // The diagnostic helper compiles directly and does not exercise jobs.
         std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
-        let d1: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?
-        let d4: Vec<boris.core.Diagnostic> = failing_diags(content.clone())?
+        let d1: Vec<boris.core.Diagnostic> = failing_diags(content)?
+        let d4: Vec<boris.core.Diagnostic> = failing_diags(content)?
         assert d1.len() == d4.len()
         for i in 0..d1.len() { assert boris.core.render_diag(d1[i]) == boris.core.render_diag(d4[i]) }
         // diagnostics already sorted deterministically

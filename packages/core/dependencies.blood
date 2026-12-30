@@ -161,6 +161,7 @@ fn fence_opener_between(body: str, from: u64, to: u64) -> bool {
 }
 
 /// Skips fenced code and inline code for the line-oriented source scanners.
+@derive(Copy)
 pub struct CodeScanner {
     fence: Option<Fence>
 }

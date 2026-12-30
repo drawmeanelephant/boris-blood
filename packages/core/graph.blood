@@ -199,7 +199,7 @@ fn has_drive_prefix(path: str) -> bool {
     (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 }
 
-@derive(std.Eq)
+@derive(std.Eq, Copy)
 enum ScanProvider {
     Directory
     Memory

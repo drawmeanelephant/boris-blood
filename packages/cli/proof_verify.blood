@@ -448,10 +448,10 @@ fn pv_severity_word(n: u64, singular: str, plural: str) -> str {
     if n == 1 { "${n} ${singular}" } else { "${n} ${plural}" }
 }
 
-pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64>, block_code: Option<str>, quiet: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64>, block_code: Option<str>, quiet: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let path: str = "${html_dir}/_boris/proof/checks.json"
     let read_result: Result<Vec<u8>, u8> = try {
-        .Ok(std.sys.Fs.read(path.clone())?)
+        .Ok(std.sys.Fs.read(path)?)
     } catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("error: cannot verify: ${path} is not readable: ${graph_write_kind_name(kind)}")
@@ -507,7 +507,7 @@ pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64
     let breach: bool = !policy_lines.is_empty()
     if quiet {
         for line in policy_lines.view_of() {
-            std.sys.Stdio.eprintln(line.clone())
+            std.sys.Stdio.eprintln(line)
         }
         return if breach { 1 } else { 0 }
     }
@@ -555,7 +555,7 @@ pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64
         checks_line = "${checks_line} — deploy passes"
     }
     std.sys.Stdio.eprintln("boris proof verify: ${path}")
-    std.sys.Stdio.eprintln(checks_line.clone())
+    std.sys.Stdio.eprintln(checks_line)
     for line in policy_lines.view_of() {
         std.sys.Stdio.eprintln("  ${line}")
     }
