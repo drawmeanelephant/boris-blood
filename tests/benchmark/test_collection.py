@@ -221,6 +221,15 @@ class CollectionTests(unittest.TestCase):
                     report = benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')
                 self.assertEqual(report['verdict'], 'fail')
                 self.assertEqual(report['platforms'][PLATFORM]['host_screen']['status'], 'ineligible')
+                for p, raw in zip(meta_files, saved_metadata):
+                    altered = json.loads(raw)
+                    altered['observed_host']['power'] = {'power_source': 'battery', 'low_power_mode': False, 'cpu_governors': None}
+                    altered['host_screen'] = {'status': 'unverified', 'reasons': []}
+                    p.write_text(json.dumps(altered))
+                with mock.patch.object(benchmark_gate, 'validate_platform'):
+                    report = benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')
+                self.assertEqual(report['verdict'], 'fail')
+                self.assertEqual(report['platforms'][PLATFORM]['host_screen']['status'], 'ineligible')
                 for p, raw in zip(meta_files, saved_metadata): p.write_text(raw)
                 original_meta = metadata_file.read_text()
                 for change in ({'require_boris_proof': False}, {'proof_path': None}):

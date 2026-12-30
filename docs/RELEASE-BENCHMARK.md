@@ -166,6 +166,15 @@ Unknown or ambiguous values remain unverified. The suite recomputes its host
 screen from observations and rejects non-APFS macOS, non-ext4 Linux, known
 network storage and known rotational storage. Matching observations do not
 establish approved host identity, local SSD, isolation or qualification.
+The collector also observes host power settings before and after collection,
+outside measured runs, without storing battery percentages or device
+identifiers: macOS reads `pmset -g batt` (AC vs. battery) and `pmset -g`
+(`lowpowermode`); Linux reads `/sys/class/power_supply` and allocated CPU
+`cpufreq/scaling_governor` values. A change between start and end fails
+collection. The suite recomputes its host screen and rejects battery power,
+macOS Low Power Mode, mixed frequency governors, and non-`performance` Linux
+governors; unobservable values remain unverified. Matching power observations
+do not establish thermal stability, turbo state, isolation or qualification.
 For each suite archive, collect with `--require-boris-proof`; this selects
 `dist/_boris/proof` and requires all six standard proof files. The suite checks
 the retained proof bytes against the corresponding output subtree for every
