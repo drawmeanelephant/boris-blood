@@ -1,0 +1,41 @@
+namespace boris
+
+fn write_bloodmark_fixture(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let input: str = std.path.join(root, "content")
+    std.sys.Fs.make_dir_all(input)?
+    std.sys.write_text(std.path.join(input, "status.bmark"), "const DOCUMENT: Document = Document {\n  id: \"status\",\n  title: \"Status\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"status\", text: \"Status\" },\n    Paragraph { content: [Text { text: \"M1-M6 complete; M7 evidence remains.\" }] },\n    Pony {},\n  ],\n}\n")?
+}
+
+test "bloodmark build dogfood page publishes per-page artifacts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bloodmark-dogfood")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        write_bloodmark_fixture(root)?
+        let input: str = std.path.join(root, "content")
+        let out: str = std.path.join(root, "out")
+        let args: Vec<str> = ["bloodmark", "build", "--input", input.clone(), "--out", out.clone()]
+        assert run_compiler(args) == 0
+        let page: str = std.path.join(out, "status")
+        assert std.sys.Fs.read_text(std.path.join(page, "body.html"))? == "<h1 id=\"status\">Status</h1>\n<p>M1-M6 complete; M7 evidence remains.</p>\n<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n"
+        assert std.sys.Fs.exists(std.path.join(page, "body.json"))?
+        assert std.sys.Fs.exists(std.path.join(page, "provenance.json"))?
+        assert std.sys.Fs.exists(std.path.join(page, "dependencies.json"))?
+        assert std.sys.Fs.exists(std.path.join(page, "sources.json"))?
+        assert std.sys.Fs.list(page)?.len() == 5
+    }
+}
+
+test "bloodmark build refuses an input with no documents" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bloodmark-empty")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let input: str = std.path.join(root, "content")
+        std.sys.Fs.make_dir_all(input)?
+        let out: str = std.path.join(root, "out")
+        let args: Vec<str> = ["bloodmark", "build", "--input", input.clone(), "--out", out.clone()]
+        assert run_compiler(args) == 3
+        assert !std.sys.Fs.exists(out)?
+    }
+}
