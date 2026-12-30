@@ -70,6 +70,7 @@ def main():
         base = [ROOT / 'scripts/parity.py', '--corpus', oracle, '--cases', CASES]
         run(['python3', *base, '--oracle', binary, '--candidate', candidate], evidence / 'candidate.log')
         run(['python3', ROOT / 'scripts/restore_probe.py', '--oracle-root', oracle, '--candidate', candidate, '--parity-log', evidence / 'restored-parity.log'], evidence / 'restore.log')
+        run(['python3', ROOT / 'scripts/pages_rehearsal.py', '--oracle-root', oracle, '--oracle', binary, '--candidate', candidate, '--evidence', evidence / 'pages'], evidence / 'pages.log')
         print('Partial surrogate rehearsal passed; see', evidence)
 
 

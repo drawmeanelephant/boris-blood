@@ -1,0 +1,7 @@
+Oracle exit codes (plan, build, proof, ir, diagnostics): 0 0 0 0 0
+Candidate exit codes (plan, build, proof, ir, diagnostics): 2 2 3 0 2
+Candidate plan stderr:
+error: invalid publication profile: unknown key "defaults" in targets[0].head
+Candidate proof stderr:
+error: cannot verify: dist/_boris/proof/checks.json is not readable: FileNotFound
+remediation: build the target first, or pass --html-dir DIR for a target whose _boris/proof/ exists
