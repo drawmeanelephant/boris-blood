@@ -20,6 +20,16 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
+def archive_error(path, exc):
+    try:
+        status = read_json(Path(path) / 'collection-status.json')
+        if status.get('status') in ('failed', 'incomplete'):
+            return f'{exc}; collection {status["status"]}: {status.get("reason", "no reason recorded")}'
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return str(exc)
+
+
 def validate_archived_edits(path, metadata):
     edits = {}
     for scenario in ('leaf', 'shared'):
@@ -69,6 +79,7 @@ def validate_archive(path, metadata):
                 raise ValueError('measured executable does not match build')
     if metadata.get('require_boris_proof') and metadata.get('proof_path') != 'dist/_boris/proof':
         raise ValueError('invalid Boris proof path')
+    scenarios = {}
     for scenario in ('cold', 'leaf', 'shared'):
         directory = path / scenario
         recorded = read_json(directory / 'verdict.json')
@@ -112,6 +123,8 @@ def validate_archive(path, metadata):
                     raise ValueError('engine output mismatch')
         if evaluate_attempts(attempts, recorded.get('retry_reason')) != recorded:
             raise ValueError('recorded verdict mismatch')
+        scenarios[scenario] = recorded
+    return scenarios
 
 
 def validate_platform(metadata, expected):
@@ -131,6 +144,7 @@ def validate_suite(archives, candidate_sha, platform_name):
     if len(set(paths.values())) != 2:
         raise ValueError('fixture archives must be distinct')
     records = {}
+    fixtures = {}
     for role, path in paths.items():
         metadata = read_json(path / 'metadata.json')
         if metadata['candidate_sha'] != candidate_sha or metadata['oracle_revision'] != PINNED_ORACLE:
@@ -138,7 +152,10 @@ def validate_suite(archives, candidate_sha, platform_name):
         if metadata.get('fixture_pin_sha256') != TRUSTED_FIXTURE_PINS[role] or digest(path / 'fixture-pin.json') != TRUSTED_FIXTURE_PINS[role]:
             raise ValueError('untrusted or swapped fixture pin')
         validate_platform(metadata, platform_name)
-        validate_archive(path, metadata)
+        try:
+            fixtures[role] = validate_archive(path, metadata)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
+            raise ValueError(f'{role}: {archive_error(path, exc)}') from exc
         for scenario in ('cold', 'leaf', 'shared'):
             expected_input = dict(metadata['fixture_manifest'])
             if scenario != 'cold':
@@ -160,22 +177,32 @@ def validate_suite(archives, candidate_sha, platform_name):
     for engine in ('zig', 'blood'):
         if first['binaries'][engine]['sha256'] != second['binaries'][engine]['sha256']:
             raise ValueError('fixture archives use different binaries')
+    return fixtures
+
+
+def aggregate(states):
+    if 'fail' in states:
+        return 'fail'
+    if 'inconclusive' in states:
+        return 'inconclusive'
+    return 'pending'
 
 
 def suite_verdict(archives, candidate_sha):
-    result = {'candidate_sha': candidate_sha, 'platforms': {}}
+    result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for platform_name in ('linux-x86_64', 'macos-arm64'):
         try:
-            validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
-            result['platforms'][platform_name] = {'verdict': 'pending', 'reason': 'qualification evidence not implemented; rehearsal cannot qualify'}
-        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
-            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': 'invalid or incomplete fixture suite'}
-    result['verdict'] = 'fail' if any(p['verdict'] == 'fail' for p in result['platforms'].values()) else 'pending'
+            fixtures = validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
+            states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
+            result['platforms'][platform_name] = {'verdict': aggregate(states), 'fixtures': fixtures, 'reason': 'rehearsal cannot qualify'}
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': f'invalid or incomplete fixture suite: {exc}'}
+    result['verdict'] = aggregate([p['verdict'] for p in result['platforms'].values()])
     return result
 
 
 def verdict(archives, candidate_sha):
-    result = {'candidate_sha': candidate_sha, 'platforms': {}}
+    result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for name in ('linux-x86_64', 'macos-arm64'):
         path = archives.get(name)
         if path is None:
@@ -187,14 +214,14 @@ def verdict(archives, candidate_sha):
                 result['platforms'][name] = {'verdict': 'fail', 'reason': 'candidate SHA mismatch'}
             else:
                 validate_platform(metadata, name)
-                validate_archive(Path(path), metadata)
+                scenarios = validate_archive(Path(path), metadata)
                 # No current collector verifies all approved host, input,
                 # toolchain, child-RSS and proof requirements. Fail closed.
-                result['platforms'][name] = {'verdict': 'pending', 'reason': 'qualification evidence not implemented; rehearsal cannot qualify'}
-        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
-            result['platforms'][name] = {'verdict': 'fail', 'reason': 'invalid archive metadata'}
+                result['platforms'][name] = {'verdict': aggregate([v['verdict'] for v in scenarios.values()]), 'scenarios': scenarios, 'reason': 'rehearsal cannot qualify'}
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
+            result['platforms'][name] = {'verdict': 'fail', 'reason': f'invalid archive metadata: {archive_error(path, exc)}'}
     states = [p['verdict'] for p in result['platforms'].values()]
-    result['verdict'] = 'fail' if 'fail' in states else 'pending'
+    result['verdict'] = aggregate(states)
     return result
 
 

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 from benchmark_budget import InvalidSample, evaluate_attempts
 
@@ -218,7 +219,7 @@ def validate_fixture_pin(pin, input_manifest, edits):
         raise ValueError('edits do not match pinned fixture')
 
 
-def collect(args):
+def _collect(args):
     source = args.fixture.resolve()
     candidate_repo = getattr(args, 'candidate_repo', None)
     oracle_repo = getattr(args, 'oracle_repo', None)
@@ -264,6 +265,7 @@ def collect(args):
     if archive == source or source in archive.parents:
         raise ValueError('archive must be outside fixture')
     archive.mkdir(parents=True, exist_ok=False)
+    write_collection_status(archive, 'incomplete', 'collection interrupted before completion')
     shutil.copytree(source, archive / 'input-bytes')
     if manifest(archive / 'input-bytes') != source_manifest:
         raise ValueError('fixture changed while archiving')
@@ -303,6 +305,8 @@ def collect(args):
                     order = ('zig', 'blood') if i < 0 or i % 2 == 0 else ('blood', 'zig')
                     measurements, trees, proofs = {}, {}, {}
                     for engine in order:
+                        label = 'warmup' if i < 0 else f'pair-{i+1:02d}'
+                        write_collection_status(archive, 'incomplete', f'collection interrupted during {scenario} set-{attempt+1:02d} {label} {engine}; inspect its retained logs')
                         root = tmp / engine
                         if root.exists():
                             shutil.rmtree(root)
@@ -380,7 +384,30 @@ def collect(args):
         verify(archive / 'builds/blood', args.candidate_sha, binaries['blood'], candidate_repo)
     metadata['collection_status'] = 'complete'
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
+    write_collection_status(archive, 'complete', 'collection completed; qualification remains pending')
     return verdicts
+
+
+def write_collection_status(archive, status, reason):
+    target = archive / 'collection-status.json'
+    temporary = archive / '.collection-status.tmp'
+    temporary.write_text(json.dumps({'status': status, 'reason': reason, 'qualification': 'pending'}, indent=2) + '\n')
+    os.replace(temporary, target)
+
+
+def collect(args):
+    archive = args.archive.resolve()
+    existed = archive.exists()
+    try:
+        return _collect(args)
+    except BaseException as exc:
+        if not existed and (archive / 'collection-status.json').is_file():
+            try:
+                previous = json.loads((archive / 'collection-status.json').read_text())['reason']
+                write_collection_status(archive, 'failed', f'{previous}\n{type(exc).__name__}: {exc}\n{traceback.format_exc()}')
+            except OSError:
+                pass
+        raise
 
 
 def main():

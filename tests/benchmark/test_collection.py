@@ -58,6 +58,46 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(json.loads((args.archive / 'metadata.json').read_text())['mode'], 'rehearsal')
             gate = benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
+            scenario = args.archive / 'leaf'
+            sample_path = scenario / 'set-01/samples.json'
+            verdict_path = scenario / 'verdict.json'
+            originals = {p: p.read_bytes() for p in [sample_path, verdict_path]}
+            processes = [scenario / f'set-01/pair-{i:02d}/{engine}/measured/process.json'
+                         for i in range(1, 11) for engine in ('zig', 'blood')]
+            originals.update({p: p.read_bytes() for p in processes})
+            from benchmark_budget import evaluate_attempts
+            for metric, ratios, expected_state in (
+                ('wall_seconds', [2.1] * 10, 'fail'),
+                ('peak_rss_bytes', [2.1] * 10, 'fail'),
+                ('wall_seconds', [1.0, 1.8] * 5, 'inconclusive'),
+            ):
+                samples = json.loads(originals[sample_path])
+                for i, pair in enumerate(samples):
+                    for item in pair:
+                        value = (1.0 if item['engine'] == 'zig' else ratios[i]) if metric == 'wall_seconds' else (100 if item['engine'] == 'zig' else int(100 * ratios[i]))
+                        item['wall_seconds'] = value if metric == 'wall_seconds' else 1.0
+                        item['peak_rss_bytes'] = value if metric == 'peak_rss_bytes' else 100
+                        process_path = scenario / f'set-01/pair-{i+1:02d}/{item["engine"]}/measured/process.json'
+                        process = json.loads(originals[process_path])
+                        process['wall_seconds'] = item['wall_seconds']
+                        process['peak_rss_bytes'] = item['peak_rss_bytes']
+                        process_path.write_text(json.dumps(process))
+                sample_path.write_text(json.dumps(samples))
+                verdict_path.write_text(json.dumps(evaluate_attempts([samples])))
+                report = benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')
+                self.assertEqual(report['verdict'], expected_state)
+                self.assertEqual(report['platforms'][PLATFORM]['scenarios']['leaf']['verdict'], expected_state)
+                self.assertEqual(report['qualification'], 'pending')
+                for p, data in originals.items(): p.write_bytes(data)
+            samples = json.loads(originals[sample_path])
+            samples[0][0]['wall_seconds'] = 0
+            sample_path.write_text(json.dumps(samples))
+            process_path = scenario / 'set-01/pair-01/zig/measured/process.json'
+            process = json.loads(originals[process_path])
+            process['wall_seconds'] = 0
+            process_path.write_text(json.dumps(process))
+            self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            for p, data in originals.items(): p.write_bytes(data)
             second = root / 'generated-archive'
             shutil.copytree(args.archive, second)
             second_pin = second / 'fixture-pin.json'
@@ -226,7 +266,18 @@ class CollectionTests(unittest.TestCase):
                 host_details='synthetic', proof_path='proof')
             with self.assertRaisesRegex(ValueError, 'output mismatch'):
                 benchmark_release.collect(args)
+            status = json.loads((args.archive / 'collection-status.json').read_text())
+            self.assertEqual(status['status'], 'failed')
+            self.assertIn('output mismatch', status['reason'])
+            self.assertEqual(status['qualification'], 'pending')
+            self.assertTrue((args.archive / 'cold/set-01/warmup/zig/measured/stderr').exists())
             self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
+            args.archive = root / 'interrupted'
+            with mock.patch.object(benchmark_release, 'run', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                benchmark_release.collect(args)
+            interrupted = json.loads((args.archive / 'collection-status.json').read_text())
+            self.assertEqual(interrupted['status'], 'failed')
+            self.assertIn('KeyboardInterrupt', interrupted['reason'])
 
     def test_archive_edit_targets_are_distinct_and_change_inputs(self):
         with tempfile.TemporaryDirectory() as temp:

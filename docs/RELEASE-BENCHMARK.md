@@ -7,6 +7,19 @@ qualification is claimed by this implementation. `benchmark_release.py`
 collects **rehearsal** evidence only; `benchmark_gate.py` validates saved rehearsal evidence and always blocks release.
 Do not use a rehearsal result as qualification evidence.
 
+The gate reports recomputed per-scenario results (and per-fixture results in
+suite mode). An exceeded wall-time or RSS ceiling is a rehearsal failure;
+otherwise a noisy result is inconclusive. Failure takes precedence over
+inconclusive and missing evidence. Passing rehearsal results still leave
+qualification pending, and the command exits nonzero in every case.
+
+Once an archive directory is created, `collection-status.json` records an
+incomplete marker and the current scenario, set, pair and engine. Caught
+failures and interruptions record the exception and traceback while retaining
+raw evidence; abrupt termination leaves the latest incomplete marker. A
+failure before archive creation leaves no archive. These records do not make
+an incomplete collection valid qualification evidence.
+
 Provide a clean site tree with `content` and the required layout/assets, two
 existing relative edit paths, replacement files, and two built executables:
 
