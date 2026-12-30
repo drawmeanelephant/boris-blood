@@ -22,9 +22,10 @@ Both lockfiles hash to `1ce4e719fdfa5df525329b96ea1d02000411a8e6d8fd2dc41256370e
 These archives are rehearsals, not reviewed release candidates. They have not
 been run on independently provisioned no-Zig hosts; the hosted tests restrict
 PATH but do not prove Zig is absent. Their 13-file starter smoke is not full
-parity. A reviewed tag and matching #26 host sign-off, #32 compatibility,
-#33 qualifying resource results, dependency risk decisions and release approval
-remain outstanding. The main branch has advanced since this artifact SHA; do
+parity. A reviewed tag, #33 qualifying resource results, dependency risk
+decisions and release approval remain outstanding. (#26 maintainer
+sign-off is recorded and #32 compatibility is closed; see [PLAN.md](PLAN.md).)
+The main branch has advanced since this artifact SHA; do
 not transfer results to a different revision.
 
 The [latest Zig release](https://github.com/drawmeanelephant/boris/releases/tag/v2026.12.3)
