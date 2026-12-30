@@ -294,6 +294,69 @@ an inconclusive diagnostic;
 the collector, approved protocol, qualification and release status are
 unchanged. The smoke commands are manual and do not create benchmark archives.
 
+## Linux process-event diagnostic
+
+`scripts/benchmark_linux_proc.c` is the standalone, untimed Linux counterpart
+to `scripts/benchmark_darwin_proc.c`. It starts one command in a new process
+group using `fork` + `setpgid(0, 0)` + `PTRACE_TRACEME` before `execv`, so the
+target stops synchronously on its initial `execv` before executing any
+user-space instruction. At that stop, the diagnostic installs
+`PTRACE_O_TRACEFORK`, `PTRACE_O_TRACEVFORK`, `PTRACE_O_TRACECLONE`,
+`PTRACE_O_TRACEEXEC`, `PTRACE_O_TRACEEXIT`, and `PTRACE_O_EXITKILL`, resumes
+the target, and emits one JSON record in the same shape as the Darwin
+diagnostic. It is not called by the collector or release gate and never reports
+qualification.
+
+On Linux, build and run it with an absolute executable path. Arguments after
+the executable are passed through to that process:
+
+```sh
+cc -Wall -Wextra -Werror scripts/benchmark_linux_proc.c -o /tmp/benchmark-linux-proc
+/tmp/benchmark-linux-proc 30 0 -- /absolute/path/to/compiler --version
+```
+
+The JSON records the exact argument vector, raw `1 << PTRACE_EVENT_*` event
+flags, system and kernel strings, exit status, `wait4` max RSS converted from
+Linux `ru_maxrss` KiB to `maxrss_bytes` (`ru_maxrss * 1024`), whether the
+leader was reaped, setup time from just before `fork` through option
+registration and resume, and elapsed time through the leader's exit.
+`PTRACE_EVENT_CLONE` checks `/proc/<tid>/status` (`Tgid`) to distinguish
+in-process threads (`Tgid == pid`, allowed and kept traced so a worker thread's
+`fork`/`exec` is still caught) from new processes (`Tgid != pid`, rejected);
+missing or unreadable `/proc` metadata fails closed. A fork, vfork, new-process
+clone, exec, abnormal/missing exit, setup/event error, or timeout is rejected.
+Rejected live children receive `SIGKILL` by process group (`-pid`) and PID,
+with bounded `wait4(-1, ..., WNOHANG | __WALL)` draining and reaping.
+
+Run the no-dependency regression tests on Linux with:
+
+```sh
+python3 -B -m unittest tests/benchmark/test_linux_proc.py
+```
+
+They mirror `tests/benchmark/test_darwin_proc.py`: thread-only (inconclusive),
+short `fork` and `posix_spawn` with delayed event reads, `exec`, abnormal exit,
+non-UTF-8 command escaping, process-group cleanup, and timeout. Non-Linux hosts
+skip these tests.
+
+What this Linux diagnostic cannot prove:
+
+- It is an intrusive `ptrace` observer that stops the tracee on signals, thread
+  creation, and traced events and sets `TracerPid` in `/proc/self/status`; it
+  cannot be run during timed benchmark measurements and cannot prove that an
+  untraced qualifying run behaves identically.
+- `observed-no-child` means only that this single invocation did not produce a
+  traced process-creation or `execve` event; qualification remains `pending`.
+- `wait4` `ru_maxrss` reports only the reaped leader's peak RSS (or the max of
+  individual waited children), not a simultaneous process-tree peak, so it does
+  not resolve the Linux RSS qualification blocker.
+- `PTRACE_TRACEME` requires an environment that permits tracing direct children
+  (blocked under `kernel.yama.ptrace_scope >= 2` or restrictive seccomp/container
+  policies); it fails closed rather than bypassing restrictions.
+- Descendants that escape the process group before `SIGKILL` (for example via
+  `setsid`) or are reparented cannot be guaranteed to be killed or reaped by
+  this process.
+
 ## Process-creation experiments
 
 `python3 scripts/benchmark_process_probe.py` runs untimed Darwin canaries under
