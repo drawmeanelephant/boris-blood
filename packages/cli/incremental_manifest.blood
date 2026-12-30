@@ -250,7 +250,7 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
         }
         let material = if relations { relation_material(preflight.pages, rewrite.page, layout) } else { std.bytes.Bytes.new() }
         let head = if config.head_url is .Some(base) {
-            if boris.core.is_draft(page) { "" } else { publication_head(config.html4, config.xhtml, base, page, config.rss) }
+            if boris.core.is_draft(page) { "" } else { publication_head(config.html4, config.xhtml, base, page, config.rss, config.head_defaults) }
         } else { "" }
         let key = cache_fingerprint(config, content, selected, tail, material.view_of(), rewrite.doclinks.material.view_of(), head)
         cache.keys.push(key.clone())
