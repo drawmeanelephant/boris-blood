@@ -193,11 +193,19 @@ mismatch as a failure; explicitly skipping it does not make it a match.
 
    Run `python3 -B tests/jobs_failure_probe.py --oracle ZIG_BIN --candidate
    BLOOD_BIN --out jobs-failures.json` to repeat this experiment. Both macOS
-   and Ubuntu parity jobs run it and retain the JSON in their parity artifacts;
-   Linux results from the new probe have not yet been observed locally. Zig's
+   and Ubuntu parity jobs run it and retain the JSON in their parity artifacts.
+   The [Ubuntu x86_64 observations](evidence/issue-126/jobs-failures-ubuntu-x86_64.json)
+   from CI run 52654766994 captured three nonquiet and two quiet `-j 4` stream
+   variants in the clean case, and one each in the warm case. All contained
+   diagnostics for b.md, c.md and d.md, in varying order; the Blood stream
+   contained only b.md. All prior output trees were preserved. Zig's
    worker code checks its shared error before claiming work, but already-running
    workers can each emit a diagnostic before recording that error. Reproducing
    one timing-dependent byte sequence cannot guarantee parity on the next run.
+   The missing messages are a known correctness gap, not just an ordering gap.
+   A deterministic replacement must define which pages to attempt after a failure:
+   emitting every precomputed error can add errors for pages Zig never claimed,
+   while emitting only the first drops messages from already-running Zig workers.
 2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.
