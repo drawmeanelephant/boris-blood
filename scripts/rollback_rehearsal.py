@@ -9,9 +9,9 @@ import subprocess
 import tarfile
 import tempfile
 
-SOURCE = 'a453f399a752ad99a8e1da6d83b1acc419c73310'
-DIGESTS = {'linux': 'a447873e5b5195b01b4571f6a35b5080f45783d66c3556112d649628c4af4e4a',
-           'macos': 'da3f5c3744db6a5dfcb6d5a3ad9d726a28092c8a29d75bebb5c25b9cfd23742b'}
+SOURCE = 'fced6ab5713befd6994288ad9303d4c533f771d2'
+DIGESTS = {'linux': '458706daef58a4d19fd2de7e1a16986300ce15cf28ecda004f5e7ba42864f4d1',
+           'macos': '9bf7019d827b4e3810602ceaf8487a5cc01e834f85e20ddabd42456ec65b7d45'}
 ROOT = Path(__file__).resolve().parent.parent
 CASES = 'repo-content,proof-verify-report,proof-verify-missing,proof-verify-tampered'
 
@@ -70,6 +70,7 @@ def main():
         base = [ROOT / 'scripts/parity.py', '--corpus', oracle, '--cases', CASES]
         run(['python3', *base, '--oracle', binary, '--candidate', candidate], evidence / 'candidate.log')
         run(['python3', ROOT / 'scripts/restore_probe.py', '--oracle-root', oracle, '--candidate', candidate, '--parity-log', evidence / 'restored-parity.log'], evidence / 'restore.log')
+        run(['python3', ROOT / 'scripts/pages_rehearsal.py', '--oracle-root', oracle, '--oracle', binary, '--candidate', candidate, '--evidence', evidence / 'pages'], evidence / 'pages.log')
         print('Partial surrogate rehearsal passed; see', evidence)
 
 
