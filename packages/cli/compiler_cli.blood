@@ -2354,7 +2354,7 @@ fn walk_assets(src_root: str, relative: str, mut collected: Vec<ThemeAsset>) -> 
     false
 }
 
-fn collect_theme_assets(layout_path: str, mut collected: Vec<ThemeAsset>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn collect_theme_assets(layout_path: str, mut collected: Vec<ThemeAsset>) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
     let root: str = theme_root_of(layout_path)
     if root.is_empty() { return 0 }
     let assets: str = std.path.join(root, "assets")
@@ -3072,13 +3072,9 @@ fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 fn profile_rules_match(config: CliConfig, target: boris.core.PlanTarget, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if target.layout_rules.len() != config.layout_rules.len() { return false }
     for expected in target.layout_rules.view_of() {
-        let found = false
-        for actual in config.layout_rules.view_of() {
-            if actual.selector == expected.selector && std.sys.Fs.resolve(actual.layout)? == std.path.join(root, expected.layout) {
-                found = true
-                break
-            }
-        }
+        let found = for actual in config.layout_rules.view_of() {
+            if actual.selector == expected.selector && std.sys.Fs.resolve(actual.layout)? == std.path.join(root, expected.layout) { break true }
+        } else { false }
         if !found { return false }
     }
     true
@@ -3327,7 +3323,7 @@ fn layout_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
     if config.command == "bloodmark" { return run_bloodmark(config) }
     if config.command == "scan" { return run_scan(config)? }
-    if config.command == "proof" { return run_proof_verify(config.proof_html_dir, config.proof_max_errors, config.proof_max_warnings, config.proof_block_code, config.quiet)? }
+    if config.command == "proof" { return run_proof_verify(config.proof_html_dir, config.proof_max_errors, config.proof_max_warnings, config.proof_block_code, config.quiet) }
     if config.command == "build" || config.command == "validate" {
         for t in config.targets.view_of() {
             if config.watch && t.rules.is_empty() { continue }

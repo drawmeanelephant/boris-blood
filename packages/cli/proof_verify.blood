@@ -448,7 +448,7 @@ fn pv_severity_word(n: u64, singular: str, plural: str) -> str {
     if n == 1 { "${n} ${singular}" } else { "${n} ${plural}" }
 }
 
-pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64>, block_code: Option<str>, quiet: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run_proof_verify(html_dir: str, max_errors: i64, max_warnings: Option<i64>, block_code: Option<str>, quiet: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let path: str = "${html_dir}/_boris/proof/checks.json"
     let read_result: Result<Vec<u8>, u8> = try {
         .Ok(std.sys.Fs.read(path)?)

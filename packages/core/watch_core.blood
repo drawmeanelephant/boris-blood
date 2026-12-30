@@ -36,9 +36,7 @@ pub fn fake_push(mut w: FakeWatcher, path: str, kind: EventKind) {
 }
 
 pub fn fake_poll(mut w: FakeWatcher) -> Vec<Event> {
-    let out: Vec<Event> = w.queued.clone()
-    w.queued.clear()
-    out
+    std.mem.take(mut w.queued)
 }
 
 pub fn coalesce(events: Vec<Event>) -> Vec<str> {

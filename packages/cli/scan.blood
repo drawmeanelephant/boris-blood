@@ -51,13 +51,11 @@ fn scan_fm_info(text: str) -> ScanFm {
         return ScanFm { present: false, complete: true, keys: [] }
     }
     let keys: Vec<ScanKey> = []
-    let complete: bool = false
-    for i in 1..lines.len() {
+    let complete: bool = for i in 1..lines.len() {
         let line: str = scan_trim_cr(lines[i].clone())
         let trimmed: str = line.trim()
         if trimmed == "---" || trimmed == "..." {
-            complete = true
-            break
+            break true
         }
         if trimmed.is_empty() { continue }
         if line.starts_with(" ") || line.starts_with("\t") || line.starts_with("- ") { continue }
@@ -81,7 +79,7 @@ fn scan_fm_info(text: str) -> ScanFm {
                 }
             }
         }
-    }
+    } else { false }
     ScanFm { present: true, complete: complete, keys: keys }
 }
 

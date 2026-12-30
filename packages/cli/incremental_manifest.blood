@@ -357,10 +357,10 @@ fn heading_cache_row(id: str, material: std.bytes.Bytes, doclinks: [u8], ids: Ve
     let key = heading_cache_key(material, doclinks)
     let seen = Set.new<str>()
     let unique: Vec<str> = []
-    for id in ids.view_of() {
-        if seen.contains(id) { continue }
-        seen.insert(id.clone())
-        unique.push(id.clone())
+    for hid in ids.view_of() {
+        if seen.contains(hid) { continue }
+        seen.insert(hid.clone())
+        unique.push(hid.clone())
     }
     let quoted: Vec<str> = []
     for heading in unique.view_of() {

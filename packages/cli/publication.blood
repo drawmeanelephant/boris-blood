@@ -2,7 +2,7 @@ namespace boris
 
 /// No stage writes through a reused inode. Stage other assets before linking
 /// verified pages, then write proof files only in the reserved namespace.
-fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, changed_sources: Set<str>) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, changed_sources: Set<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let written: u64 = 0
     for page in pages.view_of() {
         let dest = std.path.join(stage, page.route)

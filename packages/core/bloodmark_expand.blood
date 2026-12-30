@@ -78,10 +78,9 @@ pub fn bm_expand(units: Vec<BmUnit>) -> BmExpanded {
         while i < unit.file.tree.nodes[needs].next {
             let value = unit.file.tree.nodes[i].decoded
             if !value.starts_with("include:") || (i > needs + 1 && !(cmp_str(previous, value) is .Less)) { return bme_fail(mut out, unit, i, "ENEED") }
-            let found = false
-            for target in targets.view_of() {
-                if value[8..value.len()] == target { found = true; break }
-            }
+            let found = for target in targets.view_of() {
+                if value[8..value.len()] == target { break true }
+            } else { false }
             if !found { return bme_fail(mut out, unit, i, "ENEED") }
             previous = value.clone()
             i = unit.file.tree.nodes[i].next
