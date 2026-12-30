@@ -58,7 +58,7 @@ def observe(path, system, *, mountinfo='/proc/self/mountinfo', sys_block='/sys/d
                     if (block / 'partition').exists():
                         block = block.parent
                     slaves = block / 'slaves'
-                    if not slaves.exists() or not any(slaves.iterdir()):
+                    if '/virtual/' not in str(block) and (not slaves.exists() or not any(slaves.iterdir())):
                         value = (block / 'queue/rotational').read_text().strip()
                         if value in ('0', '1'):
                             result['rotational'] = value == '1'

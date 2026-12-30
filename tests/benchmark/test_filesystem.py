@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,12 @@ class FilesystemTests(unittest.TestCase):
             self.assertIsNone(fs.observe(area, 'Linux', mountinfo=mountinfo, sys_block=root / 'block')['rotational'])
             (block.parent / 'slaves/device').unlink()
             (block / 'rotational').unlink()
+            self.assertIsNone(fs.observe(area, 'Linux', mountinfo=mountinfo, sys_block=root / 'block')['rotational'])
+            virtual = root / 'virtual/block/device/queue'
+            virtual.mkdir(parents=True)
+            (virtual / 'rotational').write_text('0')
+            shutil.rmtree(block.parent)
+            (root / 'block/8:9').symlink_to(virtual.parent, target_is_directory=True)
             self.assertIsNone(fs.observe(area, 'Linux', mountinfo=mountinfo, sys_block=root / 'block')['rotational'])
 
     def test_macos_df_spaces_and_storage(self):
