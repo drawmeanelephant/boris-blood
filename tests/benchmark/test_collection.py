@@ -114,6 +114,49 @@ class CollectionTests(unittest.TestCase):
                 self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'fail')
                 with mock.patch.object(benchmark_gate, 'validate_platform'):
                     self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'pending')
+                original_meta = metadata_file.read_text()
+                for change in ({'require_boris_proof': False}, {'proof_path': None}):
+                    altered = json.loads(original_meta)
+                    altered.update(change)
+                    metadata_file.write_text(json.dumps(altered))
+                    with self.assertRaisesRegex(ValueError, 'requires complete Boris proof'):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                generic = json.loads(original_meta)
+                generic.update(require_boris_proof=False, proof_path=None)
+                metadata_file.write_text(json.dumps(generic))
+                self.assertEqual(benchmark_gate.verdict({PLATFORM: second}, 'candidate')['verdict'], 'pending')
+                metadata_file.write_text(original_meta)
+                for scenario, pair in (('cold', 'warmup'), ('leaf', 'pair-01')):
+                    logs = [second / scenario / 'set-01' / pair / engine for engine in ('zig', 'blood')]
+                    saved = {}
+                    for log in logs:
+                        proof_file = log / 'proof-bytes/checks.json'
+                        proof_manifest = log / 'proof-manifest.json'
+                        saved[proof_file], saved[proof_manifest] = proof_file.read_bytes(), proof_manifest.read_bytes()
+                        proof_file.write_text('detached but matching')
+                        proof_manifest.write_text(json.dumps(benchmark_release.manifest(log / 'proof-bytes')))
+                    with self.assertRaisesRegex(ValueError, 'detached from output'):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                    for path, data in saved.items(): path.write_bytes(data)
+                logs = [second / 'shared/set-01/warmup' / engine for engine in ('zig', 'blood')]
+                saved = {}
+                for log in logs:
+                    proof_file = log / 'clean-proof-bytes/checks.json'
+                    proof_manifest = log / 'clean-proof-manifest.json'
+                    saved[proof_file], saved[proof_manifest] = proof_file.read_bytes(), proof_manifest.read_bytes()
+                    proof_file.write_text('detached clean proof')
+                    proof_manifest.write_text(json.dumps(benchmark_release.manifest(log / 'clean-proof-bytes')))
+                with self.assertRaisesRegex(ValueError, 'clean proof mismatch'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                for path, data in saved.items(): path.write_bytes(data)
+                proof_dir = second / 'shared/set-01/warmup/zig/proof-bytes'
+                shutil.rmtree(proof_dir)
+                with self.assertRaises((ValueError, OSError)):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                proof_dir.mkdir()
+                with self.assertRaises(ValueError):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                shutil.copytree(args.archive / 'shared/set-01/warmup/zig/proof-bytes', proof_dir, dirs_exist_ok=True)
                 for invalid in ({'pinned': args.archive}, {'pinned': second, 'generated': args.archive},
                                 {'pinned': args.archive, 'generated': args.archive},
                                 {**suite, 'extra': second}):
