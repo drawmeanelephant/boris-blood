@@ -45,12 +45,15 @@ lockfile SHA-256 was
 All 13 output files matched the oracle baseline and invalid validation exited 1.
 This was not a reviewed tag, a clean host, or a hosted macOS 15 run.
 
-Before any release candidate can qualify, obtain a reviewed tag tied to the
-same revision as passing evidence for [#26](https://github.com/drawmeanelephant/boris-blood/issues/26),
-[#32](https://github.com/drawmeanelephant/boris-blood/issues/32), and
-[#33](https://github.com/drawmeanelephant/boris-blood/issues/33). At this
-writing #26 still needs maintainer sign-off, #32 has compatibility blockers,
-and #33 has approved thresholds but no qualification results. Run and retain
-logs and digests for both platforms on clean hosts without Zig, verify after
-transfer, and supply the evidence to #35. Independent verification jobs for this change remain to be run. Publication and release approval remain
-separate manual decisions.
+As of 2026-12-30, [#26](https://github.com/drawmeanelephant/boris-blood/issues/26)
+maintainer sign-off is recorded and [#32](https://github.com/drawmeanelephant/boris-blood/issues/32)
+is closed (0 gaps in 145 CLI comparisons; see [cli-matrix.md](cli-matrix.md)).
+For [#33](https://github.com/drawmeanelephant/boris-blood/issues/33), thresholds are
+approved and the harness has since gained the standalone Darwin
+process-event diagnostic (#163), host power screening (#165), and
+suite-mode process-command validation (#166), but no qualifying paired
+Blood/Zig runs have been recorded yet. Before any release candidate can
+qualify, obtain a reviewed tag tied to the same revision as passing #33
+evidence. Run and retain logs and digests for both platforms on clean
+hosts without Zig, verify after transfer, and supply the evidence to #35.
+Publication and release approval remain separate manual decisions.
