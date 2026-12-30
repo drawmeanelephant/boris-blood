@@ -1,7 +1,7 @@
 namespace boris
 
 test "watch aliases imply incremental and validation retains its own action" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["watch"])
         if parse_compiler_args(["watch", "--watch-json"]) is .Some(c) {
             assert c.command == "build" && c.watch && c.watch_json && c.incremental
@@ -19,7 +19,7 @@ test "watch aliases imply incremental and validation retains its own action" {
 }
 
 test "watch option values follow oracle parsing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         if parse_compiler_args(["watch", "--target", "a=b=c"]) is .Some(c) {
             assert c.target == "a"
             assert c.html_dir == "b=c"
@@ -31,7 +31,7 @@ test "watch option values follow oracle parsing" {
 }
 
 test "commit restores the previous tree if the staged rename fails" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-watch-rollback")?
         defer tmp.close()?
         let out = std.path.join(tmp.path(), "site")

@@ -14,7 +14,7 @@ test "context chunk boundaries skip blank lines and headings inside fences" {
 }
 
 test "context selectors accept either spelling and reject conflicting outputs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--context"])
         if parse_compiler_args(["--context-dir=export", "--scope", "guides", "--split-size=1_024"]) is .Some(c) {
             assert c.command == "context" && c.out_dir == "export"

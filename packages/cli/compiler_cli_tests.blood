@@ -6,7 +6,7 @@ fn parse_compiler_args(args: Vec<str>) -> Option<CliConfig> needs { std.sys.Stdi
 }
 
 test "queries stop at the first unconsumed flag" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["-V"])
         assert compiler_requested(["--build-info"])
         assert compiler_requested(["-j=2"])
@@ -21,7 +21,7 @@ test "queries stop at the first unconsumed flag" {
 }
 
 test "job aliases share bounds, duplicate checks and mode conflicts" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         if parse_compiler_args(["build", "-j", "64"]) is .Some(c) { assert c.jobs == 64 } else { assert false }
         if parse_compiler_args(["-j=+1_2"]) is .Some(c) { assert c.jobs == 12 } else { assert false }
         for bad in ["-j", "-j=", "-j2", "-j=0", "-j=65", "-j=-1", "-j=1_", "-j=_1", "-j=999999999999999999999"] {
@@ -38,7 +38,7 @@ test "job aliases share bounds, duplicate checks and mode conflicts" {
 }
 
 test "Unicode smuggling fails before HTML publication and writes only a failed IR report" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-unicode")?
         defer tmp.close()?
         let content = std.path.join(tmp.path(), "content")
@@ -74,7 +74,7 @@ test "compiler command dispatch does not capture spike rendering" {
 }
 
 test "bare and flag-only invocations default to the HTML site build" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let bare: CliConfig = match parse_compiler_args([]) {
             .Some(config) => config,
             .None => { assert false; return },
@@ -133,7 +133,7 @@ test "bare and flag-only invocations default to the HTML site build" {
 }
 
 test "filesystem discovery is deterministic under reversed creation order" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-discovery")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -156,7 +156,7 @@ test "filesystem discovery is deterministic under reversed creation order" {
 }
 
 test "filesystem discovery preserves malformed UTF-8 as a content diagnostic" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-utf8")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -173,7 +173,7 @@ test "filesystem discovery preserves malformed UTF-8 as a content diagnostic" {
 }
 
 test "real CLI publishes IR and removes stale artifacts after failure" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-publish")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -215,7 +215,7 @@ test "real CLI publishes IR and removes stale artifacts after failure" {
 }
 
 test "real CLI rejects an output tree inside the content root" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-collision")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -226,7 +226,7 @@ test "real CLI rejects an output tree inside the content root" {
 }
 
 test "validate preflights include budgets without changing check or IR" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-includes")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -254,7 +254,7 @@ test "validate preflights include budgets without changing check or IR" {
 }
 
 test "jobs flag accepted and deterministic diagnostics" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let cfg1: CliConfig = match parse_compiler_args(["--jobs", "4"]) { .Some(c) => c, .None => { assert false; return } }
         assert cfg1.jobs == 4
         let cfg2: CliConfig = match parse_compiler_args(["--jobs=8"]) { .Some(c) => c, .None => { assert false; return } }
@@ -268,7 +268,7 @@ test "jobs flag accepted and deterministic diagnostics" {
 }
 
 test "job settings produce identical dist and compiler diagnostics are stable" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-parallel")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -301,6 +301,15 @@ test "job settings produce identical dist and compiler diagnostics are stable" {
         list1b.sort_by(|a,b| boris.core.cmp_str(a,b))
         assert list1b.len() == list1.len()
         for i in 0..list1b.len() { assert list1b[i] == list1[i] }
+
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out4.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental", "--jobs", "4"]) == 0
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out4.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental", "--jobs", "4"]) == 0
+        std.sys.write_text(std.path.join(content, "b.md"), "# Changed\n\nUpdated.\n")?
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out4.clone(), "--html-layout", layout.clone(), "--quiet", "--incremental", "--jobs", "4"]) == 0
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out1.clone(), "--html-layout", layout.clone(), "--quiet", "--jobs", "1"]) == 0
+        for file in ["a.html", "b.html", "c.html", "_boris/search/search-index.json"] {
+            assert std.sys.Fs.read(std.path.join(out4, file))? == std.sys.Fs.read(std.path.join(out1, file))?
+        }
 
         // The diagnostic helper compiles directly and does not exercise jobs.
         std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
@@ -341,7 +350,7 @@ fn failing_diags(input: str) -> Vec<boris.core.Diagnostic> needs { std.sys.Fs } 
 }
 
 test "graph command dispatch and oracle-style arg errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     assert compiler_requested(["graph"])
     assert compiler_requested(["graph", "--format", "dot"])
     let plain: CliConfig = match parse_compiler_args(["graph"]) {
@@ -368,7 +377,7 @@ test "graph command dispatch and oracle-style arg errors" {
 }
 
 test "graph writes render file and fails closed on missing root" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-graph")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -394,7 +403,7 @@ graph TD
 }
 
 test "impact command dispatch and oracle-style arg errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     assert compiler_requested(["impact"])
     assert compiler_requested(["impact", "guides/target", "--format", "json"])
     let plain: CliConfig = match parse_compiler_args(["impact", "guides/target"]) {
@@ -424,7 +433,7 @@ test "impact command dispatch and oracle-style arg errors" {
 }
 
 test "check format parsing and oracle-style arg errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     let plain: CliConfig = match parse_compiler_args(["check"]) {
         .Some(config) => config,
         .None => { assert false; return },
@@ -452,7 +461,7 @@ test "check format parsing and oracle-style arg errors" {
 }
 
 test "check json exits follow fail-on policy" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-check-json")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -465,7 +474,7 @@ test "check json exits follow fail-on policy" {
 }
 
 test "plan command parsing and oracle-style arg errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     assert compiler_requested(["plan", "--profile", "boris.json"])
     let plain: CliConfig = match parse_compiler_args(["plan", "--profile", "boris.json"]) {
         .Some(config) => config,
@@ -493,7 +502,7 @@ test "plan command parsing and oracle-style arg errors" {
 }
 
 test "plan renders profile, fails on missing file and invalid profile" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-plan")?
         defer tmp.close()?
         let profile: str = std.path.join(tmp.path(), "profile.json")
@@ -506,7 +515,7 @@ test "plan renders profile, fails on missing file and invalid profile" {
 }
 
 test "check stale window parsing and required-together validation" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     let windowed: CliConfig = match parse_compiler_args(["check", "--as-of", "2026-12-26", "--max-age-days", "30"]) {
         .Some(config) => config,
         .None => { assert false; return },
@@ -523,7 +532,7 @@ test "check stale window parsing and required-together validation" {
 }
 
 test "check stale findings fail only with fail-on-stale" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-stale")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -537,7 +546,7 @@ test "check stale findings fail only with fail-on-stale" {
 }
 
 test "proof verify parsing and subcommand errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
     assert compiler_requested(["proof", "verify"])
     let plain: CliConfig = match parse_compiler_args(["proof", "verify"]) {
         .Some(config) => config,
@@ -563,7 +572,7 @@ test "proof verify parsing and subcommand errors" {
 }
 
 test "proof verify verdicts follow committed checks and policy" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-proof")?
         defer tmp.close()?
         assert run_compiler(["proof", "verify", "--html-dir", tmp.path(), "--quiet"]) == 3
@@ -578,7 +587,7 @@ test "proof verify verdicts follow committed checks and policy" {
 }
 
 test "impact exits 0 for known target, 2 for unknown, 3 for missing root" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-impact")?
         defer tmp.close()?
         let content: str = std.path.join(tmp.path(), "content")
@@ -599,7 +608,7 @@ test "bloodmark dispatch does not collide with markdown spike" {
 }
 
 test "bloodmark inspect parses page and rejects missing fragment" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let cfg: CliConfig = match parse_compiler_args(["bloodmark", "inspect", "p.bmark"]) {
             .Some(c) => c,
             .None => { assert false; return },
@@ -618,7 +627,7 @@ test "bloodmark inspect parses page and rejects missing fragment" {
 }
 
 test "bloodmark syntax requires exactly one path" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let ok: CliConfig = match parse_compiler_args(["bloodmark", "syntax", "page.bmark"]) {
             .Some(c) => c,
             .None => { assert false; return },
@@ -631,7 +640,7 @@ test "bloodmark syntax requires exactly one path" {
     }
 }
 test "bloodmark host inspect writes five lines and returns 0 or 1" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-host")?
         defer tmp.close()?
         let doc: str = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }] }"
@@ -652,7 +661,7 @@ test "bloodmark host inspect writes five lines and returns 0 or 1" {
     }
 }
 test "bloodmark inspect --input and build --input parse correctly" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let a: CliConfig = match parse_compiler_args(["bloodmark", "inspect", "--input", "pages"]) {
             .Some(c) => c,
             .None => { assert false; return },
@@ -673,7 +682,7 @@ test "bloodmark inspect --input and build --input parse correctly" {
 
 
 test "adapter flags select exactly one mode for HTML and IR" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--cooklang"])
         assert compiler_requested(["--textile"])
         assert parse_compiler_args(["--textile", "--cooklang"]) is .None
@@ -694,7 +703,7 @@ test "adapter flags select exactly one mode for HTML and IR" {
 }
 
 test "recipe-scale owns the optional file and requires one selector" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["recipe-scale"])
         let config = match parse_compiler_args(["recipe-scale", "--cooklang", "--id=carbonara", "--factor", "2", "--out=view.json"]) {
             .Some(c) => c,
@@ -717,7 +726,7 @@ test "recipe-scale owns the optional file and requires one selector" {
 }
 
 test "recipe-scale refuses direct and symlink aliases of the source" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-scale")?
         defer tmp.close()?
         let root = tmp.path()
@@ -736,7 +745,7 @@ test "recipe-scale refuses direct and symlink aliases of the source" {
 }
 
 test "generated profiles drive build and non-writing validate from the parent directory" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-profiles")?
         defer tmp.close()?
         for kind in ["docs", "garden", "cookbook", "blog", "textile", "photo-gallery"] {
@@ -756,7 +765,7 @@ test "generated profiles drive build and non-writing validate from the parent di
 }
 
 test "profile build refuses linked output and overlapping input without deleting either" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-profile-links")?
         defer tmp.close()?
         let site = std.path.join(tmp.path(), "site")
@@ -776,7 +785,7 @@ test "profile build refuses linked output and overlapping input without deleting
 }
 
 test "theme selects the managed main layout for every HTML target" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--theme", "custom"])
         assert compiler_requested(["--theme=custom"])
         if parse_compiler_args(["--theme=custom", "--no-rag"]) is .Some(c) {
@@ -798,7 +807,7 @@ test "theme selects the managed main layout for every HTML target" {
 }
 
 test "theme roots use workspace paths and conflict with other layout selectors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         for command in ["build", "validate"] {
             for bad in ["", ".", "./alt", "a/../b", "C:/alt", "/alt", "a//b", "alt/", "a\\b"] {
                 assert parse_cli_action([command.clone(), "--theme", bad.clone(), "--help"]) is .None
@@ -818,7 +827,7 @@ test "theme roots use workspace paths and conflict with other layout selectors" 
 }
 
 test "missing theme and conflicting profile do not publish the default site" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-missing-theme")?
         defer tmp.close()?
         let site = std.path.join(tmp.path(), "site")
@@ -834,7 +843,7 @@ test "missing theme and conflicting profile do not publish the default site" {
 }
 
 test "analysis reports preserve findings on policy failure and reject invalid destinations" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-analysis")?
         defer tmp.close()?
         let content = std.path.join(tmp.path(), "content")
@@ -859,7 +868,7 @@ test "analysis reports preserve findings on policy failure and reject invalid de
 }
 
 test "target layouts attach by name before or after targets and inherit the global fallback" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--target-layout=default=page.html"])
         if parse_compiler_args(["--target-layout", "default=alt.html"]) is .Some(c) {
             assert c.html_layout == "alt.html" && c.targets[0].html_layout == "alt.html"
@@ -880,7 +889,7 @@ test "target layouts attach by name before or after targets and inherit the glob
 }
 
 test "exact layout rules attach by target and reject malformed or duplicate declarations" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--layout-rule", "default", "id:home", "alt.html"])
         for verb in ["build", "validate"] {
             if parse_compiler_args([verb.clone(), "--layout-rule", "b", "id:home", "b.html", "--target", "b=out-b", "--target", "a=out-a", "--layout-rule", "a", "id:home", "a.html"]) is .Some(c) {
@@ -897,7 +906,7 @@ test "exact layout rules attach by target and reject malformed or duplicate decl
 }
 
 test "evidence refresh preserves incremental mode and excludes unrelated outputs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--refresh-evidence"])
         if parse_compiler_args(["--refresh-evidence"]) is .Some(c) {
             assert c.command == "build" && !c.incremental
@@ -914,7 +923,7 @@ test "evidence refresh preserves incremental mode and excludes unrelated outputs
 }
 
 test "target profiles bind by name after sorting and default to HTML" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--target-profile=default=xhtml"])
         for verb in ["build", "validate"] {
             if parse_compiler_args([verb.clone(), "--target-profile", "b=xhtml", "--target", "b=book", "--target", "a=site"]) is .Some(c) {
@@ -928,7 +937,7 @@ test "target profiles bind by name after sorting and default to HTML" {
 }
 
 test "pages location flags parse, normalize and classify as one identity" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         if parse_compiler_args(["build", "--pages-base-url", "https://owner.github.io/boris/", "--pages-origin", "https://owner.github.io/", "--pages-base-path", "/boris/"]) is .Some(c) {
             assert c.pages_base_url == "https://owner.github.io/boris"
             assert c.pages_origin == "https://owner.github.io"
@@ -952,7 +961,7 @@ test "pages location flags parse, normalize and classify as one identity" {
 }
 
 test "target profile html4-strict binds per target" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         if parse_compiler_args(["build", "--target-profile", "default=html4-strict"]) is .Some(c) {
             assert c.html4 && !c.xhtml
         } else { assert false }
@@ -960,5 +969,92 @@ test "target profile html4-strict binds per target" {
             assert !c.html4 && !c.targets[0].html4
             assert target_config(c, c.targets[1]).html4
         } else { assert false }
+    }
+}
+
+test "page workers overlap with isolated render results and preserve source order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("boris-workers")?
+        defer tmp.close()?
+        let content = std.path.join(tmp.path(), "content")
+        let layout = std.path.join(tmp.path(), "layout.html")
+        std.sys.Fs.make_dir_all(content)?
+        std.sys.write_text(layout, "{{content}}")?
+        std.sys.write_text(std.path.join(content, "b.md"), "# Beta\n\nSecond.\n")?
+        std.sys.write_text(std.path.join(content, "a.md"), "# Alpha\n\nFirst.\n")?
+        let config = match parse_compiler_args(["build", "--input", content.clone(), "--html-dir", std.path.join(tmp.path(), "out"), "--html-layout", layout.clone(), "--jobs", "2", "--quiet"]) {
+            .Some(value) => value,
+            .None => { assert false; return },
+        }
+        let compiled = boris.core.compile(discover_inputs(content)?.inputs)
+        let stats = BuildStats {}
+        let preflight = match preflight_html(config, compiled, mut stats)? {
+            .Ok(value) => value,
+            .Err(_) => { assert false; return },
+        }
+        let cache = RenderCache {}
+        let arrivals = std.sync.Atomic.new<u64>(0)
+        let both = std.sync.WaitFlag.new()
+        let results: Vec<(u64, bool, PageRenderResult)> = std.tasks.for_n_bounded<(u64, bool, PageRenderResult)>(2, 2, |i: u64| -> (u64, bool, PageRenderResult) {
+            let tid = std.perf.thread_id()
+            if arrivals.fetch_add(1, std.sync.Ordering.AcqRel) == 1 { both.notify_all() }
+            let overlapped = both.wait_timeout(5_000_000_000)
+            (tid, overlapped, render_page_result(config, preflight, cache, i))
+        })
+        assert results[0].1 && results[1].1
+        assert results[0].0 != results[1].0
+        assert preflight.pages[preflight.rewritten[0].page].id == "a"
+        assert preflight.pages[preflight.rewritten[1].page].id == "b"
+        if results[0].2 is .Rendered(html) { assert html.contains("Alpha") } else { assert false }
+        if results[1].2 is .Rendered(html) { assert html.contains("Beta") } else { assert false }
+        let reused = RenderCache {}
+        reused.verified.insert("a", "verified-cache")
+        if render_page_result(config, preflight, reused, 0) is .Cached(html) { assert html == "verified-cache" } else { assert false }
+        reused.dirty.insert("a")
+        if render_page_result(config, preflight, reused, 0) is .Rendered(html) { assert html.contains("Alpha") } else { assert false }
+        assert std.sync.Atomic.into_inner(move arrivals) == 2
+        std.sync.WaitFlag.close(move both)
+        let out = std.path.join(tmp.path(), "out")
+        assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--jobs", "2", "--quiet"]) == 0
+        let before = std.sys.Fs.read(std.path.join(out, "a.html"))?
+        std.sys.write_text(std.path.join(content, "b.md"), "# Beta\n\n<div>raw</div>\n")?
+        std.sys.write_text(std.path.join(content, "c.md"), "# Gamma\n\n<div>raw</div>\n")?
+        std.sys.write_text(std.path.join(content, "d.md"), "# Delta\n\n<div>raw</div>\n")?
+        std.sys.write_text(std.path.join(content, "e.md"), "# Epsilon\n\n<div>raw</div>\n")?
+        let failing_config = config.clone()
+        failing_config.xhtml = true
+        failing_config.jobs = 4
+        let failed_compiled = boris.core.compile(discover_inputs(content)?.inputs)
+        let failed_stats = BuildStats {}
+        let failed_preflight = match preflight_html(failing_config, failed_compiled, mut failed_stats)? {
+            .Ok(value) => value,
+            .Err(_) => { assert false; return },
+        }
+        assert render_preflight_html(failing_config, failed_preflight, RenderCache {}, mut failed_stats)? is .Err(_)
+        assert failed_stats.diagnostics.len() > 0
+        assert failed_stats.diagnostics[0].path == "b.md"
+        let serial_config = failing_config.clone()
+        serial_config.jobs = 1
+        let err1 = provide { std.sys.Stdio.Capture } {
+            let local_stats = BuildStats {}
+            assert run_build_target(serial_config, mut local_stats)? == 1
+            std.sys.Stdio.Capture.stderr_bytes()
+        }
+        let err2 = provide { std.sys.Stdio.Capture } {
+            let local_stats = BuildStats {}
+            assert run_build_target(failing_config, mut local_stats)? == 1
+            std.sys.Stdio.Capture.stderr_bytes()
+        }
+        let first = std.text.from_utf8(err1)?
+        let expected = first.clone()
+        for index in 2..4 {
+            if render_page_result(failing_config, failed_preflight, RenderCache {}, index) is .Diagnostics(ds) {
+                expected = "${expected}${diagnostics_text(ds)}"
+            } else { assert false }
+        }
+        assert std.text.from_utf8(err2)? == expected
+        assert !expected.contains("e.md")
+        assert std.sys.Fs.read(std.path.join(out, "a.html"))? == before
+        assert !std.sys.Fs.exists("${out}.boris-stage")?
     }
 }

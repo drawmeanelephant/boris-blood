@@ -21,7 +21,7 @@ fn collect_dist_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
 }
 
 test "byte-identical dist inventory: minimal fixture emits exactly expected files and rejects extras" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-output-tree-full")?
         defer tmp.close()?
         let root: str = tmp.path()

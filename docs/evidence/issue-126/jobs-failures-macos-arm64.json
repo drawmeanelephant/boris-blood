@@ -1,0 +1,2509 @@
+{
+  "platform": "macOS-27.4-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "trials": 30,
+  "executables": {
+    "oracle": {
+      "version_base64": "Ym9yaXMvMjAyNi4xMi4zCg==",
+      "sha256": "afa727caa543d845b616271c5784234f53b6f0d7b15adfb36359be7aa0ea8d4d"
+    },
+    "candidate": {
+      "version_base64": "Ym9yaXMvMjAyNi4xMi4zCg==",
+      "sha256": "258e252c371716a31dc735c9cd1c5a5d8fd435c7d0bdb154d20a70d2862f1c89"
+    }
+  },
+  "scenarios": [
+    {
+      "implementation": "oracle",
+      "jobs": 1,
+      "incremental": false,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICB3cm90ZSBkaXN0L2EuaHRtbAplcnJvcjogRVhIVE1MOiBiLm1kOiB4aHRtbCBwYWdlICdiLmh0bWwnOiB2ZXJiYXRpbSByYXcgSFRNTCBpbiBwYWdlIGNvbnRlbnQgaXMgbm90IFhNTC13ZWxsLWZvcm1lZCBbUmVtb3ZlIHRoZSByYXcgSFRNTCBmcm9tIHRoZSBwYWdlLCBvciBwdWJsaXNoIHRoaXMgdGFyZ2V0IHVuZGVyIHRoZSBodG1sIG91dHB1dCBwcm9maWxlXQo=",
+          "stderr_text": "  wrote dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 4,
+      "incremental": false,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 6,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 6,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 2,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 3,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 3,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 10,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 1,
+      "incremental": false,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 4,
+      "incremental": false,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 2,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 7,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 10,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 4,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 4,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 3,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 1,
+      "incremental": true,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICBjYWNoZWQgZGlzdC9hLmh0bWwKZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "  cached dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 4,
+      "incremental": true,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 13,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 6,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 4,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 2,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 4,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 1,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 1,
+      "incremental": true,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "oracle",
+      "jobs": 4,
+      "incremental": true,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 12,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 13,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 2,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 1,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 1,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        },
+        {
+          "count": 1,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogZC5tZDogeGh0bWwgcGFnZSAnZC5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYy5tZDogeGh0bWwgcGFnZSAnYy5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0KZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: d.md: xhtml page 'd.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: c.md: xhtml page 'c.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 1,
+      "incremental": false,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICB3cm90ZSBkaXN0L2EuaHRtbAplcnJvcjogRVhIVE1MOiBiLm1kOiB4aHRtbCBwYWdlICdiLmh0bWwnOiB2ZXJiYXRpbSByYXcgSFRNTCBpbiBwYWdlIGNvbnRlbnQgaXMgbm90IFhNTC13ZWxsLWZvcm1lZCBbUmVtb3ZlIHRoZSByYXcgSFRNTCBmcm9tIHRoZSBwYWdlLCBvciBwdWJsaXNoIHRoaXMgdGFyZ2V0IHVuZGVyIHRoZSBodG1sIG91dHB1dCBwcm9maWxlXQo=",
+          "stderr_text": "  wrote dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 4,
+      "incremental": false,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICB3cm90ZSBkaXN0L2EuaHRtbAplcnJvcjogRVhIVE1MOiBiLm1kOiB4aHRtbCBwYWdlICdiLmh0bWwnOiB2ZXJiYXRpbSByYXcgSFRNTCBpbiBwYWdlIGNvbnRlbnQgaXMgbm90IFhNTC13ZWxsLWZvcm1lZCBbUmVtb3ZlIHRoZSByYXcgSFRNTCBmcm9tIHRoZSBwYWdlLCBvciBwdWJsaXNoIHRoaXMgdGFyZ2V0IHVuZGVyIHRoZSBodG1sIG91dHB1dCBwcm9maWxlXQo=",
+          "stderr_text": "  wrote dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 1,
+      "incremental": false,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 4,
+      "incremental": false,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 1,
+      "incremental": true,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICBjYWNoZWQgZGlzdC9hLmh0bWwKZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "  cached dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 4,
+      "incremental": true,
+      "quiet": false,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ICBjYWNoZWQgZGlzdC9hLmh0bWwKZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "  cached dist/a.html\nerror: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 1,
+      "incremental": true,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    },
+    {
+      "implementation": "candidate",
+      "jobs": 4,
+      "incremental": true,
+      "quiet": true,
+      "output_unchanged": true,
+      "prior_output": [
+        {
+          "path": "dist",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/doctor-analysis/default.bin",
+          "type": "file",
+          "size": 813,
+          "sha256": "2abbba1894902bcb32eafd0b57ec44d064f5b9596907bb19c8597564d1e7da7f"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/.boris-cache/evidence-state/default.json",
+          "type": "file",
+          "size": 750,
+          "sha256": "958af983fdfe4abd53b6798055184863a77e3f1c1fe5fcaada7e0b415c2297b9"
+        },
+        {
+          "path": "dist/.boris-cache/heading-harvest.json",
+          "type": "file",
+          "size": 63,
+          "sha256": "4fe19fb8b9e69050d0f4241a77743e311144e06dd96fb8b19e863febaba0db11"
+        },
+        {
+          "path": "dist/.boris-cache/manifest.json",
+          "type": "file",
+          "size": 2125,
+          "sha256": "24649cc75684346f7fab4bf46d0d54c13a056287b9213f095f6ee6f7f73b2f02"
+        },
+        {
+          "path": "dist/_boris",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/proof/artifacts.json",
+          "type": "file",
+          "size": 2662,
+          "sha256": "d5c7d26d989cee8a37ac0a742c2f5da44c935344685b2806083e6926f91b84e6"
+        },
+        {
+          "path": "dist/_boris/proof/checks.json",
+          "type": "file",
+          "size": 2241,
+          "sha256": "275d6f7391666c222816f1bbf891f9e1fa3ef55028ef99fcf85903d765a7ef5a"
+        },
+        {
+          "path": "dist/_boris/proof/claims.json",
+          "type": "file",
+          "size": 6508,
+          "sha256": "37be11e7dc5ff13e4d2f2e101611bed6edf4e626acaa90534adc5e2840d5a48e"
+        },
+        {
+          "path": "dist/_boris/proof/index.html",
+          "type": "file",
+          "size": 24210,
+          "sha256": "ef940af7893426dcf54208b5e32c897c5c410ce1ec027619a6a5e9ceb0f0d21b"
+        },
+        {
+          "path": "dist/_boris/proof/proof-pack.json",
+          "type": "file",
+          "size": 19739,
+          "sha256": "9e0306001600455f6f014adcb5fefd42866cf5c93b08b3f42ab41c171871d34f"
+        },
+        {
+          "path": "dist/_boris/proof/touches.json",
+          "type": "file",
+          "size": 13274,
+          "sha256": "838fe32510aafde9dfc604e74086c200d11c6272ea4693d5f675095d87d211ae"
+        },
+        {
+          "path": "dist/_boris/search",
+          "type": "dir",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "dist/_boris/search/search-index.json",
+          "type": "file",
+          "size": 1104,
+          "sha256": "cd1afd1434f874eeab00ac75cd4302758ef76bd9a18b079fa438325e8481649e"
+        },
+        {
+          "path": "dist/a.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "5b37fd3f02ccc4de1e64778af8e2c72c49eb083c45f93f8c0bec8f35f262ea70"
+        },
+        {
+          "path": "dist/b.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "eec4a9db0694ab0ccd8ec5321a62d2dffffc102a4567e682388f7f059a009598"
+        },
+        {
+          "path": "dist/c.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "6005696fdd4b04866cfb71a44d5d1797189c24a7dc6fc33c88c1491a9619b93c"
+        },
+        {
+          "path": "dist/d.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "e89c251f63398637c85a4956551b1d888d67bacd437fc2b374d95861f27a5a4c"
+        },
+        {
+          "path": "dist/e.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "06d497ca6be04ba8d6568bd494ed865b5802dcb004888da84f13acb99307117b"
+        },
+        {
+          "path": "dist/f.html",
+          "type": "file",
+          "size": 32,
+          "sha256": "7d7567aa8b9109798517351de0a267495cee4c1468c1443106586c6a83803e81"
+        },
+        {
+          "path": "dist/sentinel.bin",
+          "type": "file",
+          "size": 11,
+          "sha256": "381edcb828ba08e6c2a210a71fcd725d977611c45d4ee08956d7d004c2e82cbe"
+        }
+      ],
+      "observations": [
+        {
+          "count": 30,
+          "exit": 1,
+          "stdout_base64": "",
+          "stderr_base64": "ZXJyb3I6IEVYSFRNTDogYi5tZDogeGh0bWwgcGFnZSAnYi5odG1sJzogdmVyYmF0aW0gcmF3IEhUTUwgaW4gcGFnZSBjb250ZW50IGlzIG5vdCBYTUwtd2VsbC1mb3JtZWQgW1JlbW92ZSB0aGUgcmF3IEhUTUwgZnJvbSB0aGUgcGFnZSwgb3IgcHVibGlzaCB0aGlzIHRhcmdldCB1bmRlciB0aGUgaHRtbCBvdXRwdXQgcHJvZmlsZV0K",
+          "stderr_text": "error: EXHTML: b.md: xhtml page 'b.html': verbatim raw HTML in page content is not XML-well-formed [Remove the raw HTML from the page, or publish this target under the html output profile]\n"
+        }
+      ]
+    }
+  ]
+}

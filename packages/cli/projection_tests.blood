@@ -1,7 +1,7 @@
 namespace boris
 
 test "default build: no spurious projection artifacts (sitemap/rss/llms/rag/context)" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-projections-default")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -37,7 +37,7 @@ test "default build: no spurious projection artifacts (sitemap/rss/llms/rag/cont
 }
 
 test "disabled search (--no-search) creates no search artifact" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-projections-no-search")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -62,7 +62,7 @@ test "disabled search (--no-search) creates no search artifact" {
 }
 
 test "search index deterministic ordering by path" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-projections-order")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -81,7 +81,7 @@ test "search index deterministic ordering by path" {
 }
 
 test "IR graph output present regardless of search toggle (separate projection)" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-projections-ir")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -103,7 +103,7 @@ test "CLI projection URLs encode route segments and preserve base escapes" {
 }
 
 test "CLI publication paths reject reserved namespaces and directory feeds" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert !valid_sitemap_path("_BORIS/Search/map.xml")
         assert !valid_sitemap_path(".boris-cache/map.xml")
         assert !valid_sitemap_path("a/../map.xml")

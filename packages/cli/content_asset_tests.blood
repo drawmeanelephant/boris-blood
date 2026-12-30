@@ -12,7 +12,7 @@ test "SVG policy names the first active construct and ignores inert text" {
 }
 
 test "only a page's own sibling asset tree is published, under the page id" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-content-assets")?
         defer tmp.close()?
         let root: str = tmp.path()

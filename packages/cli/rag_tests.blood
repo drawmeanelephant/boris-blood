@@ -10,7 +10,7 @@ test "RAG refuses ambiguous document boundaries and quotes hostile catalog field
 }
 
 test "RAG publishes working and complete trees and preserves previous output on failure" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-rag")?
         defer tmp.close()?
         let out = std.path.join(tmp.path(), "rag")

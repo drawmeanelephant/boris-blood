@@ -23,7 +23,7 @@ fn static_html_args(content: str, out: str, layout: str, static_dir: str) -> Vec
 }
 
 test "real CLI publishes exactly the two oracle HTML golden pages" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-golden")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -42,7 +42,7 @@ test "real CLI publishes exactly the two oracle HTML golden pages" {
 }
 
 test "HTML content and layout failures publish nothing and allow retry" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-retry")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -73,7 +73,7 @@ test "HTML content and layout failures publish nothing and allow retry" {
 }
 
 test "HTML layout I/O and UTF-8 failures preserve the output boundary" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-layout-io")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -91,7 +91,7 @@ test "HTML layout I/O and UTF-8 failures preserve the output boundary" {
 }
 
 test "real CLI expands include bodies before HTML rendering" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-include")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -109,7 +109,7 @@ test "real CLI expands include bodies before HTML rendering" {
 }
 
 test "real CLI expansion budget failure publishes nothing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-include-budget")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -129,7 +129,7 @@ test "real CLI expansion budget failure publishes nothing" {
 }
 
 test "real CLI resolves wiki links against included headings" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-wiki")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -153,7 +153,7 @@ test "real CLI resolves wiki links against included headings" {
 }
 
 test "real CLI missing wiki heading publishes nothing and allows retry" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-wiki-missing")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -176,7 +176,7 @@ test "real CLI missing wiki heading publishes nothing and allows retry" {
 }
 
 test "validate accepts HTML target options without touching existing output" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-output")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -206,7 +206,7 @@ test "validate accepts HTML target options without touching existing output" {
 }
 
 test "validate checks wiki fragments after layout without rendering unrelated Markdown" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-wiki")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -235,7 +235,7 @@ test "validate checks wiki fragments after layout without rendering unrelated Ma
 }
 
 test "build and validate report source failures before layout loading" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-preflight-order")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -260,7 +260,7 @@ test "build and validate report source failures before layout loading" {
 }
 
 test "validate creates nothing and leaves existing output intact on success and failure" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-validate-intact")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -304,7 +304,7 @@ test "validate creates nothing and leaves existing output intact on success and 
 
 
 test "build stages complete tree: layout nav breadcrumb children, theme assets, content-local assets, no extras" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-complete-tree")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -350,7 +350,7 @@ test "build stages complete tree: layout nav breadcrumb children, theme assets, 
 }
 
 test "static files cannot shadow theme assets" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-static-collision")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -371,7 +371,7 @@ test "static files cannot shadow theme assets" {
 }
 
 test "static passthrough copies verbatim, nests, skips hidden, and preserves old files" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-html-static")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -407,7 +407,7 @@ test "static passthrough copies verbatim, nests, skips hidden, and preserves old
 }
 
 test "incremental builds match clean builds for include edit, rename, and asset removal" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-incremental-deps")?
         defer tmp.close()?
         let root: str = tmp.path()

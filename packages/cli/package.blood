@@ -6,6 +6,6 @@ Package {
         Dep { name: "boris.core" }
         Dep { name: "md", source: .Blood, caps: [] }
     ]
-    caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net]
-    test_caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Scheduler]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Scheduler]
 }

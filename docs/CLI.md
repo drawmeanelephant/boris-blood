@@ -2,19 +2,11 @@
 
 The [reviewed matrix](cli-matrix.md) records the reviewed comparisons on
 macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
-A match includes identical refusals. The `-j` probe checks argument parsing and output. Blood stores jobs but does not schedule parallel work. Serial-versus-parallel
-execution remains a release blocker. This inventory cannot authorize cutover.
-
-The pinned Zig CLI specifies a bounded 1–64 worker count for HTML rendering.
-Blood's `render_preflight_html` runs its page loop serially and interleaves
-rendering with cache decisions, ordered progress messages, diagnostics and
-filesystem-backed reuse checks. Blood 0.0.25 provides native task pools, but
-their parallel callbacks require shareable services and portable results.
-Matching the worker bound and preserving first-failure diagnostics, progress
-order, cache accounting and staged-publication guarantees requires extracting
-and validating an isolated per-page render operation and an ordered coordinator.
-The existing jobs test compares outputs of two serial paths; its diagnostic
-helper does not exercise either job setting. It does not prove parallelism.
+A match includes identical refusals. HTML page rendering uses bounded Blood
+workers, with results, diagnostics and publication handled in source order by
+the coordinator. The jobs tests exercise worker overlap, cache reuse, ordered
+failures and output preservation. The CLI inventory alone cannot authorize
+cutover.
 
 ## Reproduce
 
@@ -182,8 +174,38 @@ mismatch as a failure; explicitly skipping it does not make it a match.
 
 ## Release blockers in priority order
 
-1. **Implement parallel scheduling.** `--jobs` currently parses but does not
-   control page rendering as described above.
+1. **Resolve concurrent failure compatibility.** Blood reports errors in source
+   order from the first failing bounded batch and does not claim a later batch. The pinned Zig renderer can print multiple page errors
+   in worker completion order, so exact diagnostics are not guaranteed when
+   multiple pages fail concurrently. `tests/jobs_parity.py` covers matching
+   clean, warm and single-failure builds and Blood's deterministic failure rule.
+
+   A 30-run probe on macOS arm64 used three invalid XHTML pages with `-j 1`
+   and `-j 4`, with and without incremental mode and quiet mode. For every
+   `-j 4` combination, pinned Zig produced six distinct byte-level stream
+   variants; its `-j 1` runs and both Blood settings produced one variant per
+   combination. Every failed run left the full prior tree, including cache
+   files and a binary sentinel, byte-identical. The [raw observations](evidence/issue-126/jobs-failures-macos-arm64.json)
+   include complete stdout and stderr as base64, readable stderr, exit codes,
+   frequencies and a digest inventory. The oracle source revision is
+   `b19bccc3b3acb8be20692d6c7c32750affc982be`; the candidate was commit
+   `e97a85aee1cbf89863f1b6735585a7df793e9570`.
+
+   Run `python3 -B tests/jobs_failure_probe.py --oracle ZIG_BIN --candidate
+   BLOOD_BIN --out jobs-failures.json` to repeat this experiment. Both macOS
+   and Ubuntu parity jobs run it and retain the JSON in their parity artifacts.
+   The [Ubuntu x86_64 observations](evidence/issue-126/jobs-failures-ubuntu-x86_64.json)
+   from CI run 52654766994 captured three nonquiet and two quiet `-j 4` stream
+   variants in the clean case, and one each in the warm case. All contained
+   diagnostics for b.md, c.md and d.md, in varying order; the Blood stream
+   at that earlier candidate revision contained only b.md. All prior output trees were preserved. Zig's
+   worker code checks its shared error before claiming work, but already-running
+   workers can each emit a diagnostic before recording that error. Reproducing
+   one timing-dependent byte sequence cannot guarantee parity on the next run.
+   Blood now drains each claimed batch and reports all its failures in source
+   order, then stops before claiming more pages. This bounded policy avoids
+   reporting unclaimed pages but cannot reproduce every timing-dependent Zig
+   choice of which pages were in flight.
 2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.

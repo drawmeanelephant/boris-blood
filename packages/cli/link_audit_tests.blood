@@ -38,7 +38,7 @@ test "allow-markdown-links exempts only missing resolved Markdown routes" {
 }
 
 test "explicit Markdown link allowance is repeatable and reaches each target" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--allow-markdown-links"])
         if parse_compiler_args(["build", "--target", "a=one", "--target", "b=two", "--allow-markdown-links", "--allow-markdown-links"]) is .Some(config) {
             assert config.targets.len() == 2
