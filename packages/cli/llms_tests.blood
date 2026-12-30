@@ -23,7 +23,7 @@ test "llms orders subtrees by id and escapes titles and source punctuation" {
 }
 
 test "llms defaults and file selectors exclude other export modes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compiler_requested(["--llms"])
         if parse_compiler_args(["--llms"]) is .Some(c) {
             assert c.command == "llms" && c.out_dir == "llms.txt"

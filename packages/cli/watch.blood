@@ -122,7 +122,7 @@ fn watch_mode(config: CliConfig) -> str {
     if config.command == "validate" { "validate" } else { "html" }
 }
 
-fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchState) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchState) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let initial = changed.is_none()
     let phase = if initial { "initial" } else { "rebuild" }
     let mode = watch_mode(config)
@@ -205,7 +205,7 @@ fn watch_cycle(config: CliConfig, changed: Option<Vec<str>>, mut state: WatchSta
     code
 }
 
-fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net } fails { std.sys.IoError } {
+fn run_watch(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
     if !config.static_dir.is_empty() {
         let static_file: bool = try { std.sys.Fs.lstat(config.static_dir)?.kind is .File } catch { std.sys.IoError { .. } => false }
         if static_file {

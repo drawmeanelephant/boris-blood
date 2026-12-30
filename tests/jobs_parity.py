@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Compare serial and bounded page workers with a pinned Boris oracle."""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--oracle', required=True)
+    parser.add_argument('--candidate', required=True)
+    args = parser.parse_args()
+    binaries = [str(Path(x).resolve()) for x in (args.oracle, args.candidate)]
+    with tempfile.TemporaryDirectory(prefix='boris-jobs-') as temp:
+        root = Path(temp)
+        (root / 'content').mkdir()
+        (root / 'layout.html').write_text('{{content}}')
+        for name in 'abcd':
+            (root / 'content' / f'{name}.md').write_text(f'# {name.upper()}\n\nBody {name}.\n')
+
+        def run(binary, jobs, incremental=False, xhtml=False):
+            command = [binary, 'build', '--input', 'content', '--html-dir', 'dist',
+                       '--html-layout', 'layout.html', '--jobs', str(jobs), '--quiet']
+            if incremental:
+                command.append('--incremental')
+            if xhtml:
+                command += ['--target-profile', 'default=xhtml']
+            result = subprocess.run(command, cwd=root, capture_output=True, check=False)
+            dist = root / 'dist'
+            tree = {str(p.relative_to(dist)): p.read_bytes()
+                    for p in dist.rglob('*') if p.is_file()} if dist.exists() else {}
+            return result.returncode, result.stdout, result.stderr, tree
+
+        snapshots = {}
+        for binary in binaries:
+            for jobs in (1, 4):
+                shutil.rmtree(root / 'dist', ignore_errors=True)
+                snapshots[binary, jobs, 'clean'] = run(binary, jobs)
+                shutil.rmtree(root / 'dist', ignore_errors=True)
+                assert run(binary, jobs, incremental=True)[0] == 0
+                snapshots[binary, jobs, 'warm'] = run(binary, jobs, incremental=True)
+        for stage in ('clean', 'warm'):
+            for binary in binaries:
+                assert snapshots[binary, 1, stage] == snapshots[binary, 4, stage], (binary, stage)
+            assert snapshots[binaries[0], 4, stage] == snapshots[binaries[1], 4, stage], stage
+
+        (root / 'content' / 'b.md').write_text('# Bad\n\n<div>raw</div>\n')
+        errors = {}
+        for binary in binaries:
+            for jobs in (1, 4):
+                shutil.rmtree(root / 'dist', ignore_errors=True)
+                (root / 'dist').mkdir()
+                (root / 'dist' / 'sentinel').write_bytes(b'prior')
+                errors[binary, jobs] = run(binary, jobs, xhtml=True)
+                assert errors[binary, jobs][0] == 1
+                assert errors[binary, jobs][3] == {'sentinel': b'prior'}
+        for binary in binaries:
+            assert errors[binary, 1] == errors[binary, 4], binary
+        assert errors[binaries[0], 4] == errors[binaries[1], 4]
+        # Multiple Zig workers can report multiple errors in completion order.
+        # Blood deliberately reports the first source-order failure consistently.
+        (root / 'content' / 'c.md').write_text('# Also bad\n\n<div>raw</div>\n')
+        observed = []
+        for _ in range(5):
+            result = run(binaries[1], 4, xhtml=True)
+            assert result[0] == 1 and result[3] == {'sentinel': b'prior'}
+            observed.append(result[2])
+        assert all(err == observed[0] for err in observed)
+        assert b'b.md' in observed[0] and b'c.md' not in observed[0]
+        print('jobs parity: clean, warm, single render failure and publication passed')
+
+
+if __name__ == '__main__':
+    main()

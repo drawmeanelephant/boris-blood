@@ -1,7 +1,7 @@
 namespace boris
 
 test "init writes each starter asset exactly" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init")?
         defer tmp.close()?
         for kind in ["docs", "garden", "cookbook", "blog", "textile", "photo-gallery"] {
@@ -24,7 +24,7 @@ test "init writes each starter asset exactly" {
 }
 
 test "init preserves occupied target and existing lock" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-refuse")?
         defer tmp.close()?
         let dir = tmp.path()
@@ -50,7 +50,7 @@ test "gallery image bytes retain the PNG signature" {
 }
 
 test "failed probe removes the starter and claim" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-probe-failure")?
         defer tmp.close()?
         let dir = std.path.join(tmp.path(), "site")
@@ -60,7 +60,7 @@ test "failed probe removes the starter and claim" {
 }
 
 test "init rejects duplicate quiet flags" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-dup-quiet")?
         defer tmp.close()?
         assert run_init(["init", tmp.path(), "--quiet", "--quiet"])? == 2
@@ -69,7 +69,7 @@ test "init rejects duplicate quiet flags" {
 }
 
 test "init rejects unusable targets with oracle wording" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-target-errors")?
         defer tmp.close()?
         assert run_init(["init", "", "--quiet"])? == 2
@@ -81,7 +81,7 @@ test "init rejects unusable targets with oracle wording" {
 }
 
 test "empty directory removal is non-recursive" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-empty-dir")?
         defer tmp.close()?
         let child = std.path.join(tmp.path(), "empty")
@@ -92,7 +92,7 @@ test "empty directory removal is non-recursive" {
 }
 
 test "init rejects a symlinked target without touching its destination" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-symlink")?
         defer tmp.close()?
         let other: str = std.path.join(tmp.path(), "other")
@@ -105,7 +105,7 @@ test "init rejects a symlinked target without touching its destination" {
 }
 
 test "init rejects empty type and overlong target components" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-init-target-shape")?
         defer tmp.close()?
         assert run_init(["init", "--type=", "--quiet"])? == 2
@@ -118,7 +118,7 @@ test "init rejects empty type and overlong target components" {
 }
 
 test "init info flags short-circuit to the oracle output" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert run_init(["init", "--version"])? == 0
         assert run_init(["init", "-V"])? == 0
         assert run_init(["init", "--build-info"])? == 0
@@ -126,7 +126,7 @@ test "init info flags short-circuit to the oracle output" {
 }
 
 test "init treats a leading-dot-dot target as outside the probe" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let cwd: str = std.sys.Fs.resolve(".")?
         let dir: str = std.path.join(cwd, "..site")
         assert !std.sys.Fs.exists(dir)?

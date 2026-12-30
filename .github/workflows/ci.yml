@@ -228,6 +228,8 @@ jobs:
         run: python3 tests/watch_integration.py "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris"
       - name: Compare incremental JSON and Doctor caches after cold, warm and edited builds
         run: python3 tests/incremental_cache.py "$RUNNER_TEMP/boris-blood" oracle-src
+      - name: Parallel page workers against the pinned oracle
+        run: python3 -B tests/jobs_parity.py --oracle "$GITHUB_WORKSPACE/oracle-src/zig-out/bin/boris" --candidate "$RUNNER_TEMP/boris-blood"
       - name: Context and RAG export parity
         shell: bash
         run: |

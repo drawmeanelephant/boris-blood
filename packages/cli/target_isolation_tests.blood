@@ -2,7 +2,7 @@
 namespace boris
 
 test "target isolation: directory at page output is preserved" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-page-dir")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -17,7 +17,7 @@ test "target isolation: directory at page output is preserved" {
 }
 
 test "target isolation: nested output file is preserved on failure" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-nested-file")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -33,7 +33,7 @@ test "target isolation: nested output file is preserved on failure" {
 }
 
 test "target isolation: nested output symlink is preserved on failure" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-nested-link")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -54,7 +54,7 @@ test "target isolation: nested output symlink is preserved on failure" {
 }
 
 test "validate checks multiple targets without publishing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-multi-validate")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -73,7 +73,7 @@ test "validate checks multiple targets without publishing" {
 }
 
 test "target isolation: file output is preserved" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-file")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -86,7 +86,7 @@ test "target isolation: file output is preserved" {
 }
 
 test "target isolation: symlink output does not modify its destination" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("boris-iso-symlink")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -150,7 +150,7 @@ fn iso_files_sorted(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.
 }
 
 test "target isolation: overlapping destinations exit 2 and preserve prior tree" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-overlap")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -187,7 +187,7 @@ test "target isolation: overlapping destinations exit 2 and preserve prior tree"
 }
 
 test "target isolation: successive builds to same dest are idempotent and atomic" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-idempotent")?
         defer tmp.close()?
         let root: str = tmp.path()
@@ -217,7 +217,7 @@ test "target isolation: successive builds to same dest are idempotent and atomic
 }
 
 test "target isolation: failed second target does not corrupt first previously committed tree" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-iso-failed-target")?
         defer tmp.close()?
         let root: str = tmp.path()
