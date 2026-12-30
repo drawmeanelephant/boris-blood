@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import benchmark_build
 import benchmark_fixture
+import benchmark_gate
 import benchmark_pinned_fixture
 import benchmark_release
 
@@ -131,6 +132,7 @@ class ProvenanceTests(unittest.TestCase):
             root = Path(tmp)
             first = benchmark_fixture.generate(root / 'a', root / 'ae')
             second = benchmark_fixture.generate(root / 'b', root / 'be')
+            self.assertEqual(benchmark_release.digest(root / 'ae/fixture.json'), benchmark_gate.TRUSTED_FIXTURE_PINS['generated'])
             self.assertEqual(first, second)
             self.assertEqual(hashlib.sha256((root / 'ae/fixture.json').read_bytes()).hexdigest(),
                 'c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32')

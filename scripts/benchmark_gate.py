@@ -9,6 +9,12 @@ from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
 from benchmark_release import digest, manifest, trees_equal, validate_fixture_pin, verify_proof_inventory
 
+TRUSTED_FIXTURE_PINS = {
+    'pinned': '90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194',
+    'generated': 'c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32',
+}
+PINNED_ORACLE = 'b19bccc3b3acb8be20692d6c7c32750affc982be'
+
 
 def read_json(path):
     return json.loads(path.read_text())
@@ -117,6 +123,57 @@ def validate_platform(metadata, expected):
         raise ValueError('archive platform does not match requested platform')
 
 
+def validate_suite(archives, candidate_sha, platform_name):
+    """Check both approved fixture archives; this does not qualify a release."""
+    if set(archives) != set(TRUSTED_FIXTURE_PINS) or any(archives[k] is None for k in TRUSTED_FIXTURE_PINS):
+        raise ValueError('both approved fixture archives are required')
+    paths = {k: Path(v).resolve(strict=True) for k, v in archives.items()}
+    if len(set(paths.values())) != 2:
+        raise ValueError('fixture archives must be distinct')
+    records = {}
+    for role, path in paths.items():
+        metadata = read_json(path / 'metadata.json')
+        if metadata['candidate_sha'] != candidate_sha or metadata['oracle_revision'] != PINNED_ORACLE:
+            raise ValueError('candidate or oracle revision mismatch')
+        if metadata.get('fixture_pin_sha256') != TRUSTED_FIXTURE_PINS[role] or digest(path / 'fixture-pin.json') != TRUSTED_FIXTURE_PINS[role]:
+            raise ValueError('untrusted or swapped fixture pin')
+        validate_platform(metadata, platform_name)
+        validate_archive(path, metadata)
+        for scenario in ('cold', 'leaf', 'shared'):
+            expected_input = dict(metadata['fixture_manifest'])
+            if scenario != 'cold':
+                entry = metadata['edits'][scenario]
+                edited = (path / 'edit-bytes' / scenario).read_bytes()
+                expected_input[entry['path']] = {'bytes': len(edited), 'sha256': entry['sha256']}
+            verdict_data = read_json(path / scenario / 'verdict.json')
+            for number in range(1, len(verdict_data['sets']) + 1):
+                set_dir = path / scenario / f'set-{number:02d}'
+                for pair in ('warmup', *(f'pair-{i:02d}' for i in range(1, 11))):
+                    for engine in ('zig', 'blood'):
+                        if read_json(set_dir / pair / engine / 'input-manifest.json') != expected_input:
+                            raise ValueError('scenario input does not match its approved edit')
+        records[role] = metadata
+    first, second = records['pinned'], records['generated']
+    for field in ('candidate_sha', 'oracle_revision', 'blood_toolchain', 'zig_toolchain', 'host_details', 'observed_host', 'platform', 'machine'):
+        if first[field] != second[field]:
+            raise ValueError('fixture archives disagree on ' + field)
+    for engine in ('zig', 'blood'):
+        if first['binaries'][engine]['sha256'] != second['binaries'][engine]['sha256']:
+            raise ValueError('fixture archives use different binaries')
+
+
+def suite_verdict(archives, candidate_sha):
+    result = {'candidate_sha': candidate_sha, 'platforms': {}}
+    for platform_name in ('linux-x86_64', 'macos-arm64'):
+        try:
+            validate_suite(archives.get(platform_name, {}), candidate_sha, platform_name)
+            result['platforms'][platform_name] = {'verdict': 'pending', 'reason': 'qualification evidence not implemented; rehearsal cannot qualify'}
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': 'invalid or incomplete fixture suite'}
+    result['verdict'] = 'fail' if any(p['verdict'] == 'fail' for p in result['platforms'].values()) else 'pending'
+    return result
+
+
 def verdict(archives, candidate_sha):
     result = {'candidate_sha': candidate_sha, 'platforms': {}}
     for name in ('linux-x86_64', 'macos-arm64'):
@@ -146,8 +203,18 @@ def main():
     parser.add_argument('--candidate-sha', required=True)
     parser.add_argument('--linux', type=Path)
     parser.add_argument('--macos', type=Path)
+    for platform_name in ('linux', 'macos'):
+        for fixture in ('pinned', 'generated'):
+            parser.add_argument('--' + platform_name + '-' + fixture, type=Path)
     args = parser.parse_args()
-    result = verdict({'linux-x86_64': args.linux, 'macos-arm64': args.macos}, args.candidate_sha)
+    suite_args = (args.linux_pinned, args.linux_generated, args.macos_pinned, args.macos_generated)
+    if any(suite_args):
+        if args.linux or args.macos:
+            parser.error('single-archive and suite modes cannot be combined')
+        result = suite_verdict({'linux-x86_64': {'pinned': args.linux_pinned, 'generated': args.linux_generated},
+                                'macos-arm64': {'pinned': args.macos_pinned, 'generated': args.macos_generated}}, args.candidate_sha)
+    else:
+        result = verdict({'linux-x86_64': args.linux, 'macos-arm64': args.macos}, args.candidate_sha)
     print(json.dumps(result, indent=2))
     return 1  # No qualification-capable collection is implemented yet.
 
