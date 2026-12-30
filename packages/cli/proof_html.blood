@@ -286,7 +286,7 @@ fn write_attention(mut b: std.bytes.Bytes, lines: Vec<boris.core.CheckLine>, fin
     for line in lines.view_of() {
         if line.status == "failed" { failed_checks += 1 }
         if line.id == "rendered-search\" && line.status == \"not-applicable" { search_na = true }
-        let (cstatus, _, _) = boris.core.claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line)
         if cstatus == "failed" { failed_claims += 1 }
         if cstatus == "not-verified" { not_verified += 1 }
     }
@@ -343,7 +343,7 @@ fn write_html_summary(mut b: std.bytes.Bytes, records: Vec<boris.core.ArtifactRe
         if line.coverage == "complete" { cov_complete += 1 }
         if line.coverage == "incomplete" { cov_incomplete += 1 }
         if line.coverage == "not-applicable" { cov_na += 1 }
-        let (cstatus, _, _) = boris.core.claim_for(line.clone())
+        let (cstatus, _, _) = boris.core.claim_for(line)
         if cstatus == "verified" { verified += 1 }
         if cstatus == "failed" { claims_failed += 1 }
         if cstatus == "not-verified" { claims_nv += 1 }

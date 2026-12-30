@@ -64,7 +64,7 @@ test "validate checks multiple targets without publishing" {
         let one: str = std.path.join(root, "one")
         let two: str = std.path.join(root, "two")
         let args: Vec<str> = ["validate", "--input", content.clone(), "--html-layout", layout, "--target", "a=${one}", "--target", "b=${two}", "--quiet"]
-        assert run_compiler(args.clone()) == 0
+        assert run_compiler(args) == 0
         assert !std.sys.Fs.exists(one)?
         assert !std.sys.Fs.exists(two)?
         std.sys.write_text(std.path.join(content, "broken.md"), "---\nparent: absent\n---\n# Broken\n")?
@@ -160,8 +160,8 @@ test "target isolation: overlapping destinations exit 2 and preserve prior tree"
         let good_out: str = std.path.join(root, "dist")
         // good build
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", good_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
-        let files_before: Vec<str> = iso_files_sorted(good_out.clone())?
-        let snap_before: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        let files_before: Vec<str> = iso_files_sorted(good_out)?
+        let snap_before: Vec<Vec<u8>> = iso_snapshot_bytes(good_out)?
         // overlapping: html-dir inside content root should be rejected without touching good_out
         let bad_overlap: str = std.path.join(content, "dist")
         let rc: u8 = run_compiler(["build", "--input", content.clone(), "--html-dir", bad_overlap.clone(), "--html-layout", layout.clone(), "--quiet"])
@@ -169,10 +169,10 @@ test "target isolation: overlapping destinations exit 2 and preserve prior tree"
         assert !std.sys.Fs.exists(bad_overlap)?
         assert !std.sys.Fs.exists("${bad_overlap}.boris-stage")?
         // prior committed tree byte-identical
-        let files_after: Vec<str> = iso_files_sorted(good_out.clone())?
+        let files_after: Vec<str> = iso_files_sorted(good_out)?
         assert files_after.len() == files_before.len()
         for i in 0..files_before.len() { assert files_after[i] == files_before[i] }
-        let snap_after: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        let snap_after: Vec<Vec<u8>> = iso_snapshot_bytes(good_out)?
         assert snap_after.len() == snap_before.len()
         for i in 0..snap_before.len() { assert snap_after[i] == snap_before[i] }
         // IR overlapping similarly
@@ -181,7 +181,7 @@ test "target isolation: overlapping destinations exit 2 and preserve prior tree"
         // accept either 2 (our exit) – check preserved
         assert rc2 == 2
         // if rc2==2 then good_out still intact
-        let snap_after2: Vec<Vec<u8>> = iso_snapshot_bytes(good_out.clone())?
+        let snap_after2: Vec<Vec<u8>> = iso_snapshot_bytes(good_out)?
         for i in 0..snap_before.len() { assert snap_after2[i] == snap_before[i] }
     }
 }
@@ -196,13 +196,13 @@ test "target isolation: successive builds to same dest are idempotent and atomic
         let layout: str = std.path.join(root, "layouts/main.html")
         let out: str = std.path.join(root, "dist")
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
-        let files1: Vec<str> = iso_files_sorted(out.clone())?
-        let snap1: Vec<Vec<u8>> = iso_snapshot_bytes(out.clone())?
+        let files1: Vec<str> = iso_files_sorted(out)?
+        let snap1: Vec<Vec<u8>> = iso_snapshot_bytes(out)?
         assert !std.sys.Fs.exists("${out}.boris-stage")?
         // rebuild without changes should be byte-identical
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
-        let files2: Vec<str> = iso_files_sorted(out.clone())?
-        let snap2: Vec<Vec<u8>> = iso_snapshot_bytes(out.clone())?
+        let files2: Vec<str> = iso_files_sorted(out)?
+        let snap2: Vec<Vec<u8>> = iso_snapshot_bytes(out)?
         assert files1.len() == files2.len()
         for i in 0..files1.len() { assert files1[i] == files2[i] }
         for i in 0..snap1.len() { assert snap1[i] == snap2[i] }
@@ -228,8 +228,8 @@ test "target isolation: failed second target does not corrupt first previously c
         let b_out: str = std.path.join(root, "dist_b")
         // Stage A succeeds
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", a_out.clone(), "--html-layout", layout.clone(), "--quiet"]) == 0
-        let snap_a_before: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
-        let files_a_before: Vec<str> = iso_files_sorted(a_out.clone())?
+        let snap_a_before: Vec<Vec<u8>> = iso_snapshot_bytes(a_out)?
+        let files_a_before: Vec<str> = iso_files_sorted(a_out)?
         // Introduce failure (invalid frontmatter parent)
         std.sys.write_text(std.path.join(content, "bad.md"), "---\nparent: missing\n---\n# Bad\n")?
         // Target B fails
@@ -238,8 +238,8 @@ test "target isolation: failed second target does not corrupt first previously c
         assert !std.sys.Fs.exists(b_out)?
         assert !std.sys.Fs.exists("${b_out}.boris-stage")?
         // Previously committed tree A remains byte-identical
-        let snap_a_after: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
-        let files_a_after: Vec<str> = iso_files_sorted(a_out.clone())?
+        let snap_a_after: Vec<Vec<u8>> = iso_snapshot_bytes(a_out)?
+        let files_a_after: Vec<str> = iso_files_sorted(a_out)?
         assert files_a_after.len() == files_a_before.len()
         for i in 0..files_a_before.len() { assert files_a_after[i] == files_a_before[i] }
         for i in 0..snap_a_before.len() { assert snap_a_after[i] == snap_a_before[i] }
@@ -247,7 +247,7 @@ test "target isolation: failed second target does not corrupt first previously c
         // Failed build to same directory as A also leaves it intact
         let rc2: u8 = run_compiler(["build", "--input", content.clone(), "--html-dir", a_out.clone(), "--html-layout", layout.clone(), "--quiet"])
         assert rc2 == 1
-        let snap_a_after2: Vec<Vec<u8>> = iso_snapshot_bytes(a_out.clone())?
+        let snap_a_after2: Vec<Vec<u8>> = iso_snapshot_bytes(a_out)?
         for i in 0..snap_a_before.len() { assert snap_a_after2[i] == snap_a_before[i] }
         assert !std.sys.Fs.exists("${a_out}.boris-stage")?
 

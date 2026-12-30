@@ -627,7 +627,7 @@ fn claims_json(target_name: str, records: Vec<ArtifactRecord>, inventory: Report
     ]
     for i in 0..3 {
         let line: CheckLine = lines[i]
-        let (status, reason, _) = claim_for(line.clone())
+        let (status, reason, _) = claim_for(line)
         if i > 0 { w_lit(mut b, ",") }
         w_lit(mut b, "\n    {\n      \"id\": ")
         w_json_str_p(mut b, claim_ids[i])
@@ -888,14 +888,14 @@ pub fn verify_payload(r: ArtifactRecord, bytes: [u8], mut findings: Vec<ProofFin
 fn verify_digest(r: ArtifactRecord, size: u64, actual_sha: str, mut findings: Vec<ProofFinding>) {
     if size != r.bytes {
         findings.push(make_finding("ARTIFACT_SIZE_MISMATCH", "artifact", "error", "publication",
-            "artifact", r.path.clone(), .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
+            "artifact", r.path, .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
             "${size} bytes", "${r.bytes} bytes", [],
             "Regenerate the selected publication target.", "regenerate"))
     }
     if actual_sha != r.sha256 {
         findings.push(make_finding("ARTIFACT_DIGEST_MISMATCH", "artifact", "error", "publication",
-            "artifact", r.path.clone(), .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
-            actual_sha.clone(), r.sha256.clone(), [],
+            "artifact", r.path, .Some(Loc { path: r.path.clone(), line: 1, col: 1 }),
+            actual_sha, r.sha256, [],
             "Regenerate the selected publication target.", "regenerate"))
     }
 }

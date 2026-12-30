@@ -8,7 +8,7 @@ fn write_str_array(mut b: std.bytes.Bytes, items: Vec<str>) {
     for it in items.view_of() {
         if !first { b.push_str(",") }
         first = false
-        w_q(mut b, it.clone())
+        w_q(mut b, it)
     }
     b.push_byte(93)
 }

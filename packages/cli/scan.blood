@@ -61,7 +61,7 @@ fn scan_fm_info(text: str) -> ScanFm {
         }
         if trimmed.is_empty() { continue }
         if line.starts_with(" ") || line.starts_with("\t") || line.starts_with("- ") { continue }
-        match scan_find_byte(line.clone(), ":") {
+        match scan_find_byte(line, ":") {
             .None => {
                 keys.push(ScanKey { key: .None, normalized: .None, recognized: false, status: "malformed", line: i + 1, column: 1 })
             }
@@ -70,7 +70,7 @@ fn scan_fm_info(text: str) -> ScanFm {
                 if key.is_empty() {
                     keys.push(ScanKey { key: .None, normalized: .None, recognized: false, status: "malformed", line: i + 1, column: 1 })
                 } else {
-                    match scan_recognized(key.clone()) {
+                    match scan_recognized(key) {
                         .Some(normalized) => {
                             keys.push(ScanKey { key: .Some(key), normalized: .Some(normalized), recognized: true, status: "accepted", line: i + 1, column: 1 })
                         }
@@ -127,7 +127,7 @@ fn sj_str_array(mut b: std.bytes.Bytes, values: Vec<str>) {
     for v in values.view_of() {
         if !first { b.push_str(", ") }
         first = false
-        boris.core.w_q(mut b, v.clone())
+        boris.core.w_q(mut b, v)
     }
     b.push_str("]")
 }
@@ -139,9 +139,9 @@ fn sj_relations(mut b: std.bytes.Bytes, relations: Vec<boris.core.Relation>) {
         if !first { b.push_str(", ") }
         first = false
         b.push_str("{\"kind\": ")
-        boris.core.w_q(mut b, r.kind.clone())
+        boris.core.w_q(mut b, r.kind)
         b.push_str(", \"target\": ")
-        boris.core.w_q(mut b, r.target.clone())
+        boris.core.w_q(mut b, r.target)
         b.push_str("}")
     }
     b.push_str("]")
@@ -200,13 +200,13 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
         edges.push(ScanEdge { edge_type: edge.kind.clone(), from_type: edge.from.type_name.clone(), from_value: edge.from.value.clone(), to_type: edge.to.type_name.clone(), to_value: edge.to.value.clone(), relation: .None })
     }
     edges.sort_by(|x: ScanEdge, y: ScanEdge| -> Ordering {
-        if scan_edge_less(x.clone(), y.clone()) { .Less } else if scan_edge_less(y.clone(), x.clone()) { .Greater } else { .Equal }
+        if scan_edge_less(x, y) { .Less } else if scan_edge_less(y, x) { .Greater } else { .Equal }
     })
     let deduped: Vec<ScanEdge> = []
     for edge in edges.view_of() {
         let dup: bool = false
         if !deduped.is_empty() {
-            if scan_edge_eql(deduped[deduped.len() - 1].clone(), edge.clone()) { dup = true }
+            if scan_edge_eql(deduped[deduped.len() - 1].clone(), edge) { dup = true }
         }
         if !dup { deduped.push(edge.clone()) }
     }
@@ -224,10 +224,10 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
     b.push_str("{\n")
     sj_indent(mut b, 1); b.push_str("\"format\": "); boris.core.w_q(mut b, "boris-source-model"); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"schemaVersion\": "); boris.core.w_q(mut b, "1.0.0"); b.push_str(",\n")
-    sj_indent(mut b, 1); b.push_str("\"borisVersion\": "); boris.core.w_q(mut b, version.clone()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"borisVersion\": "); boris.core.w_q(mut b, version); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"compiler\": "); boris.core.w_q(mut b, boris.core.COMPILER_ID.clone()); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"vcsRevision\": "); boris.core.w_q(mut b, ""); b.push_str(",\n")
-    sj_indent(mut b, 1); b.push_str("\"contentRoot\": "); boris.core.w_q(mut b, config.input.clone()); b.push_str(",\n")
+    sj_indent(mut b, 1); b.push_str("\"contentRoot\": "); boris.core.w_q(mut b, config.input); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"inputFormat\": "); boris.core.w_q(mut b, scan_input_format_name(config.input_format)); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str("\"ok\": "); b.push_str(if error_count == 0 { "true" } else { "false" }); b.push_str(",\n")
     sj_indent(mut b, 1); b.push_str(if error_count == 0 { "\"graphFrozen\": true,\n" } else { "\"graphFrozen\": false,\n" })
@@ -248,19 +248,19 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
             }
             found
         }
-        let fm: boris.core.Frontmatter = match boris.core.parse_frontmatter(page.source_path.clone(), text.clone()) {
+        let fm: boris.core.Frontmatter = match boris.core.parse_frontmatter(page.source_path, text) {
             .Ok(value) => value,
-            .Err(_) => boris.core.empty_frontmatter(text.clone()),
+            .Err(_) => boris.core.empty_frontmatter(text),
         }
-        let info: ScanFm = scan_fm_info(text.clone())
+        let info: ScanFm = scan_fm_info(text)
         sj_indent(mut b, 2); b.push_str("{\n")
-        sj_indent(mut b, 3); b.push_str("\"id\": "); boris.core.w_q(mut b, page.id.clone()); b.push_str(",\n")
-        sj_indent(mut b, 3); b.push_str("\"pathId\": "); boris.core.w_q(mut b, scan_path_id(page.source_path.clone())); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"id\": "); boris.core.w_q(mut b, page.id); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"pathId\": "); boris.core.w_q(mut b, scan_path_id(page.source_path)); b.push_str(",\n")
         sj_indent(mut b, 3); b.push_str("\"idSource\": "); boris.core.w_q(mut b, if fm.id.is_some() { "frontmatter" } else { "path" }); b.push_str(",\n")
-        sj_indent(mut b, 3); b.push_str("\"sourcePath\": "); boris.core.w_q(mut b, page.source_path.clone()); b.push_str(",\n")
-        sj_indent(mut b, 3); b.push_str("\"inputFamily\": "); boris.core.w_q(mut b, scan_input_family(page.source_path.clone())); b.push_str(",\n")
-        sj_indent(mut b, 3); b.push_str("\"parent\": "); sj_opt(mut b, page.parent.clone()); b.push_str(",\n")
-        sj_indent(mut b, 3); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"sourcePath\": "); boris.core.w_q(mut b, page.source_path); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"inputFamily\": "); boris.core.w_q(mut b, scan_input_family(page.source_path)); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"parent\": "); sj_opt(mut b, page.parent); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations); b.push_str(",\n")
         sj_indent(mut b, 3); b.push_str("\"frontmatter\": {\n")
         sj_indent(mut b, 4); b.push_str("\"present\": "); b.push_str(if info.present { "true" } else { "false" }); b.push_str(",\n")
         sj_indent(mut b, 4); b.push_str("\"complete\": "); b.push_str(if info.complete { "true" } else { "false" }); b.push_str(",\n")
@@ -268,10 +268,10 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
         for ki in 0..info.keys.len() {
             let key: ScanKey = info.keys[ki]
             sj_indent(mut b, 5); b.push_str("{\n")
-            sj_indent(mut b, 6); b.push_str("\"key\": "); sj_opt(mut b, key.key.clone()); b.push_str(",\n")
-            sj_indent(mut b, 6); b.push_str("\"normalizedKey\": "); sj_opt(mut b, key.normalized.clone()); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"key\": "); sj_opt(mut b, key.key); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"normalizedKey\": "); sj_opt(mut b, key.normalized); b.push_str(",\n")
             sj_indent(mut b, 6); b.push_str("\"recognized\": "); b.push_str(if key.recognized { "true" } else { "false" }); b.push_str(",\n")
-            sj_indent(mut b, 6); b.push_str("\"status\": "); boris.core.w_q(mut b, key.status.clone()); b.push_str(",\n")
+            sj_indent(mut b, 6); b.push_str("\"status\": "); boris.core.w_q(mut b, key.status); b.push_str(",\n")
             sj_indent(mut b, 6); b.push_str("\"line\": "); b.push_u64(key.line); b.push_str(",\n")
             sj_indent(mut b, 6); b.push_str("\"column\": "); b.push_u64(key.column); b.push_str("\n")
             sj_indent(mut b, 5); b.push_str("}")
@@ -280,19 +280,19 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
         }
         sj_indent(mut b, 4); b.push_str("],\n")
         sj_indent(mut b, 4); b.push_str("\"normalized\": {\n")
-        sj_indent(mut b, 5); b.push_str("\"id\": "); sj_opt(mut b, fm.id.clone()); b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"title\": "); sj_opt(mut b, fm.title.clone()); b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"parent\": "); sj_opt(mut b, fm.parent.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"id\": "); sj_opt(mut b, fm.id); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"title\": "); sj_opt(mut b, fm.title); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"parent\": "); sj_opt(mut b, fm.parent); b.push_str(",\n")
         sj_indent(mut b, 5); b.push_str("\"status\": ")
         match fm.status.clone() {
             .Some(s) => boris.core.w_q(mut b, boris.core.status_name(s)),
             .None => b.push_str("null"),
         }
         b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"tags\": "); sj_str_array(mut b, fm.tags.clone()); b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations.clone()); b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"published_at\": "); sj_opt(mut b, fm.published_at.clone()); b.push_str(",\n")
-        sj_indent(mut b, 5); b.push_str("\"summary\": "); sj_opt(mut b, fm.summary.clone()); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"tags\": "); sj_str_array(mut b, fm.tags); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"relations\": "); sj_relations(mut b, fm.relations); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"published_at\": "); sj_opt(mut b, fm.published_at); b.push_str(",\n")
+        sj_indent(mut b, 5); b.push_str("\"summary\": "); sj_opt(mut b, fm.summary); b.push_str(",\n")
         sj_indent(mut b, 5); b.push_str("\"servings\": ")
         match fm.servings_raw.clone() {
             .Some(raw) => {
@@ -316,16 +316,16 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
     for ei in 0..deduped.len() {
         let edge: ScanEdge = deduped[ei]
         sj_indent(mut b, 2); b.push_str("{\n")
-        sj_indent(mut b, 3); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.edge_type.clone()); b.push_str(",\n")
+        sj_indent(mut b, 3); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.edge_type); b.push_str(",\n")
         sj_indent(mut b, 3); b.push_str("\"from\": {\n")
-        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.from_type.clone()); b.push_str(",\n")
-        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.from_value.clone()); b.push_str("\n")
+        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.from_type); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.from_value); b.push_str("\n")
         sj_indent(mut b, 3); b.push_str("},\n")
         sj_indent(mut b, 3); b.push_str("\"to\": {\n")
-        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.to_type.clone()); b.push_str(",\n")
-        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.to_value.clone()); b.push_str("\n")
+        sj_indent(mut b, 4); b.push_str("\"type\": "); boris.core.w_q(mut b, edge.to_type); b.push_str(",\n")
+        sj_indent(mut b, 4); b.push_str("\"value\": "); boris.core.w_q(mut b, edge.to_value); b.push_str("\n")
         sj_indent(mut b, 3); b.push_str("},\n")
-        sj_indent(mut b, 3); b.push_str("\"relation\": "); sj_opt(mut b, edge.relation.clone()); b.push_str("\n")
+        sj_indent(mut b, 3); b.push_str("\"relation\": "); sj_opt(mut b, edge.relation); b.push_str("\n")
         sj_indent(mut b, 2); b.push_str("}")
         if ei + 1 < deduped.len() { b.push_str(",") }
         b.push_str("\n")
@@ -342,11 +342,11 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
             let d: boris.core.Diagnostic = all_diags[di]
             sj_indent(mut b, 2); b.push_str("{\n")
             sj_indent(mut b, 3); b.push_str("\"severity\": "); boris.core.w_q(mut b, if d.is_warning { "warning" } else { "error" }); b.push_str(",\n")
-            sj_indent(mut b, 3); b.push_str("\"code\": "); boris.core.w_q(mut b, d.code.clone()); b.push_str(",\n")
-            sj_indent(mut b, 3); b.push_str("\"message\": "); boris.core.w_q(mut b, d.message.clone()); b.push_str(",\n")
-            sj_indent(mut b, 3); b.push_str("\"remediation\": "); boris.core.w_q(mut b, d.hint.clone()); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"code\": "); boris.core.w_q(mut b, d.code); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"message\": "); boris.core.w_q(mut b, d.message); b.push_str(",\n")
+            sj_indent(mut b, 3); b.push_str("\"remediation\": "); boris.core.w_q(mut b, d.hint); b.push_str(",\n")
             sj_indent(mut b, 3); b.push_str("\"sourcePath\": ")
-            if d.path.is_empty() { b.push_str("null") } else { boris.core.w_q(mut b, d.path.clone()) }
+            if d.path.is_empty() { b.push_str("null") } else { boris.core.w_q(mut b, d.path) }
             b.push_str(",\n")
             sj_indent(mut b, 3); b.push_str("\"line\": ")
             if d.line == 0 { b.push_str("null") } else { b.push_u64(d.line) }
@@ -354,7 +354,7 @@ pub fn render_source_model(config: CliConfig, compiled: boris.core.Compiled, inp
             sj_indent(mut b, 3); b.push_str("\"column\": ")
             if d.col == 0 { b.push_str("null") } else { b.push_u64(d.col) }
             b.push_str(",\n")
-            sj_indent(mut b, 3); b.push_str("\"id\": "); sj_opt(mut b, d.page_id.clone()); b.push_str("\n")
+            sj_indent(mut b, 3); b.push_str("\"id\": "); sj_opt(mut b, d.page_id); b.push_str("\n")
             sj_indent(mut b, 2); b.push_str("}")
             if di + 1 < all_diags.len() { b.push_str(",") }
             b.push_str("\n")
@@ -372,7 +372,7 @@ fn run_scan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             "Create the content directory, pass --input=DIR, or run boris init for a starter site")
         let compiled = boris.core.Compiled { pages: [], edges: [], diagnostics: [diagnostic], sources: [],
             parse_failed: false, discovered_count: 0, parsed_count: 0, invalid_path: .None, foreign: .None }
-        std.sys.Stdio.write_out(render_source_model(config, compiled.clone(), []))?
+        std.sys.Stdio.write_out(render_source_model(config, compiled, []))?
         std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))?
         return 3
     }
@@ -380,9 +380,9 @@ fn run_scan(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let compiled: boris.core.Compiled = if discovery.symlink_rejected {
         symlink_failure(config.input)
     } else {
-        boris.core.compile_with_format(discovery.inputs.clone(), config.input_format, true)
+        boris.core.compile_with_format(discovery.inputs, config.input_format, true)
     }
-    let text: str = render_source_model(config, compiled.clone(), discovery.inputs.clone())
+    let text: str = render_source_model(config, compiled, discovery.inputs)
     std.sys.Stdio.write_out(text)?
     let failed: bool = !compiled.diagnostics.is_empty()
     if failed { std.sys.Stdio.write_err_bytes(diagnostics_text(compiled.diagnostics))? }

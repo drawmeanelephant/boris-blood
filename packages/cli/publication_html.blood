@@ -91,7 +91,7 @@ fn stage_projection(stage: str, path: str, kind: str, version: str, text: str, m
     let dest = std.path.join(stage, path)
     if std.sys.Fs.exists(dest)? || path.starts_with("_boris/proof/") || path.starts_with(".boris-cache/") { return false }
     std.sys.Fs.make_dir_all(std.path.parent(dest) ?? stage.clone())?
-    std.sys.write_text(dest, text.clone())?
+    std.sys.write_text(dest, text)?
     records.push(boris.core.ArtifactRecord {
         path: path.clone(), kind: kind.clone(), producer: kind.clone(), bytes: text.len(),
         sha256: boris.core.sha256_hex(text), format_version: .Some(version.clone()), dims: .None, semantics: .None, advertised: .None,

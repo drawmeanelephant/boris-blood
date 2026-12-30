@@ -29,7 +29,7 @@ test "only a page's own sibling asset tree is published, under the page id" {
         std.sys.write_text(std.path.join(content, "foo.md"), "---\nid: other\n---\n# Foo\n")?
         assert run_compiler(["build", "--input", content.clone(), "--html-dir", dist.clone(), "--html-layout", layout.clone(), "--no-search", "--quiet"]) == 0
         let published: Vec<str> = []
-        for file in collect_dist_files(dist.clone())?.view_of() {
+        for file in collect_dist_files(dist)?.view_of() {
             if !file.starts_with("_boris/") { published.push(file.clone()) }
         }
         assert published == ["other.assets/n/z.txt", "other.html"]
