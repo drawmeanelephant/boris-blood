@@ -49,6 +49,13 @@ incremental state for each edit run, compares complete `dist` directory structur
 compares edit output with a clean rebuild of each engine. Output and optional
 proof trees, including clean rebuilds, are archived and rechecked byte for byte
 by the archive validator. This can use substantial storage.
+Outside timed execution, the collector checks the private input tree after
+each successful prime, measured and clean build. It records post-build input
+manifests and, on mismatch, the changed paths alongside process logs. `dist`
+and `.boris` are treated as output/state; an explicit external proof directory
+is also excluded only if it does not overlap fixture input. These checks detect
+persistent regular-file changes, not transient writes or filesystem effects
+outside the private site. Suite validation requires the post-build manifests.
 The archive retains fixture and edit bytes and the optional fixture pin; the
 validator checks them against the recorded manifest and digests. Rehearsal
 archives made before these fields were added fail validation because they do

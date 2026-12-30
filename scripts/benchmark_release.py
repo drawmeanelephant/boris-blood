@@ -143,7 +143,7 @@ def prepare(source, dest):
             shutil.rmtree(p)
 
 
-def input_manifest(root):
+def input_manifest(root, proof_path=None):
     """Hash site inputs without including the compiler's output and state."""
     result = {}
     for directory, dirs, files in os.walk(root, followlinks=False):
@@ -154,12 +154,23 @@ def input_manifest(root):
             path = base / name
             if path.is_symlink():
                 raise ValueError('symlink in input tree')
+        if proof_path:
+            dirs[:] = [name for name in dirs if (base / name).relative_to(root).as_posix() != proof_path]
         for name in files:
             path = base / name
             if not path.is_file():
                 raise ValueError('non-regular input')
             result[path.relative_to(root).as_posix()] = {'bytes': path.stat().st_size, 'sha256': digest(path)}
     return result
+
+
+def check_inputs(root, expected, proof_path, log, stage):
+    observed = input_manifest(root, proof_path)
+    (log / 'post-input-manifest.json').write_text(json.dumps(observed, indent=2, sort_keys=True) + '\n')
+    if observed != expected:
+        changed = sorted(name for name in observed.keys() | expected.keys() if observed.get(name) != expected.get(name))
+        (log / 'input-differences.json').write_text(json.dumps(changed, indent=2) + '\n')
+        raise ValueError(f'{stage}: input tree changed; inspect input-differences.json')
 
 
 def edit(root, relative, replacement):
@@ -254,11 +265,15 @@ def _collect(args):
         if proof_path and proof_path != 'dist/_boris/proof':
             raise ValueError('Boris proof inventory must be at dist/_boris/proof')
         proof_path = 'dist/_boris/proof'
-    if proof_path and (Path(proof_path).is_absolute() or '..' in Path(proof_path).parts):
+    if proof_path and (Path(proof_path).is_absolute() or '..' in Path(proof_path).parts or Path(proof_path).as_posix() != proof_path or proof_path == '.'):
         raise ValueError('proof path must be relative to the site')
     if (source / 'dist').exists() or (source / '.boris').exists():
         raise ValueError('fixture must not contain dist or .boris state')
     source_manifest = manifest(source)
+    if proof_path and Path(proof_path).parts[0] not in ('dist', '.boris'):
+        proof_input = source / proof_path
+        if proof_input.exists() or any((source / parent).is_file() for parent in Path(proof_path).parents if str(parent) != '.'):
+            raise ValueError('external proof path overlaps fixture input')
     expected = getattr(args, 'expected_input_manifest', None)
     if expected and json.loads(expected.read_text()) != source_manifest:
         raise ValueError('fixture does not match pinned input manifest')
@@ -339,12 +354,13 @@ def _collect(args):
                             primed = run(binaries[engine], root, True, log / 'prime')
                             if not primed['success']:
                                 raise ValueError(f'{scenario} {engine}: prime failed')
+                            check_inputs(root, source_manifest, proof_path, log / 'prime', f'{scenario} {engine} prime')
                             edit(root, *edits[scenario])
                         expected_input = dict(source_manifest)
                         if scenario != 'cold':
                             edit_path, edit_data = edits[scenario]
                             expected_input[edit_path] = {'bytes': len(edit_data), 'sha256': hashlib.sha256(edit_data).hexdigest()}
-                        actual_input = input_manifest(root)
+                        actual_input = input_manifest(root, proof_path)
                         if actual_input != expected_input:
                             raise ValueError(f'{scenario}: prepared input differs from expected edit')
                         log.mkdir(parents=True, exist_ok=True)
@@ -352,6 +368,7 @@ def _collect(args):
                         result = run(binaries[engine], root, scenario != 'cold', log / 'measured')
                         if not result['success']:
                             raise ValueError(f'{scenario} {engine}: build failed or timed out')
+                        check_inputs(root, expected_input, proof_path, log / 'measured', f'{scenario} {engine} measured')
                         trees[engine] = manifest(root / 'dist')
                         shutil.copytree(root / 'dist', log / 'output-bytes')
                         if proof_path:
@@ -367,6 +384,8 @@ def _collect(args):
                             prepare(source, clean)
                             edit(clean, *edits[scenario])
                             clean_result = run(binaries[engine], clean, True, log / 'clean')
+                            if clean_result['success']:
+                                check_inputs(clean, expected_input, proof_path, log / 'clean', f'{scenario} {engine} clean')
                             clean_tree = manifest(clean / 'dist') if clean_result['success'] else None
                             if clean_tree is not None:
                                 shutil.copytree(clean / 'dist', log / 'clean-output-bytes')

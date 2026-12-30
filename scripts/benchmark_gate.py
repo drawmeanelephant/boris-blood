@@ -216,8 +216,15 @@ def validate_suite(archives, candidate_sha, platform_name):
                 set_dir = path / scenario / f'set-{number:02d}'
                 for pair in ('warmup', *(f'pair-{i:02d}' for i in range(1, 11))):
                     for engine in ('zig', 'blood'):
-                        if read_json(set_dir / pair / engine / 'input-manifest.json') != expected_input:
+                        log = set_dir / pair / engine
+                        if read_json(log / 'input-manifest.json') != expected_input:
                             raise ValueError('scenario input does not match its approved edit')
+                        checks = [('measured', expected_input)]
+                        if scenario != 'cold':
+                            checks += [('prime', metadata['fixture_manifest']), ('clean', expected_input)]
+                        for stage, expected_stage in checks:
+                            if read_json(log / stage / 'post-input-manifest.json') != expected_stage:
+                                raise ValueError(f'{scenario} {stage}: post-build input mismatch')
         records[role] = metadata
     first, second = records['pinned'], records['generated']
     for field in ('candidate_sha', 'oracle_revision', 'blood_toolchain', 'zig_toolchain', 'host_details', 'observed_host', 'platform', 'machine'):

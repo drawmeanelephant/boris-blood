@@ -20,6 +20,53 @@ OTHER_PLATFORM = 'linux-x86_64' if PLATFORM == 'macos-arm64' else 'macos-arm64'
 
 
 class CollectionTests(unittest.TestCase):
+    def test_rejects_input_mutations_after_each_build_stage(self):
+        for target_stage, filename in (('prime', 'content/leaf'), ('measured', 'stray.txt'), ('clean', 'content/shared')):
+            with self.subTest(stage=target_stage), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture = root / 'fixture'
+                (fixture / 'content').mkdir(parents=True)
+                (fixture / 'content/leaf').write_text('leaf')
+                (fixture / 'content/shared').write_text('shared')
+                replacement = root / 'edit'; replacement.write_text('edit')
+                binary = root / 'fake'; binary.write_text('binary')
+                args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary, archive=root / 'archive',
+                    leaf='content/leaf', shared='content/shared', leaf_bytes=replacement, shared_bytes=replacement,
+                    candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test', host_details='test')
+                def fake_run(binary, site, incremental, log):
+                    (site / 'dist').mkdir(exist_ok=True)
+                    (site / 'dist/index').write_text('same')
+                    log.mkdir(parents=True)
+                    (log / 'stdout').write_text('')
+                    (log / 'stderr').write_text('raw diagnostic')
+                    result = {'command': [], 'exit_code': 0, 'wall_seconds': 1.0, 'peak_rss_bytes': 100, 'success': True, 'timed_out': False}
+                    (log / 'process.json').write_text(json.dumps(result))
+                    if log.name == target_stage and ('leaf' in log.parts or target_stage == 'measured'):
+                        (site / filename).write_text('mutated')
+                    return result
+                with mock.patch.object(benchmark_release, 'run', side_effect=fake_run), self.assertRaisesRegex(ValueError, target_stage + ': input tree changed'):
+                    benchmark_release.collect(args)
+                logs = list((args.archive / 'cold').rglob('input-differences.json')) if target_stage == 'measured' else list((args.archive / 'leaf').rglob('input-differences.json'))
+                self.assertEqual(len(logs), 1)
+                self.assertIn(filename, json.loads(logs[0].read_text()))
+                self.assertEqual((logs[0].parent / 'stderr').read_text(), 'raw diagnostic')
+                self.assertEqual(json.loads((args.archive / 'collection-status.json').read_text())['status'], 'failed')
+
+    def test_external_proof_cannot_hide_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / 'fixture'; (fixture / 'content').mkdir(parents=True)
+            (fixture / 'content/leaf').write_text('leaf'); (fixture / 'content/shared').write_text('shared')
+            replacement = root / 'edit'; replacement.write_text('edit')
+            binary = root / 'fake'; binary.write_text('binary')
+            args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary, archive=root / 'archive',
+                leaf='content/leaf', shared='content/shared', leaf_bytes=replacement, shared_bytes=replacement,
+                candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
+                host_details='test', proof_path='content')
+            with self.assertRaisesRegex(ValueError, 'overlaps fixture input'):
+                benchmark_release.collect(args)
+            self.assertFalse(args.archive.exists())
+
     def test_rehearsal_archives_and_never_qualifies(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -138,6 +185,12 @@ class CollectionTests(unittest.TestCase):
                 self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'fail')
                 with mock.patch.object(benchmark_gate, 'validate_platform'), mock.patch.object(benchmark_gate, 'screen_host', return_value={'status': 'unverified', 'reasons': []}):
                     self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'pending')
+                post = second / 'leaf/set-01/warmup/zig/prime/post-input-manifest.json'
+                post_original = post.read_bytes()
+                post.write_text('{}')
+                with self.assertRaisesRegex(ValueError, 'post-build input mismatch'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                post.write_bytes(post_original)
                 meta_files = [args.archive / 'metadata.json', metadata_file]
                 saved_metadata = [p.read_text() for p in meta_files]
                 for p, raw in zip(meta_files, saved_metadata):
