@@ -146,7 +146,11 @@ python3 scripts/benchmark_gate.py --candidate-sha SHA \
 
 Suite mode checks both archives and all three scenarios per fixture, their
 recorded input manifests, and matching host, toolchain, revision and binary
-metadata. Qualification remains pending even when all rehearsal checks pass.
+metadata. It also requires each recorded prime, measured and clean process
+(including warm-ups) to match the expected compiler command (`--incremental`
+omitted for `cold` and present for `leaf`/`shared`) and to report valid
+positive wall time within the timeout and integer peak RSS. Qualification
+remains pending even when all rehearsal checks pass.
 Over-budget results fail and noisy results are inconclusive. Matching
 host metadata is not proof of physical host identity or isolation. Existing
 single-archive `--linux` and `--macos` validation remains available.

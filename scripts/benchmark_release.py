@@ -98,10 +98,15 @@ def clean_revision(repo, expected):
     return expected
 
 
-def run(binary, root, incremental, log, runtime):
+def build_command(binary, incremental):
     args = [str(binary), 'build', '--quiet', '--input', 'content', '--html-dir', 'dist']
     if incremental:
         args.append('--incremental')
+    return args
+
+
+def run(binary, root, incremental, log, runtime):
+    args = build_command(binary, incremental)
     # Both supported time implementations report a process maximum. Child-tree
     # RSS accounting is not established, so these samples cannot qualify yet.
     system = platform.system()

@@ -2,13 +2,14 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
-from benchmark_release import RUNTIME_SETTINGS, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
+from benchmark_release import RUNTIME_SETTINGS, build_command, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 TRUSTED_FIXTURE_PINS = {
     'pinned': '90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194',
@@ -113,6 +114,16 @@ def validate_archive(path, metadata, bound_proof=False):
                         process = read_json(log / stage / 'process.json')
                         if bound_proof and process.get('environment') != RUNTIME_SETTINGS:
                             raise ValueError(f'{scenario} {stage}: runtime environment mismatch')
+                        if bound_proof:
+                            expected_cmd = build_command(metadata['binaries'][engine]['path'], scenario != 'cold')
+                            if process.get('command') != expected_cmd:
+                                raise ValueError(f'{scenario} {stage}: process command mismatch')
+                            wall = process.get('wall_seconds')
+                            rss = process.get('peak_rss_bytes')
+                            if isinstance(wall, bool) or not isinstance(wall, (int, float)) or not math.isfinite(wall) or wall <= 0 or wall > metadata['timeout_seconds']:
+                                raise ValueError(f'{scenario} {stage}: invalid process wall_seconds')
+                            if isinstance(rss, bool) or not isinstance(rss, int) or rss <= 0:
+                                raise ValueError(f'{scenario} {stage}: invalid process peak_rss_bytes')
                         if process['success'] is not True or process['exit_code'] != 0 or process['timed_out'] is not False:
                             raise ValueError('failed process')
                         for file in ('stdout', 'stderr'):
