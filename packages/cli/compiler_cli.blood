@@ -2065,6 +2065,7 @@ fn render_page_result(config: CliConfig, preflight: HtmlPreflight, cache: Render
 
 fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: RenderCache, mut stats: BuildStats) -> Result<Vec<HtmlPage>, u8> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let rendered_pages: Vec<HtmlPage> = []
+    let progress: Vec<str> = []
     let analyses = read_doctor(config) ?? Map.new<str, DoctorAnalysis>()
     loop (start: u64 = 0) {
         if start >= preflight.rewritten.len() { break }
@@ -2103,7 +2104,10 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
             let html = match results[offset].clone() {
                 .Cached(html) => {
                     stats.cached_pages += 1
-                    if !config.quiet { std.sys.Stdio.eprintln("  cached ${config.html_dir}/${route}") }
+                    if !config.quiet {
+                        let message = "  cached ${config.html_dir}/${route}"
+                        if config.jobs == 1 { std.sys.Stdio.eprintln(message) } else { progress.push(message) }
+                    }
                     rendered_pages.push(HtmlPage { analysis: restore_doctor(analyses, route, html), source_path: page.source_path.clone(),
                         draft: boris.core.is_draft(page), route: route, html: html })
                     continue
@@ -2112,13 +2116,12 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
                 .ImageError(diagnostic) => return .Err(report_image_failure(config, diagnostic, mut stats)?),
                 .Diagnostics(diagnostics) => return .Err(report_diagnostics(diagnostics, mut stats)?),
             }
-            // The oracle reports each page as it is rendered, before a later
-            // page can fail the build.
             if config.command == "build" && !config.quiet {
                 let label = if config.incremental && !stats.changed_sources.contains(page.source_path) && page_output_reusable(std.path.join(config.html_dir, route), html) {
                     "unchanged"
                 } else { "wrote" }
-                std.sys.Stdio.eprintln("  ${label} ${config.html_dir}/${route}")
+                let message = "  ${label} ${config.html_dir}/${route}"
+                if config.jobs == 1 { std.sys.Stdio.eprintln(message) } else { progress.push(message) }
             }
             rendered_pages.push(HtmlPage {
                 analysis: restore_doctor(analyses, route, html),
@@ -2130,6 +2133,7 @@ fn render_preflight_html(config: CliConfig, preflight: HtmlPreflight, cache: Ren
         }
         continue(start + count)
     }
+    for message in progress.view_of() { std.sys.Stdio.eprintln(message) }
     .Ok(rendered_pages)
 }
 

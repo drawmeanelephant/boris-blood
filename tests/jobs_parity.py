@@ -7,12 +7,50 @@ import subprocess
 import tempfile
 
 
+def late_failure(binaries):
+    with tempfile.TemporaryDirectory(prefix='boris-late-jobs-') as temp:
+        root = Path(temp)
+        (root / 'content').mkdir()
+        (root / 'layout.html').write_text('{{content}}')
+        def run(binary, incremental):
+            cmd = [binary, 'build', '--input', 'content', '--html-dir', 'dist',
+                   '--html-layout', 'layout.html', '--target-profile', 'default=xhtml', '--jobs', '4']
+            if incremental:
+                cmd.append('--incremental')
+            result = subprocess.run(cmd, cwd=root, capture_output=True, check=False)
+            dist = root / 'dist'
+            tree = {str(p.relative_to(dist)): p.read_bytes() for p in dist.rglob('*') if p.is_file()}
+            return result.returncode, result.stdout, result.stderr, tree
+        for incremental in (False, True):
+            observations = []
+            for binary in binaries:
+                shutil.rmtree(root / 'dist', ignore_errors=True)
+                for i in range(9):
+                    (root / 'content' / f'{i}.md').write_text(f'# Page {i}\n')
+                success = run(binary, incremental)
+                assert success[0] == 0
+                if incremental:
+                    warm = run(binary, incremental)
+                    assert warm[0] == 0
+                (root / 'dist' / 'sentinel').write_bytes(b'last-good\x00')
+                before = {str(p.relative_to(root / 'dist')): p.read_bytes()
+                          for p in (root / 'dist').rglob('*') if p.is_file()}
+                (root / 'content' / '8.md').write_text('# Bad\n\n<div>raw</div>\n')
+                failures = [run(binary, incremental) for _ in range(3)]
+                assert all(f[0] == 1 and f[3] == before for f in failures)
+                assert all(f == failures[0] for f in failures)
+                assert not (root / 'dist.boris-stage').exists()
+                observations.append((success, warm if incremental else None, failures[0]))
+            assert observations[0] == observations[1], (incremental, observations)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--oracle', required=True)
     parser.add_argument('--candidate', required=True)
     args = parser.parse_args()
     binaries = [str(Path(x).resolve()) for x in (args.oracle, args.candidate)]
+    late_failure(binaries)
     with tempfile.TemporaryDirectory(prefix='boris-jobs-') as temp:
         root = Path(temp)
         (root / 'content').mkdir()
