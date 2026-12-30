@@ -1,6 +1,7 @@
 /// Pure publication evidence shared by filesystem and memory targets.
 namespace boris.core
 
+@derive(Copy)
 pub struct Dims {
     pub width: u64
     pub height: u64
@@ -18,6 +19,7 @@ pub struct ArtifactRecord {
     pub advertised: Option<bool>
 }
 
+@derive(Copy)
 pub enum PayloadKind {
     HtmlPage(Option<bool>)
     ThemeAsset
@@ -900,6 +902,7 @@ fn verify_digest(r: ArtifactRecord, size: u64, actual_sha: str, mut findings: Ve
     }
 }
 
+@derive(Copy)
 pub struct AuditSummary {
     pub missing_count: u64 = 0
     pub integrity_count: u64

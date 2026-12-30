@@ -298,6 +298,7 @@ struct FootnoteUse {
     definitions: Vec<FootnoteDefinition>
 }
 
+@derive(Copy)
 struct FootnoteMove {
     from: u64
     to: u64

@@ -60,6 +60,7 @@ fn local_name_start(bytes: [u8], start: u64, end: u64) -> u64 {
     start
 }
 
+@derive(Copy)
 struct NormalizedByte { byte: u8, next: u64 }
 
 fn digit_in(c: u8, radix: u64) -> Option<u64> {

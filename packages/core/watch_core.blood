@@ -4,11 +4,13 @@ pub const DEBOUNCE_MS: u64 = 100
 pub const MAX_DEBOUNCE_BURST_MS: u64 = 2000
 pub const IDLE_POLL_MS: u64 = 500
 
+@derive(Copy)
 pub struct FileStamp {
     pub mtime_ns: i64
     pub size: u64
 }
 
+@derive(Copy)
 pub enum EventKind {
     Create
     Modify

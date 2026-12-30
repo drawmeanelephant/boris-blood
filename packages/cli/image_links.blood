@@ -7,6 +7,7 @@ const IMAGE_MISSING_HINT: str = "Place the file under the page's sibling <stem>.
 const IMAGE_DATA_HINT: str = "Inline data: images must declare image/png, image/jpeg, image/gif, image/webp or image/avif; image/svg+xml and document types are not images"
 const MAX_ASSET_DETAIL_BYTES: u64 = 512
 
+@derive(Copy)
 struct ImageHit {
     offset: u64
     destination: boris.core.ByteSpan
@@ -21,6 +22,7 @@ enum ImageTarget {
 
 /// Tracks whether a deep indent is an indented code block or the inside of a
 /// list or quote. When unsure it assumes a container, so images still count.
+@derive(Copy)
 struct IndentState {
     in_list: bool
     list_content: u64

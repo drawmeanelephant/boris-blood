@@ -347,6 +347,7 @@ fn list_marker_unless_break(src: [u8], v: View) -> Option<ListMarker> {
     list_marker(src, v)
 }
 
+@derive(Copy)
 struct FenceOpen {
     marker: u8
     len: u64
@@ -704,6 +705,7 @@ fn BlockParser.take_footnote_definition(mut p: BlockParser, src: [u8], lines: [T
     used
 }
 
+@derive(Copy)
 struct DefinitionScan {
     label: Span
     dest: Span

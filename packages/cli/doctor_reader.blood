@@ -5,6 +5,7 @@ struct DoctorAnalysis {
     document: Option<SearchDocument>
 }
 
+@derive(Copy)
 struct DoctorReader {
     at: u64 = 0
 }

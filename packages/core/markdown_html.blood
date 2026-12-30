@@ -417,6 +417,7 @@ pub fn render_profile(body: str, xhtml: bool, strict: bool) -> Result<str, str> 
     .Ok(std.text.from_utf8_lossy(out.view_of()))
 }
 
+@derive(Copy)
 pub struct InlineLink {
     pub span: Span
     pub destination: Span
