@@ -20,6 +20,7 @@ import traceback
 
 from benchmark_budget import InvalidSample, evaluate_attempts
 import benchmark_filesystem
+import benchmark_power
 
 SCENARIOS = ("cold", "leaf", "shared")
 RUNTIME_SETTINGS = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC',
@@ -215,6 +216,7 @@ def host_observation():
             info['ram_bytes'] = int(mem.group(1)) * 1024 if mem else None
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
+    info['power'] = benchmark_power.observe(info['system'], info['logical_cpu_ids'])
     info['approved_host_verified'] = False
     return info
 
@@ -245,6 +247,30 @@ def screen_host(info):
     if filesystem and system == 'Linux' and filesystem != 'ext4': reasons.append('Linux build filesystem is not ext4')
     if storage.get('local') is False: reasons.append('build filesystem is network-backed')
     if storage.get('rotational') is True: reasons.append('build storage is rotational')
+    power = info.get('power')
+    if power is not None:
+        if not isinstance(power, dict):
+            reasons.append('invalid power observation')
+        else:
+            power_source = power.get('power_source')
+            if power_source is not None and power_source not in ('ac', 'battery'):
+                reasons.append('invalid power source observation')
+            elif power_source == 'battery':
+                reasons.append('host is running on battery power')
+            low_power = power.get('low_power_mode')
+            if low_power is not None and type(low_power) is not bool:
+                reasons.append('invalid low power mode observation')
+            elif low_power is True:
+                reasons.append('low power mode is enabled')
+            governors = power.get('cpu_governors')
+            if governors is not None:
+                if not isinstance(governors, list) or not governors or not all(isinstance(g, str) and g for g in governors):
+                    reasons.append('invalid CPU governor observation')
+                else:
+                    if len(set(governors)) > 1:
+                        reasons.append('allocated CPUs have mixed frequency governors')
+                    if system == 'Linux' and any(g != 'performance' for g in governors):
+                        reasons.append('Linux CPU scaling governor is not performance')
     return {'status': 'ineligible' if reasons else 'unverified', 'reasons': reasons,
             'unverified': ['specific approved host identity', 'dedicated host and core allocation', 'installed RAM where not observable',
                            'filesystem and local SSD', 'power settings and competing workload']}
@@ -428,6 +454,8 @@ def _collect(args):
             or (fixture_pin and digest(fixture_pin) != metadata['fixture_pin_sha256'])
             or any(digest(path) != metadata['binaries'][engine]['sha256'] for engine, path in binaries.items())):
         raise ValueError('fixture or executable changed during collection')
+    if benchmark_power.observe(observed_host['system'], observed_host['logical_cpu_ids']) != observed_host['power']:
+        raise ValueError('host power settings changed during collection')
     if candidate_repo:
         clean_revision(candidate_repo, args.candidate_sha)
         clean_revision(oracle_repo, args.oracle_revision)
