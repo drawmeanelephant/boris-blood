@@ -62,3 +62,14 @@ test "head defaults are retained and serialized in plan order" {
         .Err(_) => assert false,
     }
 }
+
+test "head defaults reject invalid values and shapes" {
+    let prefix = "{\"format\":\"boris-publication-profile\",\"schema_version\":1,\"targets\":[{\"name\":\"public\",\"output\":\"dist\",\"head\":{\"enabled\":true,\"base_url\":\"https://example.test\",\"defaults\":"
+    let suffix = "}}]}"
+    for invalid in ["{\"description\":\"\"}", "{\"description\":\"bad\\nline\"}", "{\"image\":{\"source\":\"static\",\"path\":\"../x\",\"alt\":\"x\"}}", "{\"image\":{\"source\":\"static\",\"path\":\"_BORIS/x\",\"alt\":\"x\"}}", "{\"image\":{\"source\":\"static\",\"path\":\"x\",\"alt\":\"\"}}"] {
+        assert parse_publication_plan(std.bytes.of_str("${prefix}${invalid}${suffix}"), .None, .None) == .Err("InvalidHead")
+    }
+    assert parse_publication_plan(std.bytes.of_str("${prefix}{\"twitter_card\":\"bad\"}${suffix}"), .None, .None) == .Err("invalid value \"bad\" for field \"twitter_card\" in targets[0].head.defaults")
+    assert parse_publication_plan(std.bytes.of_str("${prefix}[]${suffix}"), .None, .None) == .Err("wrong type for field \"defaults\" in targets[0].head")
+    assert parse_publication_plan(std.bytes.of_str("${prefix}{\"image\":{\"source\":\"static\",\"path\":\"x\"}}${suffix}"), .None, .None) == .Err("missing required field \"alt\" in targets[0].head.defaults.image")
+}

@@ -258,6 +258,22 @@ fn scan_object_keys(c: std.json.Cursor, wrong_msg: str, scope: str) -> Result<Ve
     scan_keys(c, scope.clone())
 }
 
+fn valid_head_text(value: str) -> bool {
+    if value.is_empty() || value.len() > 1024 { return false }
+    for cp in value.chars() { if cp < 32 || cp == 127 { return false } }
+    true
+}
+
+fn valid_head_image_path(path: str) -> bool {
+    if path.len() >= 1024 || !valid_plan_path(path) { return false }
+    for cp in path.chars() { if cp < 32 || cp == 127 { return false } }
+    let key = portable_id_key(path)
+    for reserved in ["_boris", ".boris-cache"] {
+        if key == reserved || key.starts_with("${reserved}/") { return false }
+    }
+    true
+}
+
 pub fn valid_plan_path(p: str) -> bool {
     if p.is_empty() { return false }
     if p.starts_with("/") || p.ends_with("/") { return false }
@@ -686,6 +702,10 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
             if reject_unknown(keys, scope, ["description", "image", "twitter_card"]) is .Err(e) { return .Err(e) }
             head_defaults.description = match opt_str_field(defaults, "description", scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
             head_defaults.twitter_card = match opt_str_field(defaults, "twitter_card", scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            if head_defaults.description is .Some(description) { if !valid_head_text(description) { return .Err("InvalidHead") } }
+            if head_defaults.twitter_card is .Some(card) {
+                if card != "summary" && card != "summary_large_image" { return .Err("invalid value \"${card}\" for field \"twitter_card\" in ${scope}") }
+            }
             if cursor_field(defaults, "image") is .Some(image) {
                 let image_scope = "${scope}.image"
                 let image_keys = match scan_object_keys(image, wrong_type_field("image", scope), image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
@@ -694,6 +714,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
                 if source != "static" { return .Err("invalid value \"${source}\" for field \"source\" in ${image_scope}") }
                 head_defaults.image_path = .Some(match req_str_field(image, "path", image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) })
                 head_defaults.image_alt = .Some(match req_str_field(image, "alt", image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) })
+                if !valid_head_image_path(head_defaults.image_path ?? "") || !valid_head_text(head_defaults.image_alt ?? "") { return .Err("InvalidHead") }
             }
         }
         let ogp = match opt_str_field(head, "ogp", head_scope) {
