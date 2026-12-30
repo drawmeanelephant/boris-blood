@@ -47,3 +47,29 @@ test "publication plan validation errors match oracle messages" {
     assert parse_publication_plan(std.bytes.of_str("{ "), .None, .None) == .Err("InvalidJson")
     assert parse_publication_plan(std.bytes.of_str(MINIMAL_PROFILE), .Some("../x"), .None) == .Err("InvalidPath")
 }
+
+test "head defaults are retained and serialized in plan order" {
+    let source = "{\"format\":\"boris-publication-profile\",\"schema_version\":1,\"targets\":[{\"name\":\"public\",\"output\":\"dist\",\"theme\":\"themes/boris\",\"head\":{\"enabled\":true,\"base_url\":\"https://example.test\",\"defaults\":{\"description\":\"A site\",\"image\":{\"source\":\"static\",\"path\":\"og.png\",\"alt\":\"An image\"},\"twitter_card\":\"summary_large_image\"}}}]}"
+    match publication_plan(std.bytes.of_str(source), .None, .None, .None) {
+        .Ok(plan) => {
+            let defaults = plan.targets[0].head_defaults
+            assert defaults.description == .Some("A site")
+            assert defaults.image_path == .Some("og.png")
+            assert defaults.image_alt == .Some("An image")
+            assert defaults.twitter_card == .Some("summary_large_image")
+            assert render_plan(plan).contains("\"defaults\": {\"description\": \"A site\", \"image\": {\"source\": \"static\", \"path\": \"og.png\", \"alt\": \"An image\"}, \"twitter_card\": \"summary_large_image\"}")
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "head defaults reject invalid values and shapes" {
+    let prefix = "{\"format\":\"boris-publication-profile\",\"schema_version\":1,\"targets\":[{\"name\":\"public\",\"output\":\"dist\",\"head\":{\"enabled\":true,\"base_url\":\"https://example.test\",\"defaults\":"
+    let suffix = "}}]}"
+    for invalid in ["{\"description\":\"\"}", "{\"description\":\"bad\\nline\"}", "{\"image\":{\"source\":\"static\",\"path\":\"../x\",\"alt\":\"x\"}}", "{\"image\":{\"source\":\"static\",\"path\":\"_BORIS/x\",\"alt\":\"x\"}}", "{\"image\":{\"source\":\"static\",\"path\":\"x\",\"alt\":\"\"}}"] {
+        assert parse_publication_plan(std.bytes.of_str("${prefix}${invalid}${suffix}"), .None, .None) == .Err("InvalidHead")
+    }
+    assert parse_publication_plan(std.bytes.of_str("${prefix}{\"twitter_card\":\"bad\"}${suffix}"), .None, .None) == .Err("invalid value \"bad\" for field \"twitter_card\" in targets[0].head.defaults")
+    assert parse_publication_plan(std.bytes.of_str("${prefix}[]${suffix}"), .None, .None) == .Err("wrong type for field \"defaults\" in targets[0].head")
+    assert parse_publication_plan(std.bytes.of_str("${prefix}{\"image\":{\"source\":\"static\",\"path\":\"x\"}}${suffix}"), .None, .None) == .Err("missing required field \"alt\" in targets[0].head.defaults.image")
+}
