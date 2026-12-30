@@ -14,12 +14,20 @@ pub struct PlanRssProj {
     pub limit: i64
 }
 
+pub struct PlanHeadDefaults {
+    pub description: Option<str> = .None
+    pub image_path: Option<str> = .None
+    pub image_alt: Option<str> = .None
+    pub twitter_card: Option<str> = .None
+}
+
 pub struct PlanTarget {
     pub name: str
     pub output: str
     public_target: bool
     pub html_profile: Option<str> = .None
     pub ogp_required: bool = false
+    pub head_defaults: PlanHeadDefaults = PlanHeadDefaults {}
     pub head_url: Option<str>
     pub theme: Option<str>
     pub layout: Option<str>
@@ -664,13 +672,30 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
     }
     let ogp_required = false
     let head_url: Option<str> = .None
+    let head_defaults = PlanHeadDefaults {}
     if cursor_field(c, "head") is .Some(head) {
         let head_scope: str = "${scope}.head"
         let head_keys = match scan_object_keys(head, "wrong type in ${head_scope}", head_scope) {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
         }
-        if reject_unknown(head_keys, head_scope, ["enabled", "base_url", "ogp"]) is .Err(e) { return .Err(e) }
+        if reject_unknown(head_keys, head_scope, ["enabled", "base_url", "ogp", "defaults"]) is .Err(e) { return .Err(e) }
+        if cursor_field(head, "defaults") is .Some(defaults) {
+            let scope = "${head_scope}.defaults"
+            let keys = match scan_object_keys(defaults, wrong_type_field("defaults", head_scope), scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            if reject_unknown(keys, scope, ["description", "image", "twitter_card"]) is .Err(e) { return .Err(e) }
+            head_defaults.description = match opt_str_field(defaults, "description", scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            head_defaults.twitter_card = match opt_str_field(defaults, "twitter_card", scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            if cursor_field(defaults, "image") is .Some(image) {
+                let image_scope = "${scope}.image"
+                let image_keys = match scan_object_keys(image, wrong_type_field("image", scope), image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+                if reject_unknown(image_keys, image_scope, ["source", "path", "alt"]) is .Err(e) { return .Err(e) }
+                let source = match req_str_field(image, "source", image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) }
+                if source != "static" { return .Err("invalid value \"${source}\" for field \"source\" in ${image_scope}") }
+                head_defaults.image_path = .Some(match req_str_field(image, "path", image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) })
+                head_defaults.image_alt = .Some(match req_str_field(image, "alt", image_scope) { .Ok(v) => v, .Err(e) => return .Err(e) })
+            }
+        }
         let ogp = match opt_str_field(head, "ogp", head_scope) {
             .Ok(value) => value ?? "optional",
             .Err(e) => return .Err(e),
@@ -809,7 +834,7 @@ fn parse_target(c: std.json.Cursor, index: u64) -> Result<PlanTarget, str> {
     }
     .Ok(PlanTarget {
         name: name, output: output, public_target: public_target, theme: theme, layout: layout,
-        html_profile: html_profile, ogp_required: ogp_required, head_url: head_url, layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
+        html_profile: html_profile, ogp_required: ogp_required, head_url: head_url, head_defaults: head_defaults, layout_rules: layout_rules, sitemap: sitemap, rss: rss, llms: llms, static_dir: static_dir,
     })
 }
 
@@ -1162,7 +1187,20 @@ pub fn render_plan(plan: PublicationPlan) -> str {
             let ogp = if target.ogp_required { "required" } else { "optional" }
             b.push_str(",\n      \"head\": {\"enabled\": true, \"base_url\": ")
             plan_q(mut b, url)
-            b.push_str(", \"ogp\": \"${ogp}\", \"defaults\": {}, \"pages\": []}")
+            b.push_str(", \"ogp\": \"${ogp}\", \"defaults\": {")
+            let comma = false
+            if target.head_defaults.description is .Some(text) { b.push_str("\"description\": "); plan_q(mut b, text); comma = true }
+            if target.head_defaults.image_path is .Some(path) {
+                if comma { b.push_str(", ") }
+                b.push_str("\"image\": {\"source\": \"static\", \"path\": ")
+                plan_q(mut b, path)
+                b.push_str(", \"alt\": ")
+                plan_q(mut b, target.head_defaults.image_alt ?? "")
+                b.push_str("}")
+                comma = true
+            }
+            if target.head_defaults.twitter_card is .Some(card) { if comma { b.push_str(", ") }; b.push_str("\"twitter_card\": "); plan_q(mut b, card) }
+            b.push_str("}, \"pages\": []}")
         }
         b.push_str("\n    }")
     }
