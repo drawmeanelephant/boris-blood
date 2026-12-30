@@ -67,19 +67,18 @@ Without it, a noisy result remains inconclusive. Any exceeded median is a failur
 
 - Implement exact host, isolation, power and filesystem checks, immutable pinned
   oracle and candidate provenance, effective build flags and environment records.
-- Define and pin the oracle fixture export and deterministic 1,999-page fixture,
-  checked-in corpus and validate the expected fixture inventory. The version 1
-  generator described below still needs oracle validation.
+- Verify fixture provenance and approved edit coverage in qualifying runs;
+  the pinned export and deterministic fixture have rehearsal pins and local
+  untimed oracle smoke comparisons, not qualifying measurements.
 - Establish complete output **and proof** inventories, including any proof
   outputs outside `dist`; a supplied proof path is compared and retained but is
   not yet known to cover every required proof artifact.
 - Validate process-tree peak RSS and the absence of renderer subprocesses on both
   platforms. `/usr/bin/time` RSS here has not been established to cover the
   process tree, so it cannot establish compliance.
-- Add persistent incomplete/failure verdicts and a qualification-capable release
-  gate validating per-fixture platform results and provenance. The rehearsal
-  validator detects missing or inconsistent saved evidence, but cannot establish
-  that operator-supplied metadata or manifests are authentic.
+- Build a qualification-capable release gate validating per-fixture platform
+  results and provenance. Rehearsal collection records incomplete and failure
+  status, but cannot establish that operator-supplied metadata is authentic.
 - Conduct approved qualifying runs on the specified hosts and carry the measured
   candidate SHA into packaging. No result from this harness currently satisfies
   these prerequisites.
@@ -123,6 +122,12 @@ recorded input manifests, and matching host, toolchain, revision and binary
 metadata. It always reports pending for valid rehearsal evidence. Matching
 host metadata is not proof of physical host identity or isolation. Existing
 single-archive `--linux` and `--macos` validation remains available.
+For each suite archive, collect with `--require-boris-proof`; this selects
+`dist/_boris/proof` and requires all six standard proof files. The suite checks
+the retained proof bytes against the corresponding output subtree for every
+measured and clean build, including warm-ups. Untimed local builds of both
+approved fixtures emitted those six files; this does not establish whether
+additional proof artifacts outside `dist` are required for qualification.
 
 Optional `--candidate-repo` and `--oracle-repo` require clean Git worktrees at
 the supplied full commit SHAs before and after collection. This verifies

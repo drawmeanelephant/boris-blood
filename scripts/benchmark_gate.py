@@ -50,7 +50,7 @@ def validate_archived_edits(path, metadata):
     return edits
 
 
-def validate_archive(path, metadata):
+def validate_archive(path, metadata, bound_proof=False):
     """Validate rehearsal evidence integrity, without asserting provenance."""
     if metadata['mode'] != 'rehearsal' or metadata['qualification'] != 'pending' or metadata['collection_status'] != 'complete':
         raise ValueError('unsupported archive mode')
@@ -104,6 +104,8 @@ def validate_archive(path, metadata):
                         if metadata.get('require_boris_proof'):
                             verify_proof_inventory(proof[engine])
                         if not proof[engine] or manifest(log / 'proof-bytes') != proof[engine]: raise ValueError('missing or changed proof bytes')
+                        if bound_proof and not trees_equal(log / 'proof-bytes', log / 'output-bytes/_boris/proof'):
+                            raise ValueError('proof bytes detached from output')
                     for stage in (('measured',) if scenario == 'cold' else ('prime', 'measured', 'clean')):
                         process = read_json(log / stage / 'process.json')
                         if process['success'] is not True or process['exit_code'] != 0 or process['timed_out'] is not False:
@@ -119,6 +121,8 @@ def validate_archive(path, metadata):
                             raise ValueError('clean output mismatch')
                         if metadata.get('proof_path') and (read_json(log / 'clean-proof-manifest.json') != proof[engine] or not trees_equal(log / 'clean-proof-bytes', log / 'proof-bytes')):
                             raise ValueError('clean proof mismatch')
+                        if bound_proof and not trees_equal(log / 'clean-proof-bytes', log / 'clean-output-bytes/_boris/proof'):
+                            raise ValueError('clean proof bytes detached from output')
                 if not trees_equal(pair / 'zig/output-bytes', pair / 'blood/output-bytes') or (metadata.get('proof_path') and not trees_equal(pair / 'zig/proof-bytes', pair / 'blood/proof-bytes')):
                     raise ValueError('engine output mismatch')
         if evaluate_attempts(attempts, recorded.get('retry_reason')) != recorded:
@@ -151,9 +155,11 @@ def validate_suite(archives, candidate_sha, platform_name):
             raise ValueError('candidate or oracle revision mismatch')
         if metadata.get('fixture_pin_sha256') != TRUSTED_FIXTURE_PINS[role] or digest(path / 'fixture-pin.json') != TRUSTED_FIXTURE_PINS[role]:
             raise ValueError('untrusted or swapped fixture pin')
+        if metadata.get('require_boris_proof') is not True or metadata.get('proof_path') != 'dist/_boris/proof':
+            raise ValueError('suite requires complete Boris proof evidence')
         validate_platform(metadata, platform_name)
         try:
-            fixtures[role] = validate_archive(path, metadata)
+            fixtures[role] = validate_archive(path, metadata, bound_proof=True)
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
             raise ValueError(f'{role}: {archive_error(path, exc)}') from exc
         for scenario in ('cold', 'leaf', 'shared'):

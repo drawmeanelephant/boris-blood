@@ -40,9 +40,15 @@ def manifest(root):
 
 
 def verify_proof_inventory(inventory):
+    if not isinstance(inventory, dict):
+        raise ValueError('invalid Boris proof inventory')
     missing = PROOF_FILES - inventory.keys()
     if missing:
         raise ValueError('missing Boris proof files: ' + ', '.join(sorted(missing)))
+    for name in sorted(PROOF_FILES):
+        size = inventory[name].get('bytes') if isinstance(inventory[name], dict) else None
+        if type(size) is not int or size <= 0:
+            raise ValueError(f'empty or invalid Boris proof file: {name}')
 
 
 def trees_equal(left, right):
