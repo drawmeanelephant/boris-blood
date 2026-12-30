@@ -1,5 +1,10 @@
 # Phase 0 spike S1b — EventStream source ranges (issue #12)
 
+> **Historical (2026-12-30):** The EventStream route investigated here
+> was superseded by the Boris-owned Markdown parser/serializer built
+> for M3; see the spike disposition in [PLAN.md](PLAN.md). Kept as the
+> spike record.
+
 Date: 2026-12-24. Boris workspace pin: Blood/pkg-md 0.0.21. Parser patch:
 `feat/md-inline-source-spans`, commit `5f52f75`, based on Blood v0.0.21
 (`37743b769c9addf5c6ed0357caede6d6e8979992`). Upstream proposal:

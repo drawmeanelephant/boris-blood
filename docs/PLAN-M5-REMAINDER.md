@@ -1,4 +1,8 @@
 # M5 remainder · #25 · TL;DR
+
+> **Historical (2026-12-30):** M5 is complete and its milestone is
+> closed; the risks and slices below were the plan of record while the
+> work was open. Kept as the design record. Current status: [PLAN.md](PLAN.md).
 1. **Risk 1 — source coordinates.** Split once and scan adapted bytes while retaining original offsets (Z/pipeline.zig:1189–1254).
 2. **Risk 2 — graph loss.** Recipe wins version selection while relations remain independent (Z/ir_emit.zig:16–39, C/README.md:7).
 3. **Risk 3 — arithmetic drift.** Preserve checked widths, reduction order and overflow fallback (O/cooklang_scale.zig:104–154,282–300).

@@ -1,5 +1,10 @@
 # M6 Hosts — Design Doc
 
+> **Historical (2026-12-30):** M6 is complete and its milestone is
+> closed, with maintainer sign-off recorded on #26. This pre-issue
+> design sketch is kept as the record of how the work was framed.
+> Current status: [PLAN.md](PLAN.md).
+
 Date: 2026-12-26. Status: design (pre-issue).
 Goal per `docs/MILESTONES.md:44-50`: run existing authoring and embedding
 clients without a Zig process. Four sub-issues map 1:1 to the milestone
