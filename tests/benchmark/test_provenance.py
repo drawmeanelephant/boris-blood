@@ -9,10 +9,36 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import benchmark_build
 import benchmark_fixture
+import benchmark_gate
+import benchmark_pinned_fixture
 import benchmark_release
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_pinned_fixture_preparation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            export = root / 'export'
+            for name in ('content/includes', 'content/guides', 'themes/boris', 'static'):
+                (export / name).mkdir(parents=True)
+            (export / 'content/includes/identity.md').write_text('shared\n')
+            (export / 'content/guides/publishing.md').write_text('{{include includes/identity.md}}\n')
+            (export / 'content/other.md').write_text('{{include includes/identity.md}}\n')
+            with mock.patch.object(benchmark_pinned_fixture.parity, 'verify_pin') as verify:
+                first = benchmark_pinned_fixture.prepare(export, root / 'site', root / 'evidence')
+                second = benchmark_pinned_fixture.prepare(export, root / 'site2', root / 'evidence2')
+                self.assertEqual(first, second)
+                verify.assert_called()
+                edits = {n: (first['edits'][n]['path'], (root / 'evidence' / (n + '.md')).read_bytes()) for n in ('leaf', 'shared')}
+                benchmark_release.validate_fixture_pin(first, benchmark_release.manifest(root / 'site'), edits)
+                with self.assertRaises(ValueError):
+                    benchmark_pinned_fixture.prepare(export, root / 'site', root / 'other-evidence')
+                with self.assertRaises(ValueError):
+                    benchmark_pinned_fixture.prepare(export, export / 'site', root / 'evidence3')
+                (export / 'content/other.md').write_text('not a reference')
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    benchmark_pinned_fixture.prepare(export, root / 'site3', root / 'evidence3')
+
     def test_exact_bytes_and_directory_structure(self):
         with tempfile.TemporaryDirectory() as tmp:
             left, right = Path(tmp) / 'left', Path(tmp) / 'right'
@@ -106,6 +132,7 @@ class ProvenanceTests(unittest.TestCase):
             root = Path(tmp)
             first = benchmark_fixture.generate(root / 'a', root / 'ae')
             second = benchmark_fixture.generate(root / 'b', root / 'be')
+            self.assertEqual(benchmark_release.digest(root / 'ae/fixture.json'), benchmark_gate.TRUSTED_FIXTURE_PINS['generated'])
             self.assertEqual(first, second)
             self.assertEqual(hashlib.sha256((root / 'ae/fixture.json').read_bytes()).hexdigest(),
                 'c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32')

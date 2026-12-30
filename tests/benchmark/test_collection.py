@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import platform
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -57,6 +58,55 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(json.loads((args.archive / 'metadata.json').read_text())['mode'], 'rehearsal')
             gate = benchmark_gate.verdict({PLATFORM: args.archive}, 'candidate')
             self.assertEqual(gate['verdict'], 'pending')
+            second = root / 'generated-archive'
+            shutil.copytree(args.archive, second)
+            second_pin = second / 'fixture-pin.json'
+            second_pin.write_text(second_pin.read_text() + '\n')
+            metadata_file = second / 'metadata.json'
+            metadata = json.loads(metadata_file.read_text())
+            metadata['fixture_pin_sha256'] = benchmark_release.digest(second_pin)
+            metadata_file.write_text(json.dumps(metadata))
+            trusted = {'pinned': benchmark_release.digest(args.archive / 'fixture-pin.json'),
+                       'generated': benchmark_release.digest(second_pin)}
+            suite = {'pinned': args.archive, 'generated': second}
+            with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'):
+                benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'fail')
+                with mock.patch.object(benchmark_gate, 'validate_platform'):
+                    self.assertEqual(benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')['verdict'], 'pending')
+                for invalid in ({'pinned': args.archive}, {'pinned': second, 'generated': args.archive},
+                                {'pinned': args.archive, 'generated': args.archive},
+                                {**suite, 'extra': second}):
+                    with self.assertRaises((ValueError, OSError)):
+                        benchmark_gate.validate_suite(invalid, 'candidate', PLATFORM)
+                with self.assertRaises(ValueError):
+                    benchmark_gate.validate_suite(suite, 'different', PLATFORM)
+                original = metadata_file.read_text()
+                for mutate in (lambda m: m['binaries']['blood'].update(sha256='different'),
+                               lambda m: m.update(host_details='different'),
+                               lambda m: m.update(oracle_revision='different')):
+                    changed = json.loads(original)
+                    mutate(changed)
+                    metadata_file.write_text(json.dumps(changed))
+                    with self.assertRaises(ValueError):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                metadata_file.write_text(original)
+                edit = second / 'edit-bytes/shared'
+                edit.write_text('substituted')
+                with self.assertRaises(ValueError):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                edit.write_text('edited shared')
+                (second / 'leaf').rename(second / 'swap')
+                (second / 'shared').rename(second / 'leaf')
+                (second / 'swap').rename(second / 'shared')
+                with self.assertRaisesRegex(ValueError, 'scenario input'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                (second / 'leaf').rename(second / 'swap')
+                (second / 'shared').rename(second / 'leaf')
+                (second / 'swap').rename(second / 'shared')
+                shutil.rmtree(second / 'shared')
+                with self.assertRaises((ValueError, OSError)):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
             self.assertEqual(benchmark_gate.verdict({OTHER_PLATFORM: args.archive}, 'candidate')['verdict'], 'fail')
             self.assertEqual(benchmark_gate.verdict({PLATFORM: args.archive}, 'wrong')['verdict'], 'fail')
             archived_pin = args.archive / 'fixture-pin.json'

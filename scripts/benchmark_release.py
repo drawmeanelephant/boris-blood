@@ -131,6 +131,25 @@ def prepare(source, dest):
             shutil.rmtree(p)
 
 
+def input_manifest(root):
+    """Hash site inputs without including the compiler's output and state."""
+    result = {}
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        base = Path(directory)
+        if base == root:
+            dirs[:] = [name for name in dirs if name not in ('dist', '.boris')]
+        for name in dirs + files:
+            path = base / name
+            if path.is_symlink():
+                raise ValueError('symlink in input tree')
+        for name in files:
+            path = base / name
+            if not path.is_file():
+                raise ValueError('non-regular input')
+            result[path.relative_to(root).as_posix()] = {'bytes': path.stat().st_size, 'sha256': digest(path)}
+    return result
+
+
 def edit(root, relative, replacement):
     path = root / relative
     if path.is_symlink() or not path.is_file() or root.resolve() not in path.resolve().parents:
@@ -294,6 +313,15 @@ def collect(args):
                             if not primed['success']:
                                 raise ValueError(f'{scenario} {engine}: prime failed')
                             edit(root, *edits[scenario])
+                        expected_input = dict(source_manifest)
+                        if scenario != 'cold':
+                            edit_path, edit_data = edits[scenario]
+                            expected_input[edit_path] = {'bytes': len(edit_data), 'sha256': hashlib.sha256(edit_data).hexdigest()}
+                        actual_input = input_manifest(root)
+                        if actual_input != expected_input:
+                            raise ValueError(f'{scenario}: prepared input differs from expected edit')
+                        log.mkdir(parents=True, exist_ok=True)
+                        (log / 'input-manifest.json').write_text(json.dumps(actual_input, sort_keys=True) + '\n')
                         result = run(binaries[engine], root, scenario != 'cold', log / 'measured')
                         if not result['success']:
                             raise ValueError(f'{scenario} {engine}: build failed or timed out')

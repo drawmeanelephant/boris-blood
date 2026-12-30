@@ -80,7 +80,36 @@ The generated `fixture.json` SHA-256 is
 Use `--expected-fixture EVIDENCE/fixture.json` to pin both input and edit
 manifests, `--leaf content/p0001.md --leaf-bytes EVIDENCE/leaf.md` and
 `--shared content/includes/shared.md --shared-bytes EVIDENCE/shared.md`.
-The generated fixture has not yet been validated against both compilers.
+Untimed local clean, leaf and shared-edit smoke checks matched both compilers;
+they do not establish qualification.
+
+Prepare the pinned content, themes and static assets from a clean export of
+`b19bccc3b3acb8be20692d6c7c32750affc982be` using:
+
+```sh
+python3 scripts/benchmark_pinned_fixture.py EXPORT PINNED_SITE PINNED_EVIDENCE
+```
+
+The export is checked against `docs/oracle-corpus.sha256`. Both output paths
+must be new and outside the export. The prepared fixture uses
+`content/guides/publishing.md` as its leaf and the real
+`content/includes/identity.md` shared by multiple pages. Supply its
+`fixture.json`, `leaf.md` and `shared.md` to the existing collector as for
+the generated fixture. Collect each fixture separately on the same host,
+using the same candidate, oracle and binaries. The suite validator expects
+the exact pinned fixture and generated fixture pin bytes, not operator labels.
+
+```sh
+python3 scripts/benchmark_gate.py --candidate-sha SHA \
+  --linux-pinned LINUX_PINNED --linux-generated LINUX_GENERATED \
+  --macos-pinned MACOS_PINNED --macos-generated MACOS_GENERATED
+```
+
+Suite mode checks both archives and all three scenarios per fixture, their
+recorded input manifests, and matching host, toolchain, revision and binary
+metadata. It always reports pending for valid rehearsal evidence. Matching
+host metadata is not proof of physical host identity or isolation. Existing
+single-archive `--linux` and `--macos` validation remains available.
 
 Optional `--candidate-repo` and `--oracle-repo` require clean Git worktrees at
 the supplied full commit SHAs before and after collection. This verifies
