@@ -196,7 +196,39 @@ class CollectionTests(unittest.TestCase):
                     process_file.write_text(json.dumps(altered_process))
                     with self.assertRaisesRegex(ValueError, 'runtime environment mismatch'):
                         benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                for bad_cmd in (
+                    [metadata['binaries']['zig']['path'], 'build', '--quiet', '--input', 'content', '--html-dir', 'dist'],
+                    ['/wrong/binary', 'build', '--quiet', '--input', 'content', '--html-dir', 'dist', '--incremental'],
+                    None,
+                ):
+                    altered_process = json.loads(original_process)
+                    if bad_cmd is None: altered_process.pop('command')
+                    else: altered_process['command'] = bad_cmd
+                    process_file.write_text(json.dumps(altered_process))
+                    with self.assertRaisesRegex(ValueError, 'process command mismatch'):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                for field, bad_val, msg in (
+                    ('wall_seconds', 0, 'invalid process wall_seconds'),
+                    ('wall_seconds', 121.0, 'invalid process wall_seconds'),
+                    ('wall_seconds', True, 'invalid process wall_seconds'),
+                    ('peak_rss_bytes', 0, 'invalid process peak_rss_bytes'),
+                    ('peak_rss_bytes', 1024.5, 'invalid process peak_rss_bytes'),
+                    ('peak_rss_bytes', None, 'invalid process peak_rss_bytes'),
+                ):
+                    altered_process = json.loads(original_process)
+                    altered_process[field] = bad_val
+                    process_file.write_text(json.dumps(altered_process))
+                    with self.assertRaisesRegex(ValueError, msg):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
                 process_file.write_text(original_process)
+                cold_process = second / 'cold/set-01/warmup/blood/measured/process.json'
+                original_cold = cold_process.read_text()
+                altered_cold = json.loads(original_cold)
+                altered_cold['command'].append('--incremental')
+                cold_process.write_text(json.dumps(altered_cold))
+                with self.assertRaisesRegex(ValueError, 'process command mismatch'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                cold_process.write_text(original_cold)
                 changed_build = {engine: dict(row) for engine, row in build.items()}
                 changed_build['zig']['source_tree'] = 'different'
                 with mock.patch.object(benchmark_gate, 'suite_build_records', side_effect=[build, changed_build]), self.assertRaisesRegex(ValueError, 'build records differ'):
