@@ -179,6 +179,25 @@ mismatch as a failure; explicitly skipping it does not make it a match.
    in worker completion order, so exact diagnostics are not guaranteed when
    multiple pages fail concurrently. `tests/jobs_parity.py` covers matching
    clean, warm and single-failure builds and Blood's deterministic failure rule.
+
+   A 30-run probe on macOS arm64 used three invalid XHTML pages with `-j 1`
+   and `-j 4`, with and without incremental mode and quiet mode. For every
+   `-j 4` combination, pinned Zig produced six distinct byte-level stream
+   variants; its `-j 1` runs and both Blood settings produced one variant per
+   combination. Every failed run left the full prior tree, including cache
+   files and a binary sentinel, byte-identical. The [raw observations](evidence/issue-126/jobs-failures-macos-arm64.json)
+   include complete stdout and stderr as base64, readable stderr, exit codes,
+   frequencies and a digest inventory. The oracle source revision is
+   `b19bccc3b3acb8be20692d6c7c32750affc982be`; the candidate was commit
+   `e97a85aee1cbf89863f1b6735585a7df793e9570`.
+
+   Run `python3 -B tests/jobs_failure_probe.py --oracle ZIG_BIN --candidate
+   BLOOD_BIN --out jobs-failures.json` to repeat this experiment. Both macOS
+   and Ubuntu parity jobs run it and retain the JSON in their parity artifacts;
+   Linux results from the new probe have not yet been observed locally. Zig's
+   worker code checks its shared error before claiming work, but already-running
+   workers can each emit a diagnostic before recording that error. Reproducing
+   one timing-dependent byte sequence cannot guarantee parity on the next run.
 2. **Extend incremental reuse.** Fragment targets with adapter inputs still
    render during preflight. Markdown fragment targets reuse verified heading
    rows on warm incremental builds.
