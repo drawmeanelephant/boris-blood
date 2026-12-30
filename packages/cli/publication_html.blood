@@ -6,7 +6,7 @@ fn publication_escape(text: str) -> str {
     finish(mut b)
 }
 
-fn publication_head(strict: bool, xhtml: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>, defaults: boris.core.PlanHeadDefaults) -> str {
+priv fn publication_head(strict: bool, xhtml: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>, defaults: boris.core.PlanHeadDefaults) -> str {
     let b = std.bytes.Bytes.new()
     let url = publication_escape("${base}/${html_route(page.id)}")
     let title = publication_escape(boris.core.display_title(page))

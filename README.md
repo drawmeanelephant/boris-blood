@@ -44,7 +44,7 @@ spec](docs/REPLACEMENT.md), and the [engineering plan](docs/PLAN.md).
 
 ## Run the spike CLI
 
-Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25).
+Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.28).
 From the repository root:
 
     blood pkg fetch

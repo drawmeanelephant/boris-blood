@@ -1,7 +1,7 @@
 # Packaging rehearsal
 
 The manual **Packaging rehearsal** workflow builds the selected workflow ref on
-Ubuntu 24.04 x86-64 and macOS 15 arm64 with the same pinned Blood 0.0.25
+Ubuntu 24.04 x86-64 and macOS 15 arm64 with the same pinned Blood 0.0.28
 archives as CI. It uploads separate workflow artifacts; it does not create a tag,
 release, or publish a distribution. Every archive is explicitly labelled
 `rehearsal`, including builds of tags. This workflow cannot certify review or

@@ -2731,7 +2731,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     if obsolete is .Some(path) { std.sys.Fs.remove(std.path.join(out, path))? }
     scrub_stale_outputs(config, records, prior_static)?
     // A failed check does not fail the build, so it must stay visible under --quiet.
-    if !outcome.warnings.is_empty() { let _: () = try { std.sys.Stdio.write_err_bytes(outcome.warnings)? } catch { std.sys.IoError { .. } => {} } }
+    if !outcome.warnings.is_empty() { let _: () = std.sys.Stdio.write_err_bytes(outcome.warnings) ?? () }
     // Only a committed single target can supply proof for the report.
     if !config.report.is_empty() && !config.multi_target { stats.checks = outcome.checks.clone() }
     stats.verdict = outcome.verdict.clone()

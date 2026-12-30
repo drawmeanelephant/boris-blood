@@ -152,7 +152,7 @@ fn push_code_block(mut out: std.bytes.Bytes, info: Vec<u8>, content: Vec<u8>) {
 
 /// Writes a node's start. Returns true when an end tag must follow its
 /// children.
-fn push_open(src: [u8], doc: Document, id: u64, bare: bool, strict: bool, mut f: FootnoteNumbers, mut out: std.bytes.Bytes) -> bool {
+priv fn push_open(src: [u8], doc: Document, id: u64, bare: bool, strict: bool, mut f: FootnoteNumbers, mut out: std.bytes.Bytes) -> bool {
     let node: Node = doc.nodes[id]
     match node.kind {
         .Document => {}
@@ -271,7 +271,7 @@ fn is_paragraph(doc: Document, id: u64) -> bool {
 
 /// Queues children in reverse. Paragraphs in tight items drop their tags, and
 /// a newline separates `<li>` or `<dd>` from the first block-level child.
-fn push_children(doc: Document, id: u64, tight_item: bool, strict: bool, mut stack: Vec<Frame>) {
+priv fn push_children(doc: Document, id: u64, tight_item: bool, strict: bool, mut stack: Vec<Frame>) {
     let node: Node = doc.nodes[id]
     let children: [u64] = node.children
     if node.kind is .Footnote { return }
