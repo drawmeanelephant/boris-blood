@@ -65,6 +65,7 @@ struct CliConfig {
     check_max_age: Option<i64>
     site: Option<boris.core.PlanSite> = .None
     head_url: Option<str> = .None
+    head_defaults: boris.core.PlanHeadDefaults = boris.core.PlanHeadDefaults {}
     ogp_required: bool = false
     pages_base_url: str = ""
     pages_origin: str = ""
@@ -1928,6 +1929,12 @@ fn selected_layout(config: CliConfig, preflight: HtmlPreflight, page: boris.core
     preflight.layouts.get(selector) ?? preflight.layout.clone()
 }
 
+fn head_failure(config: CliConfig, reason: str, mut stats: BuildStats) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    report_diagnostics([boris.core.make_diag(config.layout_label, "EHEAD", 0, 0,
+        "target '${config.target}' compiler-owned head metadata: ${reason}",
+        "Use a target-local public base and declared image, put {{head}} directly inside <head>, and remove hand-authored owned tags")], mut stats)?
+}
+
 fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: BuildStats) -> Result<HtmlPreflight, u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let pages: Vec<boris.core.Page> = compiled.pages.clone()
     for page in pages.view_of() {
@@ -1952,6 +1959,14 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         .Ok(loaded) => loaded,
         .Err(code) => return .Err(code),
     }
+    if config.head_url.is_some() {
+        if config.head_defaults.image_path.is_some() && config.static_dir.is_empty() {
+            return .Err(head_failure(config, "HeadImageMissing", mut stats)?)
+        }
+        if config.head_defaults.twitter_card == .Some("summary_large_image") && config.head_defaults.image_path.is_none() {
+            return .Err(head_failure(config, "InvalidHead", mut stats)?)
+        }
+    }
     if !config.static_dir.is_empty() {
         let dir = config.static_dir
         if !std.sys.Fs.exists(dir)? {
@@ -1963,6 +1978,9 @@ fn preflight_html(config: CliConfig, compiled: boris.core.Compiled, mut stats: B
         let entries: Vec<str> = []
         if collect_static_walk(dir, "", mut entries)? {
             return .Err(watch_static_error(config, mut stats, "StaticSymlink", "Remove the symlink under static directory \"${dir}\"; static entries must be regular files"))
+        }
+        if config.head_url.is_some() && config.head_defaults.image_path is .Some(image) {
+            if !entries.contains(image) { return .Err(head_failure(config, "HeadImageMissing", mut stats)?) }
         }
         let theme_paths: Vec<str> = theme_output_paths(config.html_layout)?
         for entry in entries.view_of() {
@@ -2054,7 +2072,7 @@ fn render_page_result(config: CliConfig, preflight: HtmlPreflight, cache: Render
     }
     let slots = boris.core.build_slot_values(preflight.pages, index, body, preflight.footer, layout, config.html4)
     if config.head_url is .Some(base) {
-        if !boris.core.is_draft(page) { slots.head = publication_head(config.html4, config.xhtml, base, page, config.rss) }
+        if !boris.core.is_draft(page) { slots.head = publication_head(config.html4, config.xhtml, base, page, config.rss, config.head_defaults) }
     }
     let html: str = boris.core.render_layout(layout, slots)
     if config.html4 && strict_document_error(html) is .Some(reason) {
@@ -2553,9 +2571,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     }
     if config.html4 && config.head_url.is_some() {
         if config.ogp_required {
-            return report_diagnostics([boris.core.make_diag(config.layout_label, "EHEAD", 0, 0,
-                "target '${config.target}' compiler-owned head metadata: HeadOgpUnsupported",
-                "Use a target-local public base and declared image, put {{head}} directly inside <head>, and remove hand-authored owned tags")], mut stats)?
+            return head_failure(config, "HeadOgpUnsupported", mut stats)?
         }
         let warning = boris.core.make_diag(config.layout_label, "WHEADOGP", 0, 0,
             "HTML 4.01 Strict omits optional OpenGraph and article property tags; canonical, description, Twitter and RSS links remain available",
@@ -3149,6 +3165,7 @@ fn run_profile(config: CliConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     resolved.target = target.name.clone()
     resolved.site = plan.site.clone()
     resolved.head_url = target.head_url.clone()
+    resolved.head_defaults = target.head_defaults.clone()
     resolved.ogp_required = target.ogp_required
     resolved.html4 = target.html_profile == .Some("html4_strict")
     resolved.xhtml = target.html_profile == .Some("xhtml")

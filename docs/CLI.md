@@ -92,9 +92,13 @@ generated slots, against Boris’s conservative Strict subset. An
 include the line and byte column in the assembled HTML. Strict builds
 also check the generated proof page before publication.
 
-The 111 profile comparisons cover HTML, XHTML and Strict, including body
+The 120 profile comparisons cover HTML, XHTML and Strict, including body
 refusals, layout errors, proof files, head metadata, and incremental switches
-between HTML and XHTML.
+between HTML and XHTML. The Pages cases cover plan, build and validate with
+`head.defaults.description`, a static image (`source`, `path`, `alt`) and
+`twitter_card`. A page summary takes precedence over the default description.
+A missing static image or a large card without an image fails before publication.
+Theme and content images and per-page head overrides remain unsupported.
 
 ```sh
 python3 -B tests/target_profile_parity.py --corpus "$Z" --oracle "$Z/zig-out/bin/boris" --candidate "$tmp/boris"

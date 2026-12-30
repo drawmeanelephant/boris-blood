@@ -94,6 +94,22 @@ def strict_cases():
 
 def cases(corpus):
     yield from strict_cases()
+    base = "https://example.github.io/project"
+    for image in ("og-card.png", "missing.png", None):
+        defaults = {"description": 'Fallback & "quoted"', "twitter_card": "summary_large_image"}
+        if image:
+            defaults["image"] = {"source": "static", "path": image, "alt": "A & B"}
+        profile = {"format": "boris-publication-profile", "schema_version": 1,
+                   "site": {"url": base},
+                   "publication": {"target": "github-pages", "base_url": base,
+                                   "origin": "https://example.github.io", "base_path": "/project"},
+                   "targets": [{"name": "public", "output": "dist", "public": True,
+                                "theme": "themes/boris", "static": {"dir": "static"},
+                                "sitemap": {"path": "sitemap.xml"},
+                                "head": {"enabled": True, "base_url": base, "defaults": defaults}}]}
+        for command in ("plan", "build --quiet", "validate"):
+            yield f"{command} --profile pages.json", dict(
+                content=str(corpus / "content"), existing_files=[("pages.json", json.dumps(profile).encode())])
     for root in ("docs/contracts/fixtures/valid/content", "content"):
         for probe in (f"build {PROFILE}", f"validate {PROFILE} --report report.json"):
             yield probe, dict(content=str(corpus / root))
@@ -131,6 +147,10 @@ def main():
     failures = 0
     for count, (probe, case) in enumerate(cases(args.corpus), 1):
         zig, blood, fields = inventory.compare_probe(args, case, probe)
+        if probe.endswith("--profile pages.json"):
+            defaults = json.loads(case["existing_files"][0][1])["targets"][0]["head"]["defaults"]
+            valid = defaults.get("image", {}).get("path") == "og-card.png"
+            assert zig["exit"] == (0 if valid or probe.startswith("plan") else 1), zig["stderr"]
         if probe == BOTH and case == fixture(PAGE):
             assert zig["exit"] == 0 and zig["tree"]["site/index.html"] != zig["tree"]["book/index.html"]
         if fields:

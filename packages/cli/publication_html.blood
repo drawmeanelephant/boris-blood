@@ -6,20 +6,30 @@ fn publication_escape(text: str) -> str {
     finish(mut b)
 }
 
-fn publication_head(strict: bool, xhtml: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>) -> str {
+fn publication_head(strict: bool, xhtml: bool, base: str, page: boris.core.Page, rss: Option<boris.core.PlanRssProj>, defaults: boris.core.PlanHeadDefaults) -> str {
     let b = std.bytes.Bytes.new()
     let url = publication_escape("${base}/${html_route(page.id)}")
     let title = publication_escape(boris.core.display_title(page))
+    let description = if page.summary.is_some() { page.summary.clone() } else { defaults.description.clone() }
+    let card = defaults.twitter_card.clone() ?? "summary"
     let kind: str = if page.published_at.is_some() { "article" } else { "website" }
     b.push_str("<link rel=\"canonical\" href=\"${url}\">\n")
-    if page.summary is .Some(text) { b.push_str("<meta name=\"description\" content=\"${publication_escape(text)}\">\n") }
+    if description is .Some(text) { b.push_str("<meta name=\"description\" content=\"${publication_escape(text)}\">\n") }
     if !strict {
         b.push_str("<meta property=\"og:url\" content=\"${url}\">\n<meta property=\"og:title\" content=\"${title}\">\n<meta property=\"og:type\" content=\"${kind}\">\n")
-        if page.summary is .Some(text) { b.push_str("<meta property=\"og:description\" content=\"${publication_escape(text)}\">\n") }
+        if description is .Some(text) { b.push_str("<meta property=\"og:description\" content=\"${publication_escape(text)}\">\n") }
         if page.published_at is .Some(date) { b.push_str("<meta property=\"article:published_time\" content=\"${date}\">\n") }
     }
-    b.push_str("<meta name=\"twitter:card\" content=\"summary\">\n<meta name=\"twitter:title\" content=\"${title}\">\n")
-    if page.summary is .Some(text) { b.push_str("<meta name=\"twitter:description\" content=\"${publication_escape(text)}\">\n") }
+    b.push_str("<meta name=\"twitter:card\" content=\"${card}\">\n<meta name=\"twitter:title\" content=\"${title}\">\n")
+    if description is .Some(text) { b.push_str("<meta name=\"twitter:description\" content=\"${publication_escape(text)}\">\n") }
+    if defaults.image_path is .Some(path) {
+        let image = projection_url(base, path)
+        let alt = publication_escape(defaults.image_alt.clone() ?? "")
+        if !strict {
+            b.push_str("<meta property=\"og:image\" content=\"${image}\">\n<meta property=\"og:image:alt\" content=\"${alt}\">\n")
+        }
+        b.push_str("<meta name=\"twitter:image\" content=\"${image}\">\n<meta name=\"twitter:image:alt\" content=\"${alt}\">\n")
+    }
     if rss is .Some(feed) {
         b.push_str("<link rel=\"alternate\" type=\"application/rss+xml\" href=\"${publication_escape(base)}/${publication_escape(feed.path)}\">\n")
     }
