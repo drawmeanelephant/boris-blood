@@ -33,7 +33,7 @@ class CollectionTests(unittest.TestCase):
                 args = argparse.Namespace(fixture=fixture, zig=binary, blood=binary, archive=root / 'archive',
                     leaf='content/leaf', shared='content/shared', leaf_bytes=replacement, shared_bytes=replacement,
                     candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test', host_details='test')
-                def fake_run(binary, site, incremental, log):
+                def fake_run(binary, site, incremental, log, runtime):
                     (site / 'dist').mkdir(exist_ok=True)
                     (site / 'dist/index').write_text('same')
                     log.mkdir(parents=True)
@@ -102,8 +102,8 @@ class CollectionTests(unittest.TestCase):
             # of the synthetic baseline. Explicit ratio cases follow below.
             run_process = benchmark_release.run
 
-            def stable_run(binary, root, incremental, log):
-                result = run_process(binary, root, incremental, log)
+            def stable_run(binary, root, incremental, log, runtime):
+                result = run_process(binary, root, incremental, log, runtime)
                 self.assertGreater(result['wall_seconds'], 0)
                 self.assertGreater(result['peak_rss_bytes'], 0)
                 result.update(wall_seconds=1.0, peak_rss_bytes=1024)
@@ -178,6 +178,25 @@ class CollectionTests(unittest.TestCase):
             build = {engine: {key: 'same' for key in ('source_revision', 'source_tree', 'source_tar_sha256', 'argv', 'build_tool_sha256', 'tool_version', 'environment', 'artifact_path', 'artifact_sha256')} for engine in ('zig', 'blood')}
             with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'), mock.patch.object(benchmark_gate, 'suite_build_records', return_value=build):
                 benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                original_env_meta = metadata_file.read_text()
+                for env in (None, {'LC_ALL': 'not-C'}):
+                    altered = json.loads(original_env_meta)
+                    if env is None: altered.pop('runtime_environment')
+                    else: altered['runtime_environment'] = env
+                    metadata_file.write_text(json.dumps(altered))
+                    with self.assertRaisesRegex(ValueError, 'runtime environment'):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                metadata_file.write_text(original_env_meta)
+                process_file = second / 'leaf/set-01/warmup/zig/prime/process.json'
+                original_process = process_file.read_text()
+                for missing in (True, False):
+                    altered_process = json.loads(original_process)
+                    if missing: altered_process.pop('environment')
+                    else: altered_process['environment']['TZ'] = 'different'
+                    process_file.write_text(json.dumps(altered_process))
+                    with self.assertRaisesRegex(ValueError, 'runtime environment mismatch'):
+                        benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                process_file.write_text(original_process)
                 changed_build = {engine: dict(row) for engine, row in build.items()}
                 changed_build['zig']['source_tree'] = 'different'
                 with mock.patch.object(benchmark_gate, 'suite_build_records', side_effect=[build, changed_build]), self.assertRaisesRegex(ValueError, 'build records differ'):
@@ -352,7 +371,7 @@ class CollectionTests(unittest.TestCase):
                 candidate_sha='candidate', oracle_revision='oracle', blood_toolchain='test', zig_toolchain='test',
                 host_details='synthetic', retry=lambda scenario: reasons.append(scenario) or 'load investigated')
 
-            def fake_run(binary, site, incremental, log):
+            def fake_run(binary, site, incremental, log, runtime):
                 output = site / 'dist'
                 output.mkdir(exist_ok=True)
                 (output / 'index').write_text('same')

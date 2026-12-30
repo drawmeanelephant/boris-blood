@@ -49,6 +49,15 @@ incremental state for each edit run, compares complete `dist` directory structur
 compares edit output with a clean rebuild of each engine. Output and optional
 proof trees, including clean rebuilds, are archived and rechecked byte for byte
 by the archive validator. This can use substantial storage.
+Every prime, measured and clean process receives only `PATH=/usr/bin:/bin`,
+`LC_ALL=C`, `TZ=UTC`, and fresh private `HOME` and `TMPDIR` directories. The
+same private paths are reused after clearing between processes; setup and
+cleanup are outside timing. The archive records normalized placeholders for
+those paths, and suite validation requires the settings on every process.
+Ambient variables, including secrets and runtime overrides, are not passed.
+Raw process logs remain unmodified. Operating systems or programs may add
+their own process-local environment values; these records are not an
+attestation of the full execution environment.
 Outside timed execution, the collector checks the private input tree after
 each successful prime, measured and clean build. It records post-build input
 manifests and, on mismatch, the changed paths alongside process logs. `dist`

@@ -8,7 +8,7 @@ import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
-from benchmark_release import digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
+from benchmark_release import RUNTIME_SETTINGS, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 TRUSTED_FIXTURE_PINS = {
     'pinned': '90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194',
@@ -80,6 +80,8 @@ def validate_archive(path, metadata, bound_proof=False):
                 raise ValueError('measured executable does not match build')
     if metadata.get('require_boris_proof') and metadata.get('proof_path') != 'dist/_boris/proof':
         raise ValueError('invalid Boris proof path')
+    if bound_proof and metadata.get('runtime_environment') != RUNTIME_SETTINGS:
+        raise ValueError('missing or divergent runtime environment')
     scenarios = {}
     for scenario in ('cold', 'leaf', 'shared'):
         directory = path / scenario
@@ -109,6 +111,8 @@ def validate_archive(path, metadata, bound_proof=False):
                             raise ValueError('proof bytes detached from output')
                     for stage in (('measured',) if scenario == 'cold' else ('prime', 'measured', 'clean')):
                         process = read_json(log / stage / 'process.json')
+                        if bound_proof and process.get('environment') != RUNTIME_SETTINGS:
+                            raise ValueError(f'{scenario} {stage}: runtime environment mismatch')
                         if process['success'] is not True or process['exit_code'] != 0 or process['timed_out'] is not False:
                             raise ValueError('failed process')
                         for file in ('stdout', 'stderr'):
@@ -227,7 +231,7 @@ def validate_suite(archives, candidate_sha, platform_name):
                                 raise ValueError(f'{scenario} {stage}: post-build input mismatch')
         records[role] = metadata
     first, second = records['pinned'], records['generated']
-    for field in ('candidate_sha', 'oracle_revision', 'blood_toolchain', 'zig_toolchain', 'host_details', 'observed_host', 'platform', 'machine'):
+    for field in ('candidate_sha', 'oracle_revision', 'blood_toolchain', 'zig_toolchain', 'host_details', 'observed_host', 'platform', 'machine', 'runtime_environment'):
         if first[field] != second[field]:
             raise ValueError('fixture archives disagree on ' + field)
     for engine in ('zig', 'blood'):
