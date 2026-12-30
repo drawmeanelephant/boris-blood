@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and exercise a non-release Boris archive on the current host."""
+"""Create a non-release Boris archive on the current host."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,6 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = ROOT / 'tests' / 'packaging-docs-sha256.json'
 
 
 def digest(path):
@@ -70,44 +69,6 @@ def main():
         checksum = digest(archive)
         (output / (name + '.sha256')).write_text(f'{checksum}  {archive.name}\n')
         (output / (name + '.provenance.json')).write_text(json.dumps(provenance, indent=2, sort_keys=True) + '\n')
-        transferred = root / 'transfer.tar.gz'
-        shutil.copyfile(archive, transferred)
-        if digest(transferred) != checksum:
-            raise RuntimeError('transferred archive checksum mismatch')
-        modified = root / 'modified.tar.gz'
-        shutil.copyfile(transferred, modified)
-        with modified.open('ab') as f:
-            f.write(b'tampered')
-        if digest(modified) == checksum:
-            raise RuntimeError('modified archive passed checksum verification')
-        print('checksum: transferred archive matches; modified archive rejected', flush=True)
-        install = root / 'install'
-        install.mkdir()
-        with tarfile.open(transferred, 'r:gz') as tar:
-            tar.extractall(install)
-        binary = install / name / 'boris'
-        site_parent = root / 'outside-checkout'
-        site_parent.mkdir()
-        env = os.environ.copy()
-        env.pop('BORIS_ZIG_ROOT', None)
-        env['PATH'] = '/usr/bin:/bin'
-        if shutil.which('zig', path=env['PATH']):
-            raise RuntimeError('zig is present on the standalone PATH')
-        run([str(binary), 'init', 'site', '--type', 'docs'], cwd=site_parent, env=env)
-        site = site_parent / 'site'
-        run([str(binary), 'validate', '--profile', 'boris.json'], cwd=site, env=env)
-        run([str(binary), 'build', '--profile', 'boris.json'], cwd=site, env=env)
-        expected = json.loads(EXPECTED.read_text())
-        actual = inventory(site / 'dist')
-        if actual != expected:
-            raise RuntimeError(f'output differs from oracle baseline: {sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))}')
-        print(f'complete output matches oracle baseline: {len(actual)} files', flush=True)
-        (site / 'content' / 'index.md').write_text('---\nid: broken\nparent: missing\n---\n# Broken\n')
-        result = subprocess.run([str(binary), 'validate', '--profile', 'boris.json'], cwd=site, env=env, capture_output=True, text=True)
-        if result.returncode != 1:
-            raise RuntimeError(f'invalid validation returned {result.returncode}: {result.stderr}')
-        print('invalid validation rejected (exit 1)', flush=True)
-        print(f'archive sha256: {checksum}  {archive.name}', flush=True)
 
 
 if __name__ == '__main__':

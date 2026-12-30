@@ -4,19 +4,11 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
-          - os: macos-15
-            platform: macos-arm64
-            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
-    runs-on: ${{ matrix.os }}
+  build_linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -25,23 +17,102 @@ jobs:
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-${{ matrix.platform }}.tar.gz'
-          echo '${{ matrix.sha256 }}  blood.tar.gz' | shasum -a 256 -c -
+          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz'
+          echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz' | shasum -a 256 -c -
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
           chmod +x toolchain/blood
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
-      - name: Package and exercise outside checkout
+      - name: Build rehearsal package
+        id: package
         shell: bash
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/package"
-          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/rehearsal.log"
+          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
           git diff --exit-code -- package.lock
-      - name: Retain rehearsal artifacts and log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
+          cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: packaging-rehearsal-${{ matrix.platform }}
+          name: packaging-build-linux-x86_64
           path: ${{ runner.temp }}/package/
           if-no-files-found: error
+  verify_linux:
+    needs: build_linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: packaging-build-linux-x86_64
+          path: ${{ runner.temp }}/package
+      - name: Verify transferred package on fresh host
+        shell: bash
+        env:
+          BUILDER_DIGEST: ${{ needs.build_linux.outputs.digest }}
+        run: |
+          set -o pipefail
+          python3 "$RUNNER_TEMP/package/verify_package.py" "$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json" 2>&1 | tee "$RUNNER_TEMP/verification.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packaging-verification-linux-x86_64
+          path: ${{ runner.temp }}/verification.log
+          if-no-files-found: warn
+  build_macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Blood
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 -o blood.tar.gz 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz'
+          echo 'd480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  blood.tar.gz' | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          chmod +x toolchain/blood
+          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - name: Build rehearsal package
+        id: package
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/package"
+          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
+          git diff --exit-code -- package.lock
+          echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
+          cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaging-build-macos-arm64
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+  verify_macos:
+    needs: build_macos
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: packaging-build-macos-arm64
+          path: ${{ runner.temp }}/package
+      - name: Verify transferred package on fresh host
+        shell: bash
+        env:
+          BUILDER_DIGEST: ${{ needs.build_macos.outputs.digest }}
+        run: |
+          set -o pipefail
+          python3 "$RUNNER_TEMP/package/verify_package.py" "$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json" 2>&1 | tee "$RUNNER_TEMP/verification.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packaging-verification-macos-arm64
+          path: ${{ runner.temp }}/verification.log
+          if-no-files-found: warn
