@@ -85,11 +85,19 @@ class ProvenanceTests(unittest.TestCase):
                     benchmark_release.clean_revision(root, revision)
 
     def test_boris_proof_inventory_rejects_missing_files(self):
-        inventory = {name: {} for name in benchmark_release.PROOF_FILES}
+        inventory = {name: {'bytes': 1} for name in benchmark_release.PROOF_FILES}
         benchmark_release.verify_proof_inventory(inventory)
         del inventory['proof-pack.json']
         with self.assertRaisesRegex(ValueError, 'proof-pack.json'):
             benchmark_release.verify_proof_inventory(inventory)
+
+    def test_boris_proof_inventory_rejects_empty_files(self):
+        for name in benchmark_release.PROOF_FILES:
+            inventory = {key: {'bytes': 1} for key in benchmark_release.PROOF_FILES}
+            for entry in ({'bytes': 0}, {'bytes': True}, {}, None):
+                inventory[name] = entry
+                with self.subTest(name=name, entry=entry), self.assertRaisesRegex(ValueError, name):
+                    benchmark_release.verify_proof_inventory(inventory)
 
     def test_host_screen_never_approves_unverified_host(self):
         m2 = {'system': 'Darwin', 'machine': 'arm64', 'cpu': 'Apple M2', 'ram_bytes': 16 * 1024 ** 3}
