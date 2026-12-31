@@ -1,7 +1,6 @@
 namespace boris.core
 
-fn bm_html_escape(mut out: std.bytes.Bytes, value: str, attribute: bool) {
-    let bytes: [u8] = value
+fn bm_html_escape_bytes(mut out: std.bytes.Bytes, bytes: [u8], attribute: bool) {
     for byte in bytes {
         if byte == 38 { out.push_str("&amp;") }
         else if byte == 60 { out.push_str("&lt;") }
@@ -11,10 +10,93 @@ fn bm_html_escape(mut out: std.bytes.Bytes, value: str, attribute: bool) {
     }
 }
 
+fn bm_html_escape(mut out: std.bytes.Bytes, value: str, attribute: bool) {
+    bm_html_escape_bytes(mut out, value, attribute)
+}
+
+fn bm_html_href_safe(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) ||
+        b == 45 || b == 46 || b == 95 || b == 126 || b == 33 || b == 42 || b == 39 ||
+        b == 40 || b == 41 || b == 44 || b == 59 || b == 58 || b == 38 || b == 61 ||
+        b == 43 || b == 36 || b == 35 || b == 64 || b == 47 || b == 37 || b == 63
+}
+
+fn bm_html_href(mut out: std.bytes.Bytes, value: str) {
+    let hex: str = "0123456789ABCDEF"
+    let bytes: [u8] = value
+    for b in bytes {
+        if b == 38 {
+            out.push_str("&amp;")
+        } else if bm_html_href_safe(b) {
+            out.push_byte(b)
+        } else {
+            let hi: u64 = (b / 16).to_u64()
+            let lo: u64 = (b % 16).to_u64()
+            out.push_byte(37)
+            out.push_str(hex[hi..hi + 1])
+            out.push_str(hex[lo..lo + 1])
+        }
+    }
+}
+
 fn bm_html_inline(mut out: std.bytes.Bytes, children: Vec<BodyInline>) {
-    for child in children.view_of() {
+    for child in body_normalize(children).view_of() {
         match child {
             .Text(value) => bm_html_escape(mut out, value, false),
+            .SoftBreak => out.push_byte(10),
+            .HardBreak => out.push_str("<br />\n"),
+            .Code(value) => {
+                out.push_str("<code>")
+                bm_html_escape(mut out, value, false)
+                out.push_str("</code>")
+            }
+            .Emph(inner) => {
+                out.push_str("<em>")
+                bm_html_inline(mut out, inner.clone())
+                out.push_str("</em>")
+            }
+            .Strong(inner) => {
+                out.push_str("<strong>")
+                bm_html_inline(mut out, inner.clone())
+                out.push_str("</strong>")
+            }
+            .Strike(inner) => {
+                out.push_str("<del>")
+                bm_html_inline(mut out, inner.clone())
+                out.push_str("</del>")
+            }
+            .Link { destination, title, children: inner } => {
+                out.push_str("<a href=\"")
+                bm_html_href(mut out, destination)
+                out.push_byte(34)
+                match title {
+                    .Some(value) => {
+                        out.push_str(" title=\"")
+                        bm_html_escape(mut out, value, true)
+                        out.push_byte(34)
+                    }
+                    .None => {}
+                }
+                out.push_byte(62)
+                bm_html_inline(mut out, inner.clone())
+                out.push_str("</a>")
+            }
+            .Image { destination, title, alt } => {
+                out.push_str("<img src=\"")
+                bm_html_href(mut out, destination)
+                out.push_str("\" alt=\"")
+                bm_html_escape(mut out, alt, true)
+                out.push_byte(34)
+                match title {
+                    .Some(value) => {
+                        out.push_str(" title=\"")
+                        bm_html_escape(mut out, value, true)
+                        out.push_byte(34)
+                    }
+                    .None => {}
+                }
+                out.push_str(" />")
+            }
             .EndnoteRef(number, occurrence) => {
                 out.push_str("<sup id=\"fnref-")
                 out.push_u64(number)
@@ -25,22 +107,6 @@ fn bm_html_inline(mut out: std.bytes.Bytes, children: Vec<BodyInline>) {
                 out.push_str("\">")
                 out.push_u64(number)
                 out.push_str("</a></sup>")
-            }
-            .Link(destination, title, children) => {
-                out.push_str("<a href=\"")
-                bm_html_escape(mut out, destination, true)
-                out.push_str("\"")
-                match title {
-                    .Some(value) => {
-                        out.push_str(" title=\"")
-                        bm_html_escape(mut out, value, true)
-                        out.push_str("\"")
-                    }
-                    .None => {}
-                }
-                out.push_str(">")
-                bm_html_inline(mut out, children)
-                out.push_str("</a>")
             }
         }
     }
@@ -70,8 +136,115 @@ fn bm_html_footnote(mut out: std.bytes.Bytes, note: BodyFootnote) {
 fn bm_html_endnotes(mut out: std.bytes.Bytes, notes: Vec<BodyFootnote>) {
     if notes.len() == 0 { return }
     out.push_str("<section class=\"endnotes\"><ol>\n")
-    for note in notes.view_of() { bm_html_footnote(mut out, note) }
+    for note in notes.view_of() { bm_html_footnote(mut out, note.clone()) }
     out.push_str("</ol></section>\n")
+}
+
+fn bm_html_align(align: BodyAlign) -> str {
+    match align {
+        .None => "",
+        .Left => " align=\"left\"",
+        .Center => " align=\"center\"",
+        .Right => " align=\"right\"",
+    }
+}
+
+fn bm_html_thead(mut out: std.bytes.Bytes, header: Vec<Vec<BodyInline>>, align: Vec<BodyAlign>) {
+    out.push_str("<thead>\n<tr>")
+    for i in 0..header.len() {
+        let kind: str = bm_html_align(if i < align.len() { align[i] } else { .None })
+        out.push_str("\n<th")
+        out.push_str(kind)
+        out.push_byte(62)
+        bm_html_inline(mut out, header[i].clone())
+        out.push_str("</th>")
+    }
+    out.push_str("\n</tr>\n</thead>\n")
+}
+
+fn bm_html_rows(mut out: std.bytes.Bytes, rows: Vec<Vec<Vec<BodyInline>>>, align: Vec<BodyAlign>) {
+    if rows.is_empty() { return }
+    out.push_str("<tbody>\n")
+    for row in rows.view_of() {
+        out.push_str("<tr>")
+        for i in 0..row.len() {
+            let kind: str = bm_html_align(if i < align.len() { align[i] } else { .None })
+            out.push_str("\n<td")
+            out.push_str(kind)
+            out.push_byte(62)
+            bm_html_inline(mut out, row[i].clone())
+            out.push_str("</td>")
+        }
+        out.push_str("\n</tr>\n")
+    }
+    out.push_str("</tbody>\n")
+}
+
+fn bm_html_checkbox(mut out: std.bytes.Bytes, checked: bool) {
+    if checked {
+        out.push_str("<input checked=\"\" disabled=\"\" type=\"checkbox\"> ")
+    } else {
+        out.push_str("<input disabled=\"\" type=\"checkbox\"> ")
+    }
+}
+
+fn bm_html_list(mut out: std.bytes.Bytes, ordered: bool, start: Option<u64>, tight: bool, items: Vec<BodyListItem>) {
+    if !ordered {
+        out.push_str("<ul>\n")
+    } else {
+        match start {
+            .Some(first) => {
+                if first == 1 {
+                    out.push_str("<ol>\n")
+                } else {
+                    out.push_str("<ol start=\"")
+                    out.push_u64(first)
+                    out.push_str("\">\n")
+                }
+            }
+            .None => out.push_str("<ol>\n"),
+        }
+    }
+    for item in items.view_of() {
+        out.push_str("<li>")
+        let first_paragraph: bool = true
+        for i in 0..item.children.len() {
+            let child = item.children[i]
+            match child {
+                .Paragraph(children) => {
+                    let checked: Option<bool> = if first_paragraph { item.checked } else { .None }
+                    first_paragraph = false
+                    if tight {
+                        match checked {
+                            .Some(flag) => bm_html_checkbox(mut out, flag),
+                            .None => {}
+                        }
+                        bm_html_inline(mut out, children.clone())
+                    } else {
+                        if i == 0 { out.push_byte(10) }
+                        out.push_str("<p>")
+                        match checked {
+                            .Some(flag) => bm_html_checkbox(mut out, flag),
+                            .None => {}
+                        }
+                        bm_html_inline(mut out, children.clone())
+                        out.push_str("</p>\n")
+                    }
+                }
+                other => {
+                    first_paragraph = false
+                    if i == 0 {
+                        out.push_byte(10)
+                    } else if tight && item.children[i - 1] is .Paragraph { .. } {
+                        out.push_byte(10)
+                    }
+                    bm_html_block(mut out, other.clone())
+                }
+            }
+        }
+        out.push_str("</li>\n")
+    }
+    out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" })
 }
 
 fn bm_html_block(mut out: std.bytes.Bytes, block: BodyBlock) -> bool {
@@ -92,6 +265,42 @@ fn bm_html_block(mut out: std.bytes.Bytes, block: BodyBlock) -> bool {
             out.push_str("<p>")
             bm_html_inline(mut out, children)
             out.push_str("</p>\n")
+            false
+        }
+        .BlockQuote(children) => {
+            out.push_str("<blockquote>\n")
+            for child in children.view_of() { bm_html_block(mut out, child.clone()) }
+            out.push_str("</blockquote>\n")
+            false
+        }
+        .List { ordered, start, tight, items } => {
+            bm_html_list(mut out, ordered, start, tight, items)
+            false
+        }
+        .CodeBlock { info, text } => {
+            out.push_str("<pre><code")
+            let bytes: [u8] = info
+            let end: u64 = 0
+            while end < bytes.len && bytes[end] != 32 && bytes[end] != 9 { end += 1 }
+            if end > 0 {
+                out.push_str(" class=\"language-")
+                bm_html_escape_bytes(mut out, bytes[0..end], true)
+                out.push_byte(34)
+            }
+            out.push_byte(62)
+            bm_html_escape(mut out, text, false)
+            out.push_str("</code></pre>\n")
+            false
+        }
+        .ThematicBreak => {
+            out.push_str("<hr />\n")
+            false
+        }
+        .Table { align, header, rows } => {
+            out.push_str("<table>\n")
+            bm_html_thead(mut out, header, align.clone())
+            bm_html_rows(mut out, rows, align)
+            out.push_str("</table>\n")
             false
         }
         .Pony => true,
@@ -170,7 +379,7 @@ pub fn bm_body_html(body: BloodmarkBody) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let has_pony: bool = false
     for block in body.blocks.view_of() {
-        if bm_html_block(mut out, block) { has_pony = true }
+        if bm_html_block(mut out, block.clone()) { has_pony = true }
     }
     bm_html_endnotes(mut out, body.endnotes)
     if has_pony { out.push_str("<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n") }

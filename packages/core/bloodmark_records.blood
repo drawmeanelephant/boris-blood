@@ -31,7 +31,7 @@ fn bmr_record(file: BmParsedFile, index: u64, name: str) -> Option<BmSyntaxError
         let child = file.tree.nodes[i]
         if child.field is .Some(field) {
             let key = file.source[field.start..field.end].clone()
-            let known = (name == "Heading" && (key == "level" || key == "id" || key == "text")) || (name == "Paragraph" && key == "content") || (name == "Text" && key == "text") || (name == "Note" && key == "id") || (name == "Footnote" && (key == "id" || key == "text")) || (name == "Include" && key == "path") || (name == "Source" && (key == "id" || key == "title" || key == "author" || key == "url"))
+            let known = (name == "Heading" && (key == "level" || key == "id" || key == "text")) || (name == "Paragraph" && key == "content") || (name == "Text" && key == "text") || (name == "Note" && key == "id") || (name == "Footnote" && (key == "id" || key == "text")) || (name == "Include" && key == "path") || (name == "Markdown" && key == "text") || (name == "Commonmark" && key == "text") || (name == "InlineMarkdown" && key == "text") || (name == "Source" && (key == "id" || key == "title" || key == "author" || key == "url"))
             if !known { return bmr_error(field.start, field.end) }
             for prior in seen.view_of() { if prior == key { return bmr_error(field.start, field.end) } }
             seen.push(key.clone())
@@ -39,7 +39,6 @@ fn bmr_record(file: BmParsedFile, index: u64, name: str) -> Option<BmSyntaxError
             if child.kind != expected { return bmr_error(child.token.start, child.end) }
             if key == "id" && !bmr_id(child.decoded) { return bmr_error(child.token.start, child.end) }
             if (key == "title" || key == "author" || key == "url" || key == "path") && !bmm_nonblank(child.decoded) { return bmr_error(child.token.start, child.end) }
-            if name == "Footnote" && key == "text" && !bmr_plain(child.decoded) { return bmr_error(child.token.start, child.end) }
             if key == "level" {
                 let level = bm_word(file, i)
                 if level != "1" && level != "2" && level != "3" && level != "4" && level != "5" && level != "6" { return bmr_error(child.token.start, child.end) }
@@ -53,7 +52,7 @@ fn bmr_record(file: BmParsedFile, index: u64, name: str) -> Option<BmSyntaxError
                     let item = file.tree.nodes[j]
                     if item.kind != .Record { return bmr_error(item.token.start, item.end) }
                     let inline = bm_word(file, j)
-                    if inline != "Text" && inline != "Note" { return bmr_error(item.token.start, item.end) }
+                    if inline != "Text" && inline != "Note" && inline != "InlineMarkdown" { return bmr_error(item.token.start, item.end) }
                     if bmr_record(file, j, inline) is .Some(err) { return .Some(err) }
                     j = item.next
                 }
@@ -75,7 +74,7 @@ pub fn bm_records_error(file: BmParsedFile) -> Option<BmSyntaxError> {
     while i < file.tree.nodes[body].next {
         let node = file.tree.nodes[i]
         let name = bm_word(file, i)
-        if name != "Heading" && name != "Paragraph" && name != "Footnote" && name != "Include" && name != "Pony" { return bmr_error(node.token.start, node.end) }
+        if name != "Heading" && name != "Paragraph" && name != "Footnote" && name != "Include" && name != "Markdown" && name != "Commonmark" && name != "Pony" { return bmr_error(node.token.start, node.end) }
         if name == "Pony" {
             ponies += 1
             if file.tree.root == "FRAGMENT" || ponies > 1 { return bmr_error(node.token.start, node.end) }

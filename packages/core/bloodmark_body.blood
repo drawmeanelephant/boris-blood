@@ -1,11 +1,16 @@
 namespace boris.core
 
-// The first Bloodmark body slice. These types intentionally cover only the
-// nodes emitted by the M1 acceptance and IR round-trip cases.
 pub enum BodyInline {
     Text(str)
+    SoftBreak
+    HardBreak
+    Code(str)
+    Emph(Vec<BodyInline>)
+    Strong(Vec<BodyInline>)
+    Strike(Vec<BodyInline>)
+    Link { destination: str, title: Option<str>, children: Vec<BodyInline> }
+    Image { destination: str, title: Option<str>, alt: str }
     EndnoteRef(u64, u64)
-    Link(str, Option<str>, Vec<BodyInline>)
 }
 
 pub struct BodySlide {
@@ -19,9 +24,22 @@ pub struct BodyChoice {
     pub correct: bool
 }
 
+@derive(Copy, Eq)
+pub enum BodyAlign { None, Left, Center, Right }
+
+pub struct BodyListItem {
+    pub checked: Option<bool>
+    pub children: Vec<BodyBlock>
+}
+
 pub enum BodyBlock {
     Heading(u64, str, Vec<BodyInline>)
     Paragraph(Vec<BodyInline>)
+    BlockQuote(Vec<BodyBlock>)
+    List { ordered: bool, start: Option<u64>, tight: bool, items: Vec<BodyListItem> }
+    CodeBlock { info: str, text: str }
+    ThematicBreak
+    Table { align: Vec<BodyAlign>, header: Vec<Vec<BodyInline>>, rows: Vec<Vec<Vec<BodyInline>>> }
     Pony
     Callout(str, str, str)
     Figure(str, str, str, bool)
@@ -44,27 +62,38 @@ pub struct BloodmarkBody {
     pub endnotes: Vec<BodyFootnote>
 }
 
+fn body_normalize_inline(child: BodyInline) -> BodyInline {
+    match child {
+        .Text(value) => .Text(value.clone()),
+        .SoftBreak => .SoftBreak,
+        .HardBreak => .HardBreak,
+        .Code(value) => .Code(value.clone()),
+        .Emph(children) => .Emph(body_normalize(children)),
+        .Strong(children) => .Strong(body_normalize(children)),
+        .Strike(children) => .Strike(body_normalize(children)),
+        .Link { destination, title, children } => .Link {
+            destination: destination.clone(), title: title.clone(), children: body_normalize(children),
+        },
+        .Image { destination, title, alt } => .Image {
+            destination: destination.clone(), title: title.clone(), alt: alt.clone(),
+        },
+        .EndnoteRef(number, occurrence) => .EndnoteRef(number, occurrence),
+    }
+}
+
 fn body_normalize(children: Vec<BodyInline>) -> Vec<BodyInline> {
     let out: Vec<BodyInline> = []
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     for child in children.view_of() {
-        match child {
+        match body_normalize_inline(child.clone()) {
             .Text(value) => pending.push_str(value),
-            .EndnoteRef(number, occurrence) => {
+            other => {
                 if pending.len() > 0 {
                     let text: str = bm_utf8(mut pending)
                     out.push(.Text(text))
                     pending = std.bytes.Bytes.new()
                 }
-                out.push(.EndnoteRef(number, occurrence))
-            }
-            .Link(destination, title, children) => {
-                if pending.len() > 0 {
-                    let text: str = bm_utf8(mut pending)
-                    out.push(.Text(text))
-                    pending = std.bytes.Bytes.new()
-                }
-                out.push(.Link(destination.clone(), title.clone(), body_normalize(children.clone())))
+                out.push(other)
             }
         }
     }
@@ -79,12 +108,40 @@ pub fn body_text(value: str) -> BodyInline {
     .Text(value.clone())
 }
 
+pub fn body_code(value: str) -> BodyInline {
+    .Code(value.clone())
+}
+
+pub fn body_softbreak() -> BodyInline { .SoftBreak }
+
+pub fn body_hardbreak() -> BodyInline { .HardBreak }
+
+pub fn body_emph(children: Vec<BodyInline>) -> BodyInline {
+    .Emph(children.clone())
+}
+
+pub fn body_strong(children: Vec<BodyInline>) -> BodyInline {
+    .Strong(children.clone())
+}
+
+pub fn body_strike(children: Vec<BodyInline>) -> BodyInline {
+    .Strike(children.clone())
+}
+
+pub fn body_link(destination: str, title: Option<str>, children: Vec<BodyInline>) -> BodyInline {
+    .Link { destination: destination.clone(), title: title.clone(), children: children.clone() }
+}
+
+pub fn body_image(destination: str, title: Option<str>, alt: str) -> BodyInline {
+    .Image { destination: destination.clone(), title: title.clone(), alt: alt.clone() }
+}
+
 pub fn body_endnote_ref(number: u64, occurrence: u64) -> BodyInline {
     .EndnoteRef(number, occurrence)
 }
 
-pub fn body_link(destination: str, title: Option<str>, children: Vec<BodyInline>) -> BodyInline {
-    .Link(destination.clone(), title.clone(), children.clone())
+pub fn body_list_item(checked: Option<bool>, children: Vec<BodyBlock>) -> BodyListItem {
+    BodyListItem { checked, children: children.clone() }
 }
 
 pub fn body_heading(level: u64, id: str, text: str) -> BodyBlock {
@@ -97,6 +154,34 @@ pub fn body_heading_content(level: u64, id: str, children: Vec<BodyInline>) -> B
 
 pub fn body_paragraph(children: Vec<BodyInline>) -> BodyBlock {
     .Paragraph(body_normalize(children))
+}
+
+pub fn body_block_quote(children: Vec<BodyBlock>) -> BodyBlock {
+    .BlockQuote(children.clone())
+}
+
+pub fn body_list(ordered: bool, start: Option<u64>, tight: bool, items: Vec<BodyListItem>) -> BodyBlock {
+    .List { ordered, start, tight, items: items.clone() }
+}
+
+pub fn body_code_block(info: str, text: str) -> BodyBlock {
+    .CodeBlock { info: info.clone(), text: text.clone() }
+}
+
+pub fn body_thematic_break() -> BodyBlock {
+    .ThematicBreak
+}
+
+pub fn body_table(align: Vec<BodyAlign>, header: Vec<Vec<BodyInline>>, rows: Vec<Vec<Vec<BodyInline>>>) -> BodyBlock {
+    let h: Vec<Vec<BodyInline>> = []
+    for cell in header.view_of() { h.push(body_normalize(cell.clone())) }
+    let r: Vec<Vec<Vec<BodyInline>>> = []
+    for row in rows.view_of() {
+        let line: Vec<Vec<BodyInline>> = []
+        for cell in row.view_of() { line.push(body_normalize(cell.clone())) }
+        r.push(line)
+    }
+    .Table { align: align.clone(), header: h, rows: r }
 }
 
 pub fn body_pony() -> BodyBlock {
@@ -135,6 +220,27 @@ pub fn bloodmark_body(page: str, blocks: Vec<BodyBlock>, endnotes: Vec<BodyFootn
     BloodmarkBody { page: page.clone(), blocks: blocks.clone(), endnotes: endnotes.clone() }
 }
 
+fn body_option_str(mut b: std.bytes.Bytes, value: Option<str>) {
+    match value {
+        .Some(text) => bm_quote(mut b, text),
+        .None => b.push_str("null"),
+    }
+}
+
+fn body_option_bool(mut b: std.bytes.Bytes, value: Option<bool>) {
+    match value {
+        .Some(flag) => b.push_str(if flag { "true" } else { "false" }),
+        .None => b.push_str("null"),
+    }
+}
+
+fn body_option_u64(mut b: std.bytes.Bytes, value: Option<u64>) {
+    match value {
+        .Some(number) => b.push_u64(number),
+        .None => b.push_str("null"),
+    }
+}
+
 fn body_write_inline(mut b: std.bytes.Bytes, item: BodyInline) {
     match item {
         .Text(value) => {
@@ -142,23 +248,51 @@ fn body_write_inline(mut b: std.bytes.Bytes, item: BodyInline) {
             bm_quote(mut b, value)
             b.push_byte(125)
         }
-        .EndnoteRef(number, occurrence) => {
-            b.push_str("{\"kind\":\"endnote_ref\",\"number\":")
-            b.push_u64(number)
-            b.push_str(",\"occurrence\":")
-            b.push_u64(occurrence)
+        .SoftBreak => b.push_str("{\"kind\":\"softbreak\"}"),
+        .HardBreak => b.push_str("{\"kind\":\"hardbreak\"}"),
+        .Code(value) => {
+            b.push_str("{\"kind\":\"code\",\"text\":")
+            bm_quote(mut b, value)
             b.push_byte(125)
         }
-        .Link(destination, title, children) => {
+        .Emph(children) => {
+            b.push_str("{\"children\":")
+            body_write_inlines(mut b, children)
+            b.push_str(",\"kind\":\"emph\"}")
+        }
+        .Strong(children) => {
+            b.push_str("{\"children\":")
+            body_write_inlines(mut b, children)
+            b.push_str(",\"kind\":\"strong\"}")
+        }
+        .Strike(children) => {
+            b.push_str("{\"children\":")
+            body_write_inlines(mut b, children)
+            b.push_str(",\"kind\":\"strike\"}")
+        }
+        .Link { destination, title, children } => {
             b.push_str("{\"children\":")
             body_write_inlines(mut b, children)
             b.push_str(",\"destination\":")
             bm_quote(mut b, destination)
             b.push_str(",\"kind\":\"link\",\"title\":")
-            match title {
-                .Some(value) => bm_quote(mut b, value),
-                .None => b.push_str("null"),
-            }
+            body_option_str(mut b, title)
+            b.push_byte(125)
+        }
+        .Image { destination, title, alt } => {
+            b.push_str("{\"alt\":")
+            bm_quote(mut b, alt)
+            b.push_str(",\"destination\":")
+            bm_quote(mut b, destination)
+            b.push_str(",\"kind\":\"image\",\"title\":")
+            body_option_str(mut b, title)
+            b.push_byte(125)
+        }
+        .EndnoteRef(number, occurrence) => {
+            b.push_str("{\"kind\":\"endnote_ref\",\"number\":")
+            b.push_u64(number)
+            b.push_str(",\"occurrence\":")
+            b.push_u64(occurrence)
             b.push_byte(125)
         }
     }
@@ -170,7 +304,34 @@ fn body_write_inlines(mut b: std.bytes.Bytes, children: Vec<BodyInline>) {
     for child in body_normalize(children).view_of() {
         if !first { b.push_byte(44) }
         first = false
-        body_write_inline(mut b, child)
+        body_write_inline(mut b, child.clone())
+    }
+    b.push_byte(93)
+}
+
+fn body_align_str(align: BodyAlign) -> str {
+    match align {
+        .None => "null",
+        .Left => "\"left\"",
+        .Center => "\"center\"",
+        .Right => "\"right\"",
+    }
+}
+
+fn body_write_cells(mut b: std.bytes.Bytes, cells: Vec<Vec<BodyInline>>) {
+    b.push_byte(91)
+    for i in 0..cells.len() {
+        if i > 0 { b.push_byte(44) }
+        body_write_inlines(mut b, cells[i].clone())
+    }
+    b.push_byte(93)
+}
+
+fn body_write_blocks(mut b: std.bytes.Bytes, blocks: Vec<BodyBlock>) {
+    b.push_byte(91)
+    for i in 0..blocks.len() {
+        if i > 0 { b.push_byte(44) }
+        body_write_block(mut b, blocks[i].clone())
     }
     b.push_byte(93)
 }
@@ -190,6 +351,53 @@ fn body_write_block(mut b: std.bytes.Bytes, block: BodyBlock) {
             b.push_str("{\"children\":")
             body_write_inlines(mut b, children)
             b.push_str(",\"kind\":\"paragraph\"}")
+        }
+        .BlockQuote(children) => {
+            b.push_str("{\"children\":")
+            body_write_blocks(mut b, children)
+            b.push_str(",\"kind\":\"block_quote\"}")
+        }
+        .List { ordered, start, tight, items } => {
+            b.push_str("{\"items\":[")
+            for i in 0..items.len() {
+                if i > 0 { b.push_byte(44) }
+                let item = items[i]
+                b.push_str("{\"checked\":")
+                body_option_bool(mut b, item.checked)
+                b.push_str(",\"children\":")
+                body_write_blocks(mut b, item.children)
+                b.push_byte(125)
+            }
+            b.push_str("],\"kind\":\"list\",\"ordered\":")
+            b.push_str(if ordered { "true" } else { "false" })
+            b.push_str(",\"start\":")
+            body_option_u64(mut b, start)
+            b.push_str(",\"tight\":")
+            b.push_str(if tight { "true" } else { "false" })
+            b.push_byte(125)
+        }
+        .CodeBlock { info, text } => {
+            b.push_str("{\"info\":")
+            bm_quote(mut b, info)
+            b.push_str(",\"kind\":\"code_block\",\"text\":")
+            bm_quote(mut b, text)
+            b.push_byte(125)
+        }
+        .ThematicBreak => b.push_str("{\"kind\":\"thematic_break\"}"),
+        .Table { align, header, rows } => {
+            b.push_str("{\"align\":[")
+            for i in 0..align.len() {
+                if i > 0 { b.push_byte(44) }
+                b.push_str(body_align_str(align[i]))
+            }
+            b.push_str("],\"header\":")
+            body_write_cells(mut b, header)
+            b.push_str(",\"kind\":\"table\",\"rows\":[")
+            for i in 0..rows.len() {
+                if i > 0 { b.push_byte(44) }
+                body_write_cells(mut b, rows[i].clone())
+            }
+            b.push_str("]}")
         }
         .Pony => b.push_str("{\"kind\":\"pony\"}"),
         .Callout(style, title, text) => {
@@ -265,7 +473,7 @@ pub fn bloodmark_body_json(body: BloodmarkBody) -> str {
     b.push_str("{\"blocks\":[")
     for i in 0..body.blocks.len() {
         if i > 0 { b.push_byte(44) }
-        body_write_block(mut b, body.blocks[i])
+        body_write_block(mut b, body.blocks[i].clone())
     }
     b.push_str("],\"endnotes\":[")
     for i in 0..body.endnotes.len() {

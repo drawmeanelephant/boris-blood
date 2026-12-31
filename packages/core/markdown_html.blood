@@ -166,7 +166,7 @@ priv fn push_open(src: [u8], doc: Document, id: u64, bare: bool, strict: bool, m
                 out.push_str("<ol start=\"${start}\">\n")
             }
         }
-        .Item => out.push_str("<li>"),
+        .Item { .. } => out.push_str("<li>"),
         .Paragraph => { if !bare { out.push_str("<p>") } }
         .Heading { level, id: explicit, class_name } => {
             out.push_str("<h${level}")
@@ -244,7 +244,7 @@ fn push_close(doc: Document, id: u64, bare: bool, backref: u64, f: FootnoteNumbe
     match doc.nodes[id].kind {
         .Quote => out.push_str("</blockquote>\n"),
         .List { ordered, .. } => out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" }),
-        .Item => out.push_str("</li>\n"),
+        .Item { .. } => out.push_str("</li>\n"),
         .Paragraph => {
             if bare { return }
             if backref > 0 { push_backrefs(mut out, f, backref) }
@@ -277,7 +277,7 @@ priv fn push_children(doc: Document, id: u64, tight_item: bool, strict: bool, mu
     if node.kind is .Footnote { return }
     let tight_items: bool = node.kind is .List { .. } && !node.loose
     let is_body: bool = node.kind is .DefBody
-    let holds_blocks: bool = is_body || node.kind is .Item
+    let holds_blocks: bool = is_body || node.kind is .Item { .. }
     let is_table: bool = node.kind is .Table(_)
     let tight: bool = if is_body { children.len() == 1 && is_paragraph(doc, children[0]) } else { tight_item }
     let i: u64 = children.len()
