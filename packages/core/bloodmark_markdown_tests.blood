@@ -1,0 +1,205 @@
+namespace boris.core
+
+fn bmk_source(body: str, title: str) -> str {
+    "const DOCUMENT: Document = Document { id: \"p\", title: \"${title}\", needs: [], body: [${body}] }"
+}
+
+fn bmk_file_title(body: str, title: str) -> BmParsedFile {
+    let bytes = std.bytes.of_str(bmk_source(body, title))
+    bm_parse(bytes.view_of())
+}
+
+fn bmk_lower_title(body: str, title: str) -> BmLowered {
+    let file = bmk_file_title(body, title)
+    let body_index = bm_field(file, 0, "body")
+    let sites: Vec<BmBlockSite> = []
+    let i = body_index + 1
+    while i < file.tree.nodes[body_index].next {
+        sites.push(BmBlockSite { unit: 0, index: i, chain: [] })
+        i = file.tree.nodes[i].next
+    }
+    bm_lower([BmUnit { path: "p.bmark", file }], sites)
+}
+
+fn bmk_lower(body: str) -> BmLowered {
+    bmk_lower_title(body, "Title")
+}
+
+fn bmk_inspect_title(body: str, title: str) -> BmInspection {
+    let bytes = std.bytes.of_str(bmk_source(body, title))
+    bm_inspect([BmUnit { path: "p.bmark", file: bm_parse(bytes.view_of()) }])
+}
+
+fn bmk_inspect(body: str) -> BmInspection {
+    bmk_inspect_title(body, "Title")
+}
+
+fn bmk_inline_token(body: str) -> BmToken {
+    let file = bmk_file_title(body, "Title")
+    let body_index = bm_field(file, 0, "body")
+    let i = body_index + 1
+    while i < file.tree.nodes[body_index].next {
+        if bm_word(file, i) == "Paragraph" {
+            let content = bm_field(file, i, "content")
+            let j = content + 1
+            while j < file.tree.nodes[content].next {
+                if bm_word(file, j) == "InlineMarkdown" {
+                    let ti = bm_field(file, j, "text")
+                    return file.tree.nodes[ti].token
+                }
+                j = file.tree.nodes[j].next
+            }
+        }
+        i = file.tree.nodes[i].next
+    }
+    BmToken { kind: .Eof, start: 0, end: 0 }
+}
+
+test "bloodmark inline markdown decodes entities and escapes merges text" {
+    let body = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [Text {text: \"A \"}, InlineMarkdown {text: \"Café &amp; \\\\*soft\\\\* **firm** `code`\"}]}"
+    let result = bmk_lower(body)
+    assert result.error == .None
+    let json = bloodmark_body_json(result.body)
+    assert json.contains("{\"kind\":\"text\",\"text\":\"A Café & *soft* \"}")
+    assert json.contains("{\"children\":[{\"kind\":\"text\",\"text\":\"firm\"}],\"kind\":\"strong\"}")
+    assert json.contains("{\"kind\":\"code\",\"text\":\"code\"}")
+    assert bm_body_html(result.body) == "<h1 id=\"title\">Title</h1>\n<p>A Café &amp; *soft* <strong>firm</strong> <code>code</code></p>\n"
+}
+
+test "bloodmark inline markdown rejects forbidden constructs with mapped spans" {
+    let markdown = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [InlineMarkdown {text: \"one\\ntwo\"}]}"
+    let lowered = bmk_lower(markdown)
+    assert lowered.error is .Some(err) && err.code == "ESYNTAX"
+    assert lowered.error_message == "InlineMarkdown forbids line endings"
+    assert lowered.error_path == "p.bmark"
+    let token = bmk_inline_token(markdown)
+    let check = bmk_inspect(markdown)
+    assert check.failed
+    assert check.output.contains("\"code\":\"ESYNTAX\"")
+    assert check.output.contains("\"message\":\"InlineMarkdown forbids line endings\"")
+    assert check.output.contains("\"start\":${token.start + 4}")
+    assert check.output.contains("\"end\":${token.start + 6}")
+
+    let raw = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [InlineMarkdown {text: \"<b>unsafe</b>\"}]}"
+    let raw_lowered = bmk_lower(raw)
+    assert raw_lowered.error is .Some(err) && err.code == "EHTML"
+    assert raw_lowered.error_message == "InlineMarkdown forbids raw HTML"
+    let raw_token = bmk_inline_token(raw)
+    let raw_check = bmk_inspect(raw)
+    assert raw_check.output.contains("\"message\":\"InlineMarkdown forbids raw HTML\"")
+    assert raw_check.output.contains("\"start\":${raw_token.start + 1}")
+    assert raw_check.output.contains("\"end\":${raw_token.start + 4}")
+
+    let link = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [InlineMarkdown {text: \"雪 [label](https://example.test/)\"}]}"
+    let link_lowered = bmk_lower(link)
+    assert link_lowered.error is .Some(err) && err.code == "ELINK"
+    assert link_lowered.error_message == "InlineMarkdown forbids links"
+    let link_token = bmk_inline_token(link)
+    let link_check = bmk_inspect(link)
+    assert link_check.output.contains("\"message\":\"InlineMarkdown forbids links\"")
+    assert link_check.output.contains("\"start\":${link_token.start + 5}")
+    assert link_check.output.contains("\"end\":${link_token.start + 35}")
+
+    let image = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [InlineMarkdown {text: \"![alt](asset:image.png)\"}]}"
+    let image_lowered = bmk_lower(image)
+    assert image_lowered.error is .Some(err) && err.code == "ELINK"
+    assert image_lowered.error_message == "InlineMarkdown forbids images"
+
+    let unresolved = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [InlineMarkdown {text: \"[label][missing]\"}]}"
+    let unresolved_lowered = bmk_lower(unresolved)
+    assert unresolved_lowered.error is .Some(err) && err.code == "ELINK"
+    assert unresolved_lowered.error_message == "InlineMarkdown forbids complete unresolved reference links"
+}
+
+test "bloodmark footnotes accept commonmark inline formatting" {
+    let body = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [Text {text: \"See\"}, Note {id: \"n\"}]}, Footnote {id: \"n\", text: \"*Note* `code`\"}"
+    let result = bmk_lower(body)
+    assert result.error == .None
+    let json = bloodmark_body_json(result.body)
+    assert json.contains("\"endnotes\":[{\"children\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Note\"}],\"kind\":\"emph\"},{\"kind\":\"text\",\"text\":\" \"},{\"kind\":\"code\",\"text\":\"code\"}],\"id\":\"n\",\"kind\":\"footnote\",\"number\":1,\"occurrences\":1}]")
+    assert bm_body_html(result.body).contains("<li id=\"fn-1\"><em>Note</em> <code>code</code> <a href=\"#fnref-1-1\" aria-label=\"Back to reference 1.1\">↩</a></li>")
+
+    let forbidden = "Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [Note {id: \"n\"}]}, Footnote {id: \"n\", text: \"[x](https://example.test/)\"}"
+    let bad = bmk_lower(forbidden)
+    assert bad.error is .Some(err) && err.code == "ELINK"
+    assert bad.error_message == "InlineMarkdown forbids links"
+}
+
+test "bloodmark markdown and commonmark isolate gfm extensions" {
+    let markdown = "Heading {level: 1, id: \"title\", text: \"Title\"}, Markdown {text: \"~~gone~~ www.example.com\\n\\n| a | b |\\n| :- | -: |\\n| x | y |\\n\\n- [x] done\"}"
+    let gfm = bmk_lower(markdown)
+    assert gfm.error == .None
+    let gfm_json = bloodmark_body_json(gfm.body)
+    assert gfm_json.contains("\"kind\":\"strike\"")
+    assert gfm_json.contains("\"kind\":\"table\"")
+    assert gfm_json.contains("\"checked\":true")
+    let gfm_html = bm_body_html(gfm.body)
+    assert gfm_html.contains("<del>gone</del>")
+    assert gfm_html.contains("<a href=\"http://www.example.com\">www.example.com</a>")
+    assert gfm_html.contains("<table>\n<thead>\n<tr>\n<th align=\"left\">a</th>\n<th align=\"right\">b</th>")
+    assert gfm_html.contains("<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>")
+
+    let commonmark = "Heading {level: 1, id: \"title\", text: \"Title\"}, Commonmark {text: \"~~gone~~ www.example.com\\n\\n| a | b |\\n| :- | -: |\\n| x | y |\\n\\n- [x] done\"}"
+    let plain = bmk_lower(commonmark)
+    assert plain.error == .None
+    let plain_json = bloodmark_body_json(plain.body)
+    assert !plain_json.contains("\"kind\":\"strike\"")
+    assert !plain_json.contains("\"kind\":\"table\"")
+    assert !plain_json.contains("\"checked\":true")
+    let plain_html = bm_body_html(plain.body)
+    assert plain_html.contains("<p>~~gone~~ www.example.com</p>")
+    assert plain_html.contains("<p>| a | b |\n| :- | -: |\n| x | y |</p>")
+    assert plain_html.contains("<li>[x] done</li>")
+}
+
+test "bloodmark markdown headings generate ids and reject collisions" {
+    let generated = bmk_lower("Markdown {text: \"# Title\\n\\n## *Hello*, world!\"}")
+    assert generated.error == .None
+    let json = bloodmark_body_json(generated.body)
+    assert json.contains("{\"children\":[{\"kind\":\"text\",\"text\":\"Title\"}],\"id\":\"title\",\"kind\":\"heading\",\"level\":1}")
+    assert json.contains("{\"children\":[{\"children\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"kind\":\"emph\"},{\"kind\":\"text\",\"text\":\", world!\"}],\"id\":\"hello-world\",\"kind\":\"heading\",\"level\":2}")
+    assert bm_body_html(generated.body).contains("<h2 id=\"hello-world\"><em>Hello</em>, world!</h2>")
+
+    let collision = bmk_lower_title("Heading {level: 1, id: \"collision\", text: \"Collision\"}, Markdown {text: \"## *Collision*\"}", "Collision")
+    assert collision.error is .Some(err) && err.code == "EHEADING"
+    assert collision.error_message == "duplicate heading or endnote id \"collision\""
+    assert collision.error_path == "p.bmark"
+
+    let empty = bmk_lower("Markdown {text: \"# !!!\"}")
+    assert empty.error is .Some(err) && err.code == "EHEADING"
+    assert empty.error_message == "invalid generated heading identifier"
+
+    let skip = bmk_lower("Heading {level: 1, id: \"title\", text: \"Title\"}, Markdown {text: \"### Deep\"}")
+    assert skip.error is .Some(err) && err.code == "EHEADING"
+    assert skip.error_message == "invalid heading order"
+
+    let second = bmk_lower("Markdown {text: \"# Title\\n\\n# Again\"}")
+    assert second.error is .Some(err) && err.code == "EHEADING"
+    assert second.error_message == "invalid heading order"
+
+    let note_collision = bmk_lower("Heading {level: 1, id: \"title\", text: \"Title\"}, Paragraph {content: [Note {id: \"title\"}]}, Footnote {id: \"title\", text: \"x\"}")
+    assert note_collision.error is .Some(err) && err.code == "EHEADING"
+    assert note_collision.error_message == "duplicate heading or endnote id \"title\""
+}
+
+test "bloodmark markdown provenance covers generated blocks and table scalars" {
+    let source_body = "Heading {level: 1, id: \"title\", text: \"Title\"}, Markdown {text: \"## Hi\\n\\n| a |\\n| --- |\\n| x |\"}"
+    let file = bmk_file_title(source_body, "Title")
+    let body_index = bm_field(file, 0, "body")
+    let sites: Vec<BmBlockSite> = []
+    let i = body_index + 1
+    while i < file.tree.nodes[body_index].next {
+        sites.push(BmBlockSite { unit: 0, index: i, chain: [] })
+        i = file.tree.nodes[i].next
+    }
+    let lowered = bm_lower([BmUnit { path: "p.bmark", file: file.clone() }], sites)
+    assert lowered.error == .None
+    let origins = bm_origins([BmUnit { path: "p.bmark", file: file }], sites, lowered.body)
+    assert bm_provenance_valid(origins, [
+        "", "/format", "/page",
+        "/blocks/0", "/blocks/0/kind", "/blocks/0/children/0", "/blocks/0/children/0/kind", "/blocks/0/children/0/text", "/blocks/0/id", "/blocks/0/level",
+        "/blocks/1", "/blocks/1/kind", "/blocks/1/children/0", "/blocks/1/children/0/kind", "/blocks/1/children/0/text", "/blocks/1/id", "/blocks/1/level",
+        "/blocks/2", "/blocks/2/kind", "/blocks/2/align/0", "/blocks/2/header/0/0", "/blocks/2/header/0/0/kind", "/blocks/2/header/0/0/text", "/blocks/2/rows/0/0/0", "/blocks/2/rows/0/0/0/kind", "/blocks/2/rows/0/0/0/text",
+    ])
+    assert bm_provenance_json(origins).contains("\"pointer\":\"/blocks/2/align/0\"")
+}

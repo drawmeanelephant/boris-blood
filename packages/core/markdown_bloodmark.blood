@@ -1,0 +1,159 @@
+namespace boris.markdown
+
+pub struct BloodInlineIssue {
+    pub code: str
+    pub message: str
+    pub start: u64
+    pub end: u64
+}
+
+pub struct BloodInlineParse {
+    pub doc: Document
+    pub issue: Option<BloodInlineIssue>
+}
+
+pub fn blood_decode_references(raw: [u8]) -> Vec<u8> {
+    decode_references(raw)
+}
+
+pub fn blood_parse_markdown(src: [u8], options: MarkdownOptions) -> Document {
+    parse_with(src, options)
+}
+
+pub fn blood_gfm_options() -> MarkdownOptions { gfm_options() }
+
+pub fn blood_commonmark_options() -> MarkdownOptions { commonmark_options() }
+
+pub fn parse_inlines_only(src: [u8], options: MarkdownOptions) -> Document {
+    let d: Document = Document { nodes: [], footnotes: [] }
+    let root: u64 = d.detached(.Document, Span { start: 0, end: src.len() })
+    let line: TextLine = TextLine { start: 0, end: src.len(), next: src.len() }
+    parse_inlines(src, mut d, PendingText { node: root, lines: [line], in_cell: false },
+        Map.new<Vec<u8>, LinkDef>(), 0, options)
+    d
+}
+
+fn blood_inline_node_issue(doc: Document, id: u64) -> Option<BloodInlineIssue> {
+    let node: Node = doc.nodes[id]
+    match node.kind {
+        .RawHtml => return .Some(BloodInlineIssue {
+            code: "EHTML", message: "InlineMarkdown forbids raw HTML",
+            start: node.span.start, end: node.span.end,
+        }),
+        .Link { .. } => return .Some(BloodInlineIssue {
+            code: "ELINK", message: "InlineMarkdown forbids links",
+            start: node.span.start, end: node.span.end,
+        }),
+        .Image { .. } => return .Some(BloodInlineIssue {
+            code: "ELINK", message: "InlineMarkdown forbids images",
+            start: node.span.start, end: node.span.end,
+        }),
+        .Autolink { .. } => return .Some(BloodInlineIssue {
+            code: "ELINK", message: "InlineMarkdown forbids links",
+            start: node.span.start, end: node.span.end,
+        }),
+        _ => {}
+    }
+    for child in node.children {
+        match blood_inline_node_issue(doc, child) {
+            .Some(issue) => return .Some(issue),
+            .None => {}
+        }
+    }
+    .None
+}
+
+fn blood_inline_in_construct(jumps: Vec<Construct>, at: u64) -> u64 {
+    for construct in jumps {
+        if at >= construct.span.start && at < construct.span.end { return construct.span.end }
+    }
+    at
+}
+
+fn blood_inline_unresolved(src: [u8], jumps: Vec<Construct>) -> Option<BloodInlineIssue> {
+    let at: u64 = 0
+    while at < src.len() {
+        let next: u64 = blood_inline_in_construct(jumps, at)
+        if next != at {
+            at = next
+            continue
+        }
+        if src[at] == 92 && at + 1 < src.len() && is_ascii_punct(src[at + 1]) {
+            at += 2
+            continue
+        }
+        let image: bool = src[at] == 33 && at + 1 < src.len() && src[at + 1] == 91
+        if src[at] == 91 || image {
+            let open_end: u64 = if image { at + 2 } else { at + 1 }
+            let close: u64 = open_end
+            let valid: bool = true
+            loop {
+                if close >= src.len() { break }
+                if src[close] == 92 && close + 1 < src.len() && is_ascii_punct(src[close + 1]) {
+                    close += 2
+                    continue
+                }
+                if src[close] == 91 { valid = false; break }
+                if src[close] == 93 { break }
+                close += 1
+            }
+            if valid && close < src.len() && src[close] == 93 {
+                let after: u64 = close + 1
+                if after < src.len() && src[after] == 91 {
+                    let second: u64 = after + 1
+                    let second_ok: bool = true
+                    loop {
+                        if second >= src.len() { break }
+                        if src[second] == 92 && second + 1 < src.len() && is_ascii_punct(src[second + 1]) {
+                            second += 2
+                            continue
+                        }
+                        if src[second] == 91 { second_ok = false; break }
+                        if src[second] == 93 { break }
+                        second += 1
+                    }
+                    if second_ok && second < src.len() && src[second] == 93 {
+                        let message: str = if image {
+                            "InlineMarkdown forbids images"
+                        } else {
+                            "InlineMarkdown forbids complete unresolved reference links"
+                        }
+                        return .Some(BloodInlineIssue { code: "ELINK", message: message, start: at, end: second + 1 })
+                    }
+                }
+            }
+        }
+        at += 1
+    }
+    .None
+}
+
+pub fn parse_bloodmark_inline(src: [u8]) -> BloodInlineParse {
+    let at: u64 = 0
+    while at < src.len() {
+        if src[at] == 10 || src[at] == 13 {
+            let width: u64 = if src[at] == 13 && at + 1 < src.len() && src[at + 1] == 10 { 2 } else { 1 }
+            return BloodInlineParse {
+                doc: Document { nodes: [], footnotes: [] },
+                issue: .Some(BloodInlineIssue {
+                    code: "ESYNTAX", message: "InlineMarkdown forbids line endings",
+                    start: at, end: at + width,
+                }),
+            }
+        }
+        at += 1
+    }
+    let doc: Document = parse_inlines_only(src, commonmark_options())
+    for child in doc.nodes[0].children {
+        match blood_inline_node_issue(doc, child) {
+            .Some(issue) => return BloodInlineParse { doc: doc, issue: .Some(issue) },
+            .None => {}
+        }
+    }
+    let jumps: Vec<Construct> = find_constructs(src, 0, src.len())
+    match blood_inline_unresolved(src, jumps) {
+        .Some(issue) => return BloodInlineParse { doc: doc, issue: .Some(issue) },
+        .None => {}
+    }
+    BloodInlineParse { doc: doc, issue: .None }
+}
