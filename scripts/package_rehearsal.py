@@ -30,7 +30,13 @@ def inventory(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('output', type=Path)
+    parser.add_argument('--qualification-verdict', type=Path,
+                        help='verifiable qualification verdict JSON from benchmark_gate.py --qualify --emit-verdict')
+    parser.add_argument('--require-binary-digest-match', action='store_true',
+                        help='require the built boris binary SHA-256 to match the measured digest in the qualification verdict')
     args = parser.parse_args()
+    if args.require_binary_digest_match and not args.qualification_verdict:
+        parser.error('--require-binary-digest-match requires --qualification-verdict')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
@@ -38,8 +44,26 @@ def main():
     version = 'rehearsal-' + sha[:12] + ('-dirty' if dirty else '')
     machine = platform.machine().lower()
     system = platform.system().lower()
-    if (system, machine) not in {('darwin', 'arm64'), ('linux', 'x86_64')}:
+    platform_map = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
+    platform_key = platform_map.get((system, machine))
+    if platform_key is None:
         raise SystemExit(f'unsupported host: {system} {machine}')
+    verdict_data = None
+    verdict_path = None
+    if args.qualification_verdict is not None:
+        if dirty:
+            raise SystemExit('qualification packaging requires a clean worktree')
+        verdict_path = args.qualification_verdict.resolve()
+        if verdict_path.is_symlink() or not verdict_path.is_file():
+            raise SystemExit('qualification verdict must be a regular file')
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import benchmark_gate
+        verdict_data = benchmark_gate.verify_qualification_verdict(
+            json.loads(verdict_path.read_text()),
+            expected_candidate_sha=sha,
+            expected_platform=platform_key,
+        )
     name = f'boris-{version}-{system}-{machine}'
     archive = output / (name + '.tar.gz')
     with tempfile.TemporaryDirectory(prefix='boris-package-') as tmp:
@@ -50,6 +74,11 @@ def main():
         run(['blood', 'build', 'boris.main', '--release', '-o', str(stage / 'boris')], cwd=ROOT)
         shutil.copy2(ROOT / 'LICENSE', stage / 'LICENSE')
         shutil.copy2(ROOT / 'package.lock', stage / 'package.lock')
+        if verdict_path is not None and verdict_data is not None:
+            measured_digest = verdict_data['platforms'][platform_key]['blood_binary_sha256']
+            if args.require_binary_digest_match and digest(stage / 'boris') != measured_digest:
+                raise SystemExit('built boris binary digest does not match qualification verdict')
+            shutil.copy2(verdict_path, stage / 'qualification-verdict.json')
         starter_inventories = {}
         for kind in ('docs', 'garden', 'cookbook', 'blog', 'textile', 'photo-gallery'):
             starter_parent = root / ('inventory-' + kind)
@@ -63,6 +92,10 @@ def main():
                       'assets': 'Starter assets are embedded in boris; init writes them into the site.',
                       'embedded_starter_files_sha256': starter_inventories,
                       'files_sha256': inventory(stage)}
+        if verdict_path is not None and verdict_data is not None:
+            provenance['qualification_verdict_sha256'] = digest(stage / 'qualification-verdict.json')
+            provenance['qualification_payload_sha256'] = verdict_data['payload_sha256']
+            provenance['qualified_blood_binary_sha256'] = verdict_data['platforms'][platform_key]['blood_binary_sha256']
         (stage / 'provenance.json').write_text(json.dumps(provenance, indent=2, sort_keys=True) + '\n')
         with tarfile.open(archive, 'w:gz') as tar:
             tar.add(stage, arcname=name)

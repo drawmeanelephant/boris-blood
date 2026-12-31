@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +15,58 @@ import tempfile
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def canonical_sha256(obj):
+    return digest(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+
+
+def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=None):
+    verdict_file = stage / 'qualification-verdict.json'
+    has_embedded = 'qualification_verdict_sha256' in provenance or verdict_file.exists()
+    if expected_verdict is not None and not has_embedded:
+        raise RuntimeError('archive does not contain a qualification verdict')
+    if not has_embedded:
+        return
+    if not verdict_file.is_file() or verdict_file.is_symlink():
+        raise RuntimeError('missing or invalid qualification-verdict.json in archive')
+    raw = verdict_file.read_bytes()
+    actual_sha = digest(raw)
+    if provenance.get('qualification_verdict_sha256') != actual_sha:
+        raise RuntimeError('qualification verdict SHA-256 mismatch against provenance')
+    if expected_verdict is not None:
+        if expected_verdict.is_symlink() or not expected_verdict.is_file():
+            raise RuntimeError('expected qualification verdict must be a regular file')
+        if digest(expected_verdict.read_bytes()) != actual_sha:
+            raise RuntimeError('packaged qualification verdict differs from expected verdict')
+    data = json.loads(raw.decode('utf-8'))
+    if not isinstance(data, dict):
+        raise RuntimeError('qualification verdict must be a JSON object')
+    payload_sha = data.get('payload_sha256')
+    if not isinstance(payload_sha, str) or not re.fullmatch(r'[0-9a-f]{64}', payload_sha):
+        raise RuntimeError('qualification verdict missing valid payload_sha256')
+    body = {k: v for k, v in data.items() if k != 'payload_sha256'}
+    if canonical_sha256(body) != payload_sha:
+        raise RuntimeError('qualification verdict payload_sha256 tampered')
+    if provenance.get('qualification_payload_sha256') != payload_sha:
+        raise RuntimeError('qualification verdict payload_sha256 mismatch against provenance')
+    if (data.get('format') != 'boris-benchmark-qualification-verdict'
+            or data.get('schema_version') != 1
+            or data.get('qualification') != 'qualified'
+            or data.get('verdict') != 'pass'):
+        raise RuntimeError('qualification verdict is not qualified/pass')
+    if data.get('candidate_sha') != provenance.get('source_sha'):
+        raise RuntimeError('qualification verdict candidate_sha does not match package source_sha')
+    platforms = data.get('platforms')
+    if not isinstance(platforms, dict) or set(platforms) != {'linux-x86_64', 'macos-arm64'}:
+        raise RuntimeError('qualification verdict must cover linux-x86_64 and macos-arm64')
+    for pname, entry in platforms.items():
+        if not isinstance(entry, dict) or entry.get('verdict') != 'pass':
+            raise RuntimeError(f'qualification verdict {pname} is not pass')
+    platform_map = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
+    platform_key = platform_map.get((platform.system().lower(), platform.machine().lower()))
+    if platform_key and provenance.get('qualified_blood_binary_sha256') != platforms[platform_key].get('blood_binary_sha256'):
+        raise RuntimeError('qualification verdict blood_binary_sha256 mismatch against provenance')
 
 
 def inventory(root):
@@ -25,7 +78,7 @@ def run(binary, cwd, env, *args):
     subprocess.run([str(binary), *args], cwd=cwd, env=env, check=True)
 
 
-def verify(archive, expected_digest, baseline):
+def verify(archive, expected_digest, baseline, qualification_verdict=None):
     if shutil.which('zig'):
         raise RuntimeError('zig detected on native PATH')
     print('host:', platform.platform(), 'native PATH:', os.environ.get('PATH', ''), flush=True)
@@ -51,6 +104,7 @@ def verify(archive, expected_digest, baseline):
         expected_files = provenance['files_sha256']
         if inventory(stage) != {**expected_files, 'provenance.json': digest((stage / 'provenance.json').read_bytes())}:
             raise RuntimeError('packaged inventory mismatch')
+        verify_embedded_qualification_verdict(stage, provenance, expected_verdict=qualification_verdict)
         env = os.environ.copy()
         env.pop('BORIS_ZIG_ROOT', None)
         env['PATH'] = '/usr/bin:/bin'
@@ -82,8 +136,10 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('digest')
     parser.add_argument('baseline', type=Path)
+    parser.add_argument('--qualification-verdict', type=Path,
+                        help='require and match a verifiable qualification verdict JSON inside the archive')
     args = parser.parse_args()
-    verify(args.archive, args.digest, args.baseline)
+    verify(args.archive, args.digest, args.baseline, qualification_verdict=args.qualification_verdict)
 
 
 if __name__ == '__main__':
