@@ -1,0 +1,32 @@
+namespace markpage
+
+fn inspect() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let paths = std.os.args()
+    if paths.is_empty() {
+        std.sys.Stdio.eprintln("usage: markpage PAGE.bmark [includes/FRAGMENT.bmark ...]")
+        return 2
+    }
+    let units: Vec<boris.core.BmUnit> = []
+    for path in paths.view_of() {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, boris.core.BM_MAX_BYTES)?
+        units.push(boris.core.BmUnit { path: path.clone(), file: boris.core.bm_parse(bytes) })
+    }
+    let result = boris.core.bm_inspect(units)
+    if result.failed {
+        std.sys.Stdio.write_err_bytes(result.output)?
+        return 1
+    }
+    std.sys.Stdio.write_out(result.output)?
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { inspect()? } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("markpage: $path: $kind")
+                2
+            }
+        }
+    }
+}
