@@ -659,10 +659,22 @@ By default, `scripts/benchmark_gate.py` remains strictly fail-closed in
 rehearsal mode (`qualification: "pending"`, exit code `1`).
 
 Once dual-platform suites (`linux-x86_64` and `macos-arm64`), both approved
-fixtures (`pinned` and `generated`), validated untimed process-event
-diagnostics (`--collect-proc-diagnostics`), and an operator-approved
-attestation JSON (`format: "boris-benchmark-qualification-attestation"`,
-`schema_version: 1`) are available, run the qualification gate:
+fixtures (`pinned` and `generated`), and validated untimed process-event
+diagnostics (`--collect-proc-diagnostics`) are available, an operator can
+generate an unsigned attestation template pre-populated with the verified
+`candidate_sha`, `oracle_revision`, `observed_host_sha256`, and binary digests:
+
+```sh
+python3 -B scripts/benchmark_gate.py \
+  --candidate-sha FULL_40_HEX_SHA \
+  --linux-pinned LINUX_PINNED --linux-generated LINUX_GENERATED \
+  --macos-pinned MACOS_PINNED --macos-generated MACOS_GENERATED \
+  --draft-attestation ATTESTATION-DRAFT.json
+```
+
+All operator sign-off fields in the draft default to `false` or `""`, so an
+unreviewed draft fails `--qualify` closed until the operator explicitly
+verifies and completes it. Once signed off, run the qualification gate:
 
 ```sh
 python3 -B scripts/benchmark_gate.py \

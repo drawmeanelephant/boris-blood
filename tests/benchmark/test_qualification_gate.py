@@ -324,6 +324,92 @@ class QualificationGateTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify_package.verify_embedded_qualification_verdict(empty_stage, {'source_sha': CANDIDATE_SHA}, expected_verdict=expected_copy)
 
+    def test_draft_attestation_fails_closed_until_operator_signs_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            draft_path = root / 'attestation-draft.json'
+            verdict_path = root / 'verdict.json'
+            suites = [make_suite('linux-x86_64'), make_suite('macos-arm64')]
+            with mock.patch.object(gate, 'validate_suite', side_effect=suites):
+                code, output = run_cli([
+                    '--candidate-sha', CANDIDATE_SHA,
+                    '--linux-pinned', 'lp', '--linux-generated', 'lg',
+                    '--macos-pinned', 'mp', '--macos-generated', 'mg',
+                    '--draft-attestation', str(draft_path),
+                ])
+            self.assertEqual(code, 0)
+            self.assertEqual(output['qualification'], 'pending')
+            self.assertTrue(draft_path.is_file())
+            draft = json.loads(draft_path.read_text())
+            self.assertEqual(draft['candidate_sha'], CANDIDATE_SHA)
+            self.assertEqual(draft['oracle_revision'], gate.PINNED_ORACLE)
+            self.assertEqual(draft['platforms']['linux-x86_64']['blood_binary_sha256'], LINUX_BLOOD_SHA)
+            self.assertEqual(draft['platforms']['macos-arm64']['blood_binary_sha256'], MACOS_BLOOD_SHA)
+            self.assertFalse(draft['proof_inventory']['complete'])
+            self.assertFalse(draft['rss_protocol']['approved'])
+            self.assertFalse(draft['platforms']['macos-arm64']['dedicated_isolation_verified'])
+
+            # Unmodified draft must fail --qualify closed.
+            suites = [make_suite('linux-x86_64'), make_suite('macos-arm64')]
+            with mock.patch.object(gate, 'validate_suite', side_effect=suites):
+                code, output = run_cli([
+                    '--candidate-sha', CANDIDATE_SHA,
+                    '--linux-pinned', 'lp', '--linux-generated', 'lg',
+                    '--macos-pinned', 'mp', '--macos-generated', 'mg',
+                    '--qualify', '--attestation', str(draft_path), '--emit-verdict', str(verdict_path),
+                ])
+            self.assertEqual(code, 1)
+            self.assertEqual(output['qualification'], 'rejected')
+            self.assertFalse(verdict_path.exists())
+
+            # Once operator signs off all fields, --qualify passes and emits a verifiable verdict.
+            draft['approver'] = 'maintainer@example.com'
+            draft['approved_at'] = '2026-12-31T09:00:00Z'
+            draft['proof_inventory']['complete'] = True
+            draft['rss_protocol'] = {'approved': True, 'method': 'single-process-rss-with-proc-diagnostics'}
+            for pname, hid in (('linux-x86_64', 'xeon-host-01'), ('macos-arm64', 'm4-host-01')):
+                draft['platforms'][pname]['host_id'] = hid
+                for flag in (
+                    'host_identity_verified',
+                    'dedicated_isolation_verified',
+                    'local_ssd_verified',
+                    'power_thermal_verified',
+                    'clean_no_zig_verified',
+                ):
+                    draft['platforms'][pname][flag] = True
+            signed_path = root / 'attestation-signed.json'
+            signed_path.write_text(json.dumps(draft, indent=2, sort_keys=True) + '\n')
+            suites = [make_suite('linux-x86_64'), make_suite('macos-arm64')]
+            with mock.patch.object(gate, 'validate_suite', side_effect=suites):
+                code, output = run_cli([
+                    '--candidate-sha', CANDIDATE_SHA,
+                    '--linux-pinned', 'lp', '--linux-generated', 'lg',
+                    '--macos-pinned', 'mp', '--macos-generated', 'mg',
+                    '--qualify', '--attestation', str(signed_path), '--emit-verdict', str(verdict_path),
+                ])
+            self.assertEqual(code, 0)
+            self.assertEqual(output['qualification'], 'qualified')
+            self.assertTrue(verdict_path.is_file())
+            gate.verify_qualification_verdict(json.loads(verdict_path.read_text()), expected_candidate_sha=CANDIDATE_SHA)
+
+    def test_draft_attestation_rejects_missing_or_failing_suite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            draft_path = Path(tmp) / 'draft.json'
+            suites = [
+                make_suite('linux-x86_64', overrides={('generated', 'cold'): make_scenario(wall_ratio=2.25)}),
+                make_suite('macos-arm64'),
+            ]
+            with mock.patch.object(gate, 'validate_suite', side_effect=suites):
+                code, output = run_cli([
+                    '--candidate-sha', CANDIDATE_SHA,
+                    '--linux-pinned', 'lp', '--linux-generated', 'lg',
+                    '--macos-pinned', 'mp', '--macos-generated', 'mg',
+                    '--draft-attestation', str(draft_path),
+                ])
+            self.assertEqual(code, 1)
+            self.assertEqual(output['qualification'], 'rejected')
+            self.assertFalse(draft_path.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

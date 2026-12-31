@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -27,6 +28,23 @@ def inventory(root):
     return {str(p.relative_to(root)): digest(p) for p in sorted(root.rglob('*')) if p.is_file()}
 
 
+def resolve_release_tag(repo_root, tag, expected_sha):
+    if not isinstance(tag, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', tag) or '..' in tag:
+        raise ValueError(f'invalid release tag: {tag!r}')
+    try:
+        tag_sha = subprocess.check_output(
+            ['git', 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}'],
+            cwd=repo_root,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'release tag does not exist: {tag}') from exc
+    if tag_sha != expected_sha:
+        raise ValueError(f'release tag {tag} resolves to {tag_sha}, expected HEAD {expected_sha}')
+    return tag
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('output', type=Path)
@@ -34,14 +52,28 @@ def main():
                         help='verifiable qualification verdict JSON from benchmark_gate.py --qualify --emit-verdict')
     parser.add_argument('--require-binary-digest-match', action='store_true',
                         help='require the built boris binary SHA-256 to match the measured digest in the qualification verdict')
+    parser.add_argument('--release-tag',
+                        help='reviewed Git tag pointing to HEAD (requires --qualification-verdict and clean worktree)')
     args = parser.parse_args()
     if args.require_binary_digest_match and not args.qualification_verdict:
         parser.error('--require-binary-digest-match requires --qualification-verdict')
+    if args.release_tag and not args.qualification_verdict:
+        parser.error('--release-tag requires --qualification-verdict')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
-    version = 'rehearsal-' + sha[:12] + ('-dirty' if dirty else '')
+    if args.release_tag:
+        if dirty:
+            raise SystemExit('release-tag packaging requires a clean worktree')
+        try:
+            release_tag = resolve_release_tag(ROOT, args.release_tag, sha)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        version = release_tag
+    else:
+        release_tag = None
+        version = 'rehearsal-' + sha[:12] + ('-dirty' if dirty else '')
     machine = platform.machine().lower()
     system = platform.system().lower()
     platform_map = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
@@ -85,13 +117,20 @@ def main():
             starter_parent.mkdir()
             run([str(stage / 'boris'), 'init', 'site', '--type', kind, '--quiet'], cwd=starter_parent)
             starter_inventories[kind] = inventory(starter_parent / 'site')
-        provenance = {'status': 'rehearsal; not a reviewed release candidate', 'source_sha': sha,
+        status = (
+            'qualified release candidate; manual publication pending approval'
+            if release_tag is not None
+            else 'rehearsal; not a reviewed release candidate'
+        )
+        provenance = {'status': status, 'source_sha': sha,
                       'dirty_worktree': dirty, 'version': version, 'host': platform.platform(),
                       'architecture': machine, 'blood_version': subprocess.check_output(['blood', '--version'], text=True).strip(),
                       'build_command': 'blood build boris.main --release',
                       'assets': 'Starter assets are embedded in boris; init writes them into the site.',
                       'embedded_starter_files_sha256': starter_inventories,
                       'files_sha256': inventory(stage)}
+        if release_tag is not None:
+            provenance['release_tag'] = release_tag
         if verdict_path is not None and verdict_data is not None:
             provenance['qualification_verdict_sha256'] = digest(stage / 'qualification-verdict.json')
             provenance['qualification_payload_sha256'] = verdict_data['payload_sha256']

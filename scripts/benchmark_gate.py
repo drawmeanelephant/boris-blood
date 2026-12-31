@@ -587,6 +587,95 @@ def qualify_suites(archives, candidate_sha, attestation_path):
     return result, verdict_artifact
 
 
+def draft_attestation(archives, candidate_sha):
+    """Build an unsigned operator attestation template bound to validated dual-platform suites."""
+    result = {'candidate_sha': candidate_sha, 'qualification': 'rejected', 'platforms': {}}
+    if not _is_hex(candidate_sha, 40):
+        result['verdict'] = 'fail'
+        result['reason'] = 'attestation drafting requires a full 40-hex candidate_sha'
+        return result, None
+    platform_provenance = {}
+    platform_states = []
+    for platform_name in REQUIRED_PLATFORMS:
+        supplied = archives.get(platform_name)
+        if supplied is None or supplied == {} or (isinstance(supplied, dict) and set(supplied) == {'pinned', 'generated'} and all(value is None for value in supplied.values())):
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': 'missing required platform suite'}
+            platform_states.append('fail')
+            continue
+        try:
+            suite = validate_suite(
+                supplied, candidate_sha, platform_name, require_proc_diagnostics=True,
+            )
+            fixtures = suite['fixtures']
+            states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
+            if suite['host_screen']['status'] == 'ineligible':
+                states.append('fail')
+            prov = suite.get('provenance')
+            if not isinstance(prov, dict):
+                raise ValueError('missing suite provenance')
+            platform_provenance[platform_name] = prov
+            if 'fail' in states:
+                p_verdict, p_reason = 'fail', 'resource budget or host screen failed'
+            elif 'inconclusive' in states:
+                p_verdict, p_reason = 'inconclusive', 'noisy scenario cannot qualify'
+            else:
+                p_verdict, p_reason = 'pass', 'suite checks passed; awaiting operator sign-off'
+            platform_states.append(p_verdict)
+            result['platforms'][platform_name] = {
+                'verdict': p_verdict,
+                'fixtures': fixtures,
+                'host_screen': suite['host_screen'],
+                'process_diagnostics': suite['process_diagnostics'],
+                'reason': p_reason,
+            }
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': f'invalid or incomplete fixture suite: {exc}'}
+            platform_states.append('fail')
+    if 'fail' in platform_states:
+        result['verdict'] = 'fail'
+        result['reason'] = 'one or more required platform suites failed'
+        return result, None
+    if 'inconclusive' in platform_states:
+        result['verdict'] = 'inconclusive'
+        result['reason'] = 'one or more required platform suites are inconclusive'
+        return result, None
+    draft = {
+        'format': QUALIFICATION_ATTESTATION_FORMAT,
+        'schema_version': QUALIFICATION_SCHEMA_VERSION,
+        'candidate_sha': candidate_sha,
+        'oracle_revision': PINNED_ORACLE,
+        'approver': '',
+        'approved_at': '',
+        'proof_inventory': {
+            'complete': False,
+            'proof_path': 'dist/_boris/proof',
+            'files': sorted(PROOF_FILES),
+        },
+        'rss_protocol': {
+            'approved': False,
+            'method': '',
+        },
+        'platforms': {
+            platform_name: {
+                'host_id': '',
+                'host_identity_verified': False,
+                'dedicated_isolation_verified': False,
+                'local_ssd_verified': False,
+                'power_thermal_verified': False,
+                'clean_no_zig_verified': False,
+                'observed_host_sha256': platform_provenance[platform_name]['observed_host_sha256'],
+                'blood_binary_sha256': platform_provenance[platform_name]['blood_binary_sha256'],
+                'zig_binary_sha256': platform_provenance[platform_name]['zig_binary_sha256'],
+            }
+            for platform_name in REQUIRED_PLATFORMS
+        },
+    }
+    result['qualification'] = 'pending'
+    result['verdict'] = 'pending'
+    result['reason'] = 'draft attestation generated; operator review and sign-off required'
+    return result, draft
+
+
 def aggregate(states):
     if 'fail' in states:
         return 'fail'
@@ -657,11 +746,33 @@ def main():
                         help='operator qualification attestation JSON (valid only with --qualify)')
     parser.add_argument('--emit-verdict', type=Path,
                         help='write verifiable qualification verdict JSON on pass (valid only with --qualify)')
+    parser.add_argument('--draft-attestation', type=Path,
+                        help='write an unsigned operator attestation template from validated dual-platform suites')
     for platform_name in ('linux', 'macos'):
         for fixture in ('pinned', 'generated'):
             parser.add_argument('--' + platform_name + '-' + fixture, type=Path)
     args = parser.parse_args()
     suite_args = (args.linux_pinned, args.linux_generated, args.macos_pinned, args.macos_generated)
+    if args.draft_attestation and (args.qualify or args.attestation or args.emit_verdict):
+        parser.error('--draft-attestation cannot be combined with --qualify, --attestation, or --emit-verdict')
+    if args.draft_attestation:
+        if args.linux or args.macos:
+            parser.error('--draft-attestation requires suite mode and cannot be combined with --linux/--macos')
+        if args.draft_attestation.exists() or args.draft_attestation.is_symlink():
+            parser.error('--draft-attestation target must not already exist')
+        result, draft = draft_attestation(
+            {'linux-x86_64': {'pinned': args.linux_pinned, 'generated': args.linux_generated},
+             'macos-arm64': {'pinned': args.macos_pinned, 'generated': args.macos_generated}},
+            args.candidate_sha,
+        )
+        if draft is not None:
+            args.draft_attestation.parent.mkdir(parents=True, exist_ok=True)
+            args.draft_attestation.write_text(json.dumps(draft, indent=2, sort_keys=True) + '\n')
+            result['draft_attestation'] = str(args.draft_attestation)
+            print(json.dumps(result, indent=2))
+            return 0
+        print(json.dumps(result, indent=2))
+        return 1
     if not args.qualify and (args.attestation or args.emit_verdict):
         parser.error('--attestation and --emit-verdict require --qualify')
     if args.qualify:
