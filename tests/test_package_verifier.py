@@ -61,6 +61,25 @@ class PackageVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'inventory mismatch'):
             v.verify(self.archive, checksum, self.baseline)
 
+    @patch.object(v.shutil, 'which', return_value=None)
+    def test_verified_bytes_survive_path_replacement(self, _):
+        payload = json.dumps({'files_sha256': {'boris': 'incorrect'}}).encode()
+        checksum = self.tar('package/provenance.json', payload)
+        replacement = io.BytesIO()
+        with tarfile.open(fileobj=replacement, mode='w:gz') as tar:
+            info = tarfile.TarInfo('../escape')
+            info.size = 3
+            tar.addfile(info, io.BytesIO(b'bad'))
+        real_open = tarfile.open
+
+        def swap_then_open(*args, **kwargs):
+            self.archive.write_bytes(replacement.getvalue())
+            return real_open(*args, **kwargs)
+
+        with patch.object(v.tarfile, 'open', side_effect=swap_then_open):
+            with self.assertRaisesRegex(RuntimeError, 'inventory mismatch'):
+                v.verify(self.archive, checksum, self.baseline)
+
     def test_release_tag_verification_checks(self):
         v.verify_release_tag({'release_tag': 'v1.0.0-rc1', 'dirty_worktree': False}, 'v1.0.0-rc1')
         with self.assertRaisesRegex(RuntimeError, 'release tag mismatch'):
