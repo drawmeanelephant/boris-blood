@@ -3,9 +3,11 @@
 The manual **Packaging rehearsal** workflow builds the selected workflow ref on
 Ubuntu 24.04 x86-64 and macOS 15 arm64 with the same pinned Blood 0.0.28
 archives as CI. It uploads separate workflow artifacts; it does not create a tag,
-release, or publish a distribution. Every archive is explicitly labelled
-`rehearsal`, including builds of tags. This workflow cannot certify review or
-release approval.
+release, or publish a distribution. Archives built without `--release-tag` are
+labelled `rehearsal; not a reviewed release candidate`. A tagged build requires
+a clean worktree and a valid qualification verdict and is labelled
+`qualified release candidate; manual publication pending approval`. The
+workflow and provenance label do not grant publication approval.
 
 Run locally with `python3 scripts/package_rehearsal.py /absolute/output/path`.
 Use an output directory outside the checkout. The version includes the source
