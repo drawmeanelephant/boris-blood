@@ -1,0 +1,198 @@
+namespace boris.core
+
+pub struct BmsFile {
+    pub path: str
+    pub bytes: Vec<u8>
+}
+
+pub struct BmsSnapshot {
+    pub files: Vec<BmsFile>
+    pub symlinks: Vec<str>
+}
+
+pub struct BmsDiag {
+    pub code: str
+    pub path: str
+    pub start: u64
+    pub end: u64
+    pub message: str
+}
+
+pub struct BmsUse {
+    pub token: str
+    pub unit: u64
+    pub start: u64
+    pub end: u64
+}
+
+pub struct BmsAssetOut {
+    pub path: str
+    pub output_path: str
+    pub url: str
+    pub bytes: Vec<u8>
+}
+
+pub struct BmsPageOut {
+    pub id: str
+    pub title: str
+    pub url: str
+    pub output_path: str
+    pub body: BloodmarkBody
+    pub html: str
+    pub body_json: str
+}
+
+pub struct BmsSite {
+    pub failed: bool
+    pub diagnostics_json: str
+    pub dependencies_json: str
+    pub sources_json: str
+    pub pages: Vec<BmsPageOut>
+    pub assets: Vec<BmsAssetOut>
+    pub report_json: str
+}
+
+fn bms_diag_cmp(a: BmsDiag, b: BmsDiag) -> Ordering {
+    let c = cmp_str(a.path, b.path)
+    if !(c is .Equal) { return c }
+    if a.start < b.start { return .Less }
+    if a.start > b.start { return .Greater }
+    c = cmp_str(a.code, b.code)
+    if !(c is .Equal) { return c }
+    c = cmp_str(a.message, b.message)
+    if !(c is .Equal) { return c }
+    if a.end < b.end { return .Less }
+    if a.end > b.end { return .Greater }
+    .Equal
+}
+
+fn bms_diag_same(a: BmsDiag, b: BmsDiag) -> bool {
+    a.start == b.start && a.end == b.end && a.code == b.code && a.path == b.path && a.message == b.message
+}
+
+pub fn bms_add_diag(mut out: Vec<BmsDiag>, code: str, path: str, start: u64, end: u64, message: str) {
+    out.push(BmsDiag { code: code.clone(), path: path.clone(), start, end, message: message.clone() })
+}
+
+/// Canonical diagnostic array bytes; an empty list serializes to no bytes.
+pub fn bms_diagnostics_json(diags: Vec<BmsDiag>) -> str {
+    let sorted: Vec<BmsDiag> = []
+    for diag in diags.view_of() { sorted.push(diag.clone()) }
+    sorted.sort_by(|a: BmsDiag, b: BmsDiag| -> Ordering { bms_diag_cmp(a, b) })
+    if sorted.is_empty() { return "" }
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91)
+    let first = true
+    let previous: Option<BmsDiag> = .None
+    for diag in sorted.view_of() {
+        let duplicate = match previous { .Some(prev) => bms_diag_same(prev, diag), .None => false }
+        if duplicate { continue }
+        if !first { b.push_byte(44) }
+        first = false
+        b.push_str("{\"code\":")
+        bm_quote(mut b, diag.code)
+        b.push_str(",\"path\":")
+        bm_quote(mut b, diag.path)
+        b.push_str(",\"start\":")
+        b.push_u64(diag.start)
+        b.push_str(",\"end\":")
+        b.push_u64(diag.end)
+        b.push_str(",\"message\":")
+        bm_quote(mut b, diag.message)
+        b.push_byte(125)
+        previous = .Some(diag.clone())
+    }
+    b.push_byte(93)
+    bm_finish(mut b)
+}
+
+fn bms_text_nonblank(text: str) -> bool {
+    let bytes: [u8] = text
+    for c in bytes {
+        if c != 32 && (c < 9 || c > 13) { return true }
+    }
+    false
+}
+
+fn bms_id_valid(id: str) -> bool {
+    let bytes: [u8] = id
+    if bytes.len() == 0 || bytes.len() > 64 || bytes[0] < 97 || bytes[0] > 122 { return false }
+    for c in bytes {
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45) { return false }
+    }
+    true
+}
+
+fn bms_page_id_valid(id: str) -> bool {
+    let bytes: [u8] = id
+    if bytes.len() == 0 { return false }
+    let need_word = true
+    for c in bytes {
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            need_word = false
+        } else if !need_word && (c == 45 || c == 47) {
+            need_word = true
+        } else { return false }
+    }
+    !need_word
+}
+
+fn bms_path_valid(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.contains("\\") || path.contains("?") || path.contains("#") { return false }
+    let bytes: [u8] = path
+    for c in bytes { if c < 32 || c == 127 { return false } }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+fn bms_include_path_valid(path: str) -> bool {
+    if !path.starts_with("includes/") || !path.ends_with(".bmark") { return false }
+    bms_path_valid(path)
+}
+
+fn bms_legacy_name(path: str) -> bool {
+    path.ends_with(".md") || path.ends_with(".mdx") || path.ends_with(".textile") || path.ends_with(".cook")
+}
+
+fn bms_hex_upper(value: u8) -> u8 {
+    let n: u8 = value
+    if n < 10 { 48 + n } else { 55 + n }
+}
+
+/// Percent-encode each slash-separated segment's UTF-8 bytes except ASCII
+/// letters, digits and -._~; separator slashes stay literal.
+pub fn bms_percent_path(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = path
+    for c in bytes {
+        if c == 47 { out.push_byte(47) }
+        else if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95 || c == 126 {
+            out.push_byte(c)
+        } else {
+            out.push_byte(37)
+            out.push_byte(bms_hex_upper(c / 16))
+            out.push_byte(bms_hex_upper(c % 16))
+        }
+    }
+    bm_utf8(mut out)
+}
+
+fn bms_report_json(page_url: Option<str>, asset_url: Option<str>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(123)
+    let first = true
+    if asset_url is .Some(value) {
+        b.push_str("\"asset_url\":")
+        bm_quote(mut b, value)
+        first = false
+    }
+    if page_url is .Some(value) {
+        if !first { b.push_byte(44) }
+        b.push_str("\"page_url\":")
+        bm_quote(mut b, value)
+    }
+    b.push_byte(125)
+    bm_finish(mut b)
+}

@@ -1,4 +1,4 @@
 Workspace {
-    members: ["packages/core", "packages/cli", "packages/wasm", "packages/structured-probe", "packages/parser-probe", "packages/markdown-probe"]
+    members: ["packages/core", "packages/cli", "packages/wasm", "packages/structured-probe", "packages/parser-probe", "packages/markdown-probe", "packages/site-probe"]
     toolchain: "0.0.28"
 }

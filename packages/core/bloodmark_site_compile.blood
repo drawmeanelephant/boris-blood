@@ -1,0 +1,1688 @@
+namespace boris.core
+
+struct BmsExpansion {
+    pub page_unit: u64
+    pub page_id: str
+    pub blocks: Vec<BmBlockSite>
+    pub include_uses: Vec<BmsUse>
+    pub edges: Vec<BmGraphEdge>
+}
+
+struct BmsPageHeadings {
+    pub page_id: str
+    pub page_unit: u64
+    pub headings: Vec<str>
+    pub title: str
+}
+
+struct BmsEndnoteState {
+    pub kind: str
+    pub id: str
+    pub number: u64
+    pub occurrences: u64
+    pub unit: u64
+    pub start: u64
+    pub end: u64
+}
+
+struct BmsFootnoteDef {
+    pub id: str
+    pub text: str
+    pub unit: u64
+    pub start: u64
+    pub end: u64
+}
+
+struct BmsPageWork {
+    pub page_unit: u64
+    pub page_id: str
+    pub out: BmsPageOut
+    pub uses: Vec<BmsUse>
+    pub edges: Vec<BmGraphEdge>
+}
+
+struct BmsNeedDecl {
+    pub value: str
+    pub start: u64
+    pub end: u64
+}
+
+struct BmsRequirement {
+    pub token: str,
+    pub use_at: BmsUse,
+}
+
+fn bms_site_failure(diags: Vec<BmsDiag>) -> BmsSite {
+    BmsSite {
+        failed: true,
+        diagnostics_json: bms_diagnostics_json(diags),
+        dependencies_json: "",
+        sources_json: "",
+        pages: [],
+        assets: [],
+        report_json: "",
+    }
+}
+
+fn bms_syntax_message(code: str) -> str {
+    if code == "EUTF8" { return "invalid UTF-8" }
+    if code == "ELEX" { return "invalid lexeme" }
+    if code == "ELIMIT" { return "input exceeds limit" }
+    "invalid syntax"
+}
+
+fn bms_ordered_files(snapshot: BmsSnapshot) -> Vec<BmsFile> {
+    let files: Vec<BmsFile> = []
+    for file in snapshot.files.view_of() { files.push(file.clone()) }
+    files.sort_by(|a: BmsFile, b: BmsFile| -> Ordering { cmp_str(a.path, b.path) })
+    files
+}
+
+fn bms_file_exists(snapshot: BmsSnapshot, path: str) -> bool {
+    for file in snapshot.files.view_of() { if file.path == path { return true } }
+    false
+}
+
+fn bms_file_bytes(snapshot: BmsSnapshot, path: str) -> Vec<u8> {
+    for file in snapshot.files.view_of() { if file.path == path { return file.bytes.clone() } }
+    []
+}
+
+fn bms_find_unit(units: Vec<BmUnit>, path: str) -> Option<u64> {
+    for i in 0..units.len() { if units[i].path == path { return .Some(i) } }
+    .None
+}
+
+fn bms_page_id(unit: BmUnit) -> str {
+    let idx = bm_field(unit.file, 0, "id")
+    if idx == 0 { return "" }
+    unit.file.tree.nodes[idx].decoded.clone()
+}
+
+fn bms_find_page_unit(units: Vec<BmUnit>, page_id: str) -> Option<u64> {
+    for i in 0..units.len() {
+        if !units[i].path.starts_with("includes/") && bms_page_id(units[i]) == page_id { return .Some(i) }
+    }
+    .None
+}
+
+fn bms_owner_node(units: Vec<BmUnit>, unit_index: u64) -> BmGraphNode {
+    let unit = units[unit_index]
+    if unit.path.starts_with("includes/") {
+        return BmGraphNode { kind: "include_file", id: unit.path.clone() }
+    }
+    BmGraphNode { kind: "page", id: bms_page_id(unit) }
+}
+
+fn bms_field_allowed(name: str, allowed: Vec<str>) -> bool {
+    for item in allowed.view_of() { if item == name { return true } }
+    false
+}
+
+fn bms_check_closed(file: BmParsedFile, path: str, rec: u64, code: str, allowed: Vec<str>, mut diags: Vec<BmsDiag>) {
+    let nodes = file.tree.nodes
+    let seen: Vec<str> = []
+    let i = rec + 1
+    while i < nodes[rec].next {
+        let node = nodes[i]
+        match node.field {
+            .Some(field) => {
+                let name = file.source[field.start..field.end].clone()
+                if !bms_field_allowed(name, allowed) {
+                    bms_add_diag(mut diags, code, path, field.start, field.end, "unknown field \"${name}\"")
+                } else if seen.contains(name) {
+                    bms_add_diag(mut diags, code, path, field.start, field.end, "duplicate field \"${name}\"")
+                } else {
+                    seen.push(name)
+                }
+            }
+            .None => {}
+        }
+        i = node.next
+    }
+}
+
+fn bms_check_required(file: BmParsedFile, path: str, rec: u64, code: str, required: Vec<str>, mut diags: Vec<BmsDiag>) {
+    for name in required.view_of() {
+        if bm_field(file, rec, name) == 0 {
+            let node = file.tree.nodes[rec]
+            bms_add_diag(mut diags, code, path, node.token.start, node.end, "missing field \"${name}\"")
+        }
+    }
+}
+
+fn bms_string_field(file: BmParsedFile, path: str, rec: u64, field: str, code: str, mut diags: Vec<BmsDiag>) -> u64 {
+    let idx = bm_field(file, rec, field)
+    if idx == 0 { return 0 }
+    let node = file.tree.nodes[idx]
+    if node.kind != .String {
+        bms_add_diag(mut diags, code, path, node.token.start, node.end, "field \"${field}\" must be a string")
+        return 0
+    }
+    idx
+}
+
+fn bms_bool_field(file: BmParsedFile, path: str, rec: u64, field: str, code: str, mut diags: Vec<BmsDiag>) -> bool {
+    let idx = bm_field(file, rec, field)
+    if idx == 0 { return false }
+    let node = file.tree.nodes[idx]
+    if node.kind != .Boolean {
+        bms_add_diag(mut diags, code, path, node.token.start, node.end, "field \"${field}\" must be a boolean")
+        return false
+    }
+    bm_word(file, idx) == "true"
+}
+
+fn bms_array_field(file: BmParsedFile, path: str, rec: u64, field: str, code: str, mut diags: Vec<BmsDiag>) -> u64 {
+    let idx = bm_field(file, rec, field)
+    if idx == 0 { return 0 }
+    let node = file.tree.nodes[idx]
+    if node.kind != .Array {
+        bms_add_diag(mut diags, code, path, node.token.start, node.end, "field \"${field}\" must be an array")
+        return 0
+    }
+    idx
+}
+
+fn bms_validate_source(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["id", "title", "author", "url"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+    for field in ["id", "title", "author", "url"] {
+        let idx = bms_string_field(file, path, rec, field, "ETYPE", mut diags)
+        if idx != 0 {
+            let node = file.tree.nodes[idx]
+            if !bms_text_nonblank(node.decoded) {
+                bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Source ${field} must be nonempty")
+            }
+        }
+    }
+}
+
+fn bms_validate_wiki(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["target", "fragment", "label"]
+    let required: Vec<str> = ["target", "label"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed, mut diags)
+    bms_check_required(file, path, rec, "ETYPE", required, mut diags)
+    let target = bms_string_field(file, path, rec, "target", "ETYPE", mut diags)
+    if target != 0 {
+        let node = file.tree.nodes[target]
+        if !bms_text_nonblank(node.decoded) {
+            bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Wiki target must be nonempty")
+        }
+    }
+    let fragment = bm_field(file, rec, "fragment")
+    if fragment != 0 {
+        let _ = bms_string_field(file, path, rec, "fragment", "ETYPE", mut diags)
+    }
+    let label = bms_string_field(file, path, rec, "label", "ETYPE", mut diags)
+    if label != 0 {
+        let node = file.tree.nodes[label]
+        if !bms_text_nonblank(node.decoded) {
+            bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Wiki label must be nonempty")
+        }
+    }
+}
+
+fn bms_validate_inline(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let node = file.tree.nodes[rec]
+    if node.kind != .Record {
+        bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "inline item must be a record")
+        return
+    }
+    let name = bm_word(file, rec)
+    if name == "Text" {
+        let allowed: Vec<str> = ["text"]
+        bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+        bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+        let _ = bms_string_field(file, path, rec, "text", "ETYPE", mut diags)
+    } else if name == "Note" {
+        let allowed: Vec<str> = ["id"]
+        bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+        bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+        let _ = bms_string_field(file, path, rec, "id", "ETYPE", mut diags)
+    } else if name == "Cite" {
+        let allowed: Vec<str> = ["source"]
+        bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+        bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+        let _ = bms_string_field(file, path, rec, "source", "ETYPE", mut diags)
+    } else if name == "Wiki" {
+        bms_validate_wiki(file, path, rec, mut diags)
+    } else {
+        bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "unsupported inline record \"${name}\"")
+    }
+}
+
+fn bms_validate_heading(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["level", "id", "text"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+    let level = bm_field(file, rec, "level")
+    if level != 0 {
+        let node = file.tree.nodes[level]
+        if node.kind != .Integer {
+            bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Heading level must be an integer")
+        } else {
+            let word = bm_word(file, level)
+            if word != "1" && word != "2" && word != "3" && word != "4" && word != "5" && word != "6" {
+                bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Heading level must be 1 through 6")
+            }
+        }
+    }
+    let _ = bms_string_field(file, path, rec, "id", "ETYPE", mut diags)
+    let _ = bms_string_field(file, path, rec, "text", "ETYPE", mut diags)
+}
+
+fn bms_validate_paragraph(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["content"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+    let content = bms_array_field(file, path, rec, "content", "ETYPE", mut diags)
+    if content == 0 { return }
+    let nodes = file.tree.nodes
+    if content + 1 == nodes[content].next {
+        let node = nodes[content]
+        bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Paragraph content must not be empty")
+        return
+    }
+    let j = content + 1
+    while j < nodes[content].next {
+        bms_validate_inline(file, path, j, mut diags)
+        j = nodes[j].next
+    }
+}
+
+fn bms_validate_footnote(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["id", "text"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+    let _ = bms_string_field(file, path, rec, "id", "ETYPE", mut diags)
+    let _ = bms_string_field(file, path, rec, "text", "ETYPE", mut diags)
+}
+
+fn bms_validate_include(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["path"]
+    bms_check_closed(file, path, rec, "ETYPE", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ETYPE", allowed, mut diags)
+    let idx = bms_string_field(file, path, rec, "path", "ETYPE", mut diags)
+    if idx != 0 {
+        let node = file.tree.nodes[idx]
+        if !bms_text_nonblank(node.decoded) {
+            bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Include path must be nonempty")
+        }
+    }
+}
+
+fn bms_validate_callout(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["kind", "title", "text"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed, mut diags)
+    let _ = bms_string_field(file, path, rec, "kind", "ECOMPONENT", mut diags)
+    let _ = bms_string_field(file, path, rec, "title", "ECOMPONENT", mut diags)
+    let _ = bms_string_field(file, path, rec, "text", "ECOMPONENT", mut diags)
+}
+
+fn bms_validate_figure(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["src", "alt", "caption", "decorative"]
+    let required: Vec<str> = ["src", "alt", "caption"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed, mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", required, mut diags)
+    let _ = bms_string_field(file, path, rec, "src", "ECOMPONENT", mut diags)
+    let _ = bms_string_field(file, path, rec, "alt", "ECOMPONENT", mut diags)
+    let _ = bms_string_field(file, path, rec, "caption", "ECOMPONENT", mut diags)
+    if bm_field(file, rec, "decorative") != 0 {
+        let _ = bms_bool_field(file, path, rec, "decorative", "ECOMPONENT", mut diags)
+    }
+}
+
+fn bms_validate_comparison(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["before", "after", "before_alt", "after_alt", "caption"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    for field in allowed.view_of() {
+        let _ = bms_string_field(file, path, rec, field.clone(), "ECOMPONENT", mut diags)
+    }
+}
+
+fn bms_validate_slide(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let node = file.tree.nodes[rec]
+    if node.kind != .Record || bm_word(file, rec) != "Slide" {
+        bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Slider items must be Slide records")
+        return
+    }
+    let allowed: Vec<str> = ["src", "alt", "caption"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    for field in allowed.view_of() {
+        let _ = bms_string_field(file, path, rec, field.clone(), "ECOMPONENT", mut diags)
+    }
+}
+
+fn bms_validate_slider(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["label", "items"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed, mut diags)
+    let _ = bms_string_field(file, path, rec, "label", "ECOMPONENT", mut diags)
+    let items = bms_array_field(file, path, rec, "items", "ECOMPONENT", mut diags)
+    if items == 0 { return }
+    let nodes = file.tree.nodes
+    let j = items + 1
+    while j < nodes[items].next {
+        bms_validate_slide(file, path, j, mut diags)
+        j = nodes[j].next
+    }
+}
+
+fn bms_validate_choice(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let node = file.tree.nodes[rec]
+    if node.kind != .Record || bm_word(file, rec) != "Choice" {
+        bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Quiz choices must be Choice records")
+        return
+    }
+    let allowed: Vec<str> = ["text", "correct"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed, mut diags)
+    let _ = bms_string_field(file, path, rec, "text", "ECOMPONENT", mut diags)
+    let _ = bms_bool_field(file, path, rec, "correct", "ECOMPONENT", mut diags)
+}
+
+fn bms_validate_quiz(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let allowed: Vec<str> = ["question", "choices"]
+    bms_check_closed(file, path, rec, "ECOMPONENT", allowed.clone(), mut diags)
+    bms_check_required(file, path, rec, "ECOMPONENT", allowed, mut diags)
+    let _ = bms_string_field(file, path, rec, "question", "ECOMPONENT", mut diags)
+    let choices = bms_array_field(file, path, rec, "choices", "ECOMPONENT", mut diags)
+    if choices == 0 { return }
+    let nodes = file.tree.nodes
+    let j = choices + 1
+    while j < nodes[choices].next {
+        bms_validate_choice(file, path, j, mut diags)
+        j = nodes[j].next
+    }
+}
+
+fn bms_validate_block(file: BmParsedFile, path: str, rec: u64, fragment: bool, mut diags: Vec<BmsDiag>) {
+    let node = file.tree.nodes[rec]
+    if node.kind != .Record {
+        bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "body item must be a record")
+        return
+    }
+    let name = bm_word(file, rec)
+    if name == "Heading" { bms_validate_heading(file, path, rec, mut diags) }
+    else if name == "Paragraph" { bms_validate_paragraph(file, path, rec, mut diags) }
+    else if name == "Footnote" { bms_validate_footnote(file, path, rec, mut diags) }
+    else if name == "Include" { bms_validate_include(file, path, rec, mut diags) }
+    else if name == "Callout" { bms_validate_callout(file, path, rec, mut diags) }
+    else if name == "Figure" { bms_validate_figure(file, path, rec, mut diags) }
+    else if name == "Comparison" { bms_validate_comparison(file, path, rec, mut diags) }
+    else if name == "Slider" { bms_validate_slider(file, path, rec, mut diags) }
+    else if name == "Quiz" { bms_validate_quiz(file, path, rec, mut diags) }
+    else if name == "Pony" {
+        if fragment {
+            bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "Pony is forbidden in fragments")
+            return
+        }
+        let allowed: Vec<str> = []
+        bms_check_closed(file, path, rec, "ETYPE", allowed, mut diags)
+    } else {
+        bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "unsupported record \"${name}\"")
+    }
+}
+
+fn bms_validate_root(file: BmParsedFile, path: str, mut diags: Vec<BmsDiag>) {
+    let fragment = file.tree.root == "FRAGMENT"
+    let allowed: Vec<str> = []
+    if fragment {
+        allowed.push("needs")
+        allowed.push("body")
+    } else {
+        allowed.push("id")
+        allowed.push("title")
+        allowed.push("summary")
+        allowed.push("tags")
+        allowed.push("needs")
+        allowed.push("sources")
+        allowed.push("body")
+    }
+    bms_check_closed(file, path, 0, "ETYPE", allowed.clone(), mut diags)
+    let required: Vec<str> = []
+    if fragment {
+        required.push("needs")
+        required.push("body")
+    } else {
+        required.push("id")
+        required.push("title")
+        required.push("needs")
+        required.push("body")
+    }
+    bms_check_required(file, path, 0, "ETYPE", required, mut diags)
+    if !fragment {
+        let id = bms_string_field(file, path, 0, "id", "ETYPE", mut diags)
+        if id != 0 {
+            let node = file.tree.nodes[id]
+            if !bms_page_id_valid(node.decoded) {
+                bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "invalid page id")
+            }
+        }
+        let title = bms_string_field(file, path, 0, "title", "ETYPE", mut diags)
+        if title != 0 {
+            let node = file.tree.nodes[title]
+            if !bms_text_nonblank(node.decoded) {
+                bms_add_diag(mut diags, "ETYPE", path, node.token.start, node.end, "document title must be nonempty")
+            }
+        }
+        let _ = bms_string_field(file, path, 0, "summary", "ETYPE", mut diags)
+        let tags = bms_array_field(file, path, 0, "tags", "ETYPE", mut diags)
+        if tags != 0 {
+            let nodes = file.tree.nodes
+            let seen: Vec<str> = []
+            let j = tags + 1
+            while j < nodes[tags].next {
+                let item = nodes[j]
+                if item.kind != .String {
+                    bms_add_diag(mut diags, "ETYPE", path, item.token.start, item.end, "tag must be a string")
+                } else if !bms_text_nonblank(item.decoded) || seen.contains(item.decoded) {
+                    bms_add_diag(mut diags, "ETYPE", path, item.token.start, item.end, "tag must be unique and nonempty")
+                } else {
+                    seen.push(item.decoded.clone())
+                }
+                j = item.next
+            }
+        }
+        let sources = bms_array_field(file, path, 0, "sources", "ETYPE", mut diags)
+        if sources != 0 {
+            let nodes = file.tree.nodes
+            let j = sources + 1
+            while j < nodes[sources].next {
+                let item = nodes[j]
+                if item.kind != .Record || bm_word(file, j) != "Source" {
+                    bms_add_diag(mut diags, "ETYPE", path, item.token.start, item.end, "sources must contain Source records")
+                } else {
+                    bms_validate_source(file, path, j, mut diags)
+                }
+                j = item.next
+            }
+        }
+    }
+    let needs = bms_array_field(file, path, 0, "needs", "ETYPE", mut diags)
+    if needs != 0 {
+        let nodes = file.tree.nodes
+        let j = needs + 1
+        while j < nodes[needs].next {
+            let item = nodes[j]
+            if item.kind != .String {
+                bms_add_diag(mut diags, "ETYPE", path, item.token.start, item.end, "need must be a string")
+            }
+            j = item.next
+        }
+    }
+    let body = bms_array_field(file, path, 0, "body", "ETYPE", mut diags)
+    if body == 0 { return }
+    let nodes = file.tree.nodes
+    let ponies: u64 = 0
+    let j = body + 1
+    while j < nodes[body].next {
+        let item = nodes[j]
+        if item.kind == .Record && bm_word(file, j) == "Pony" {
+            ponies += 1
+            if ponies > 1 {
+                bms_add_diag(mut diags, "ETYPE", path, item.token.start, item.end, "Pony may appear at most once")
+            }
+        }
+        bms_validate_block(file, path, j, fragment, mut diags)
+        j = item.next
+    }
+}
+
+fn bms_array_limits(file: BmParsedFile, path: str, mut diags: Vec<BmsDiag>) {
+    let nodes = file.tree.nodes
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .Array {
+            let count: u64 = 0
+            let j = i + 1
+            while j < nodes[i].next { count += 1; j = nodes[j].next }
+            if count > 4096 {
+                bms_add_diag(mut diags, "ELIMIT", path, nodes[i].token.start, nodes[i].end, "array exceeds 4096 elements")
+            }
+        }
+    }
+}
+
+fn bms_expand_page(
+    units: Vec<BmUnit>,
+    current: u64,
+    chain: Vec<BmSpan>,
+    stack: Vec<u64>,
+    mut out: BmsExpansion,
+    mut diags: Vec<BmsDiag>,
+) -> BmsExpansion {
+    let unit = units[current]
+    let file = unit.file
+    let body = bm_field(file, 0, "body")
+    let nodes = file.tree.nodes
+    let i = body + 1
+    while i < nodes[body].next {
+        let node = nodes[i]
+        if bm_word(file, i) == "Include" {
+            let path_idx = bm_field(file, i, "path")
+            let pnode = nodes[path_idx]
+            let path = pnode.decoded.clone()
+            out.include_uses.push(BmsUse { token: "include:${path}", unit: current, start: pnode.token.start, end: pnode.end })
+            if bms_include_path_valid(path) {
+                match bms_find_unit(units, path) {
+                    .None => {}
+                    .Some(target) => {
+                        if stack.contains(target) {
+                            bms_add_diag(mut diags, "EINCLUDE", unit.path, node.token.start, node.end, "include cycle detected")
+                        } else if chain.len() >= 32 {
+                            bms_add_diag(mut diags, "EINCLUDE", unit.path, node.token.start, node.end, "include depth exceeds 32 edges")
+                        } else {
+                            let at = bm_at(unit, i)
+                            out.edges.push(BmGraphEdge {
+                                from: bms_owner_node(units, current),
+                                relation: "includes",
+                                to: BmGraphNode { kind: "include_file", id: path.clone() },
+                                at: at.clone(),
+                                include_chain: chain.clone(),
+                            })
+                            let next_chain = chain.clone()
+                            next_chain.push(at)
+                            let next_stack = stack.clone()
+                            next_stack.push(target)
+                            out = bms_expand_page(units, target, next_chain, next_stack, mut out, mut diags)
+                        }
+                    }
+                }
+            }
+        } else {
+            out.blocks.push(BmBlockSite { unit: current, index: i, chain: chain.clone() })
+        }
+        i = node.next
+    }
+    out.clone()
+}
+
+fn bms_field_nonblank_diag(file: BmParsedFile, path: str, rec: u64, field: str, message: str, mut diags: Vec<BmsDiag>) {
+    let idx = bm_field(file, rec, field)
+    if idx == 0 { return }
+    let node = file.tree.nodes[idx]
+    if node.kind == .String && !bms_text_nonblank(node.decoded) {
+        bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, message)
+    }
+}
+
+fn bms_bounds_block(file: BmParsedFile, path: str, rec: u64, mut diags: Vec<BmsDiag>) {
+    let name = bm_word(file, rec)
+    let nodes = file.tree.nodes
+    if name == "Callout" {
+        let kind_idx = bm_field(file, rec, "kind")
+        if kind_idx != 0 {
+            let node = nodes[kind_idx]
+            let kind = node.decoded
+            if kind != "note" && kind != "tip" && kind != "info" && kind != "warning" && kind != "danger" {
+                bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Callout kind must be note, tip, info, warning, or danger")
+            }
+        }
+        bms_field_nonblank_diag(file, path, rec, "title", "Callout title must be nonempty", mut diags)
+        bms_field_nonblank_diag(file, path, rec, "text", "Callout text must be nonempty", mut diags)
+    } else if name == "Figure" {
+        let deco_idx = bm_field(file, rec, "decorative")
+        let decorative = deco_idx != 0 && bm_word(file, deco_idx) == "true"
+        let alt_idx = bm_field(file, rec, "alt")
+        if alt_idx != 0 {
+            let node = nodes[alt_idx]
+            if node.kind == .String {
+                if decorative && !node.decoded.is_empty() {
+                    bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "decorative Figure alt must be empty")
+                } else if !decorative && !bms_text_nonblank(node.decoded) {
+                    bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Figure alt must be nonempty")
+                }
+            }
+        }
+        bms_field_nonblank_diag(file, path, rec, "caption", "Figure caption must be nonempty", mut diags)
+    } else if name == "Comparison" {
+        bms_field_nonblank_diag(file, path, rec, "before", "Comparison before must be nonempty", mut diags)
+        bms_field_nonblank_diag(file, path, rec, "after", "Comparison after must be nonempty", mut diags)
+        bms_field_nonblank_diag(file, path, rec, "before_alt", "Comparison before_alt must be nonempty", mut diags)
+        bms_field_nonblank_diag(file, path, rec, "after_alt", "Comparison after_alt must be nonempty", mut diags)
+        bms_field_nonblank_diag(file, path, rec, "caption", "Comparison caption must be nonempty", mut diags)
+    } else if name == "Slider" {
+        bms_field_nonblank_diag(file, path, rec, "label", "Slider label must be nonempty", mut diags)
+        let items = bm_field(file, rec, "items")
+        if items != 0 {
+            let count: u64 = 0
+            let j = items + 1
+            while j < nodes[items].next { count += 1; j = nodes[j].next }
+            if count < 2 || count > 20 {
+                let node = nodes[items]
+                bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Slider items must contain 2 through 20 slides")
+            }
+            j = items + 1
+            while j < nodes[items].next {
+                let slide = nodes[j]
+                if slide.kind == .Record && bm_word(file, j) == "Slide" {
+                    bms_field_nonblank_diag(file, path, j, "src", "Slide src must be nonempty", mut diags)
+                    bms_field_nonblank_diag(file, path, j, "alt", "Slide alt must be nonempty", mut diags)
+                    bms_field_nonblank_diag(file, path, j, "caption", "Slide caption must be nonempty", mut diags)
+                }
+                j = slide.next
+            }
+        }
+    } else if name == "Quiz" {
+        bms_field_nonblank_diag(file, path, rec, "question", "Quiz question must be nonempty", mut diags)
+        let choices = bm_field(file, rec, "choices")
+        if choices != 0 {
+            let count: u64 = 0
+            let correct_count: u64 = 0
+            let texts: Vec<str> = []
+            let j = choices + 1
+            while j < nodes[choices].next {
+                count += 1
+                let choice = nodes[j]
+                if choice.kind == .Record && bm_word(file, j) == "Choice" {
+                    let text_idx = bm_field(file, j, "text")
+                    if text_idx != 0 {
+                        let text_node = nodes[text_idx]
+                        if text_node.kind == .String {
+                            if !bms_text_nonblank(text_node.decoded) {
+                                bms_add_diag(mut diags, "ECOMPONENT", path, text_node.token.start, text_node.end, "Choice text must be nonempty")
+                            } else if texts.contains(text_node.decoded) {
+                                bms_add_diag(mut diags, "ECOMPONENT", path, text_node.token.start, text_node.end, "Quiz choices must be unique")
+                            } else {
+                                texts.push(text_node.decoded.clone())
+                            }
+                        }
+                    }
+                    let correct_idx = bm_field(file, j, "correct")
+                    if correct_idx != 0 && bm_word(file, j) == "Choice" && bm_word(file, correct_idx) == "true" {
+                        correct_count += 1
+                    }
+                }
+                j = choice.next
+            }
+            if count < 2 || count > 10 {
+                let node = nodes[choices]
+                bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Quiz choices must contain 2 through 10 choices")
+            }
+            if correct_count != 1 {
+                let node = nodes[choices]
+                bms_add_diag(mut diags, "ECOMPONENT", path, node.token.start, node.end, "Quiz choices must contain exactly one correct answer")
+            }
+        }
+    }
+}
+
+fn bms_validate_component_bounds(units: Vec<BmUnit>, expansions: Vec<BmsExpansion>, mut diags: Vec<BmsDiag>) {
+    for exp in expansions.view_of() {
+        for site in exp.blocks.view_of() {
+            let unit = units[site.unit]
+            if unit.file.tree.nodes[site.index].kind == .Record {
+                bms_bounds_block(unit.file, unit.path, site.index, mut diags)
+            }
+        }
+    }
+}
+
+fn bms_component_asset_nodes(file: BmParsedFile, rec: u64, mut out: Vec<u64>) {
+    let name = bm_word(file, rec)
+    let nodes = file.tree.nodes
+    if name == "Figure" {
+        let idx = bm_field(file, rec, "src")
+        if idx != 0 { out.push(idx) }
+    } else if name == "Comparison" {
+        let before = bm_field(file, rec, "before")
+        if before != 0 { out.push(before) }
+        let after = bm_field(file, rec, "after")
+        if after != 0 { out.push(after) }
+    } else if name == "Slider" {
+        let items = bm_field(file, rec, "items")
+        if items != 0 {
+            let j = items + 1
+            while j < nodes[items].next {
+                let slide = nodes[j]
+                if slide.kind == .Record && bm_word(file, j) == "Slide" {
+                    let idx = bm_field(file, j, "src")
+                    if idx != 0 { out.push(idx) }
+                }
+                j = slide.next
+            }
+        }
+    }
+}
+
+fn bms_validate_asset_ref(unit: BmUnit, node_idx: u64, snapshot: BmsSnapshot, mut diags: Vec<BmsDiag>) {
+    let node = unit.file.tree.nodes[node_idx]
+    if node.kind != .String { return }
+    let value = node.decoded
+    if !value.starts_with("asset:") {
+        bms_add_diag(mut diags, "EPATH", unit.path, node.token.start, node.end, "asset reference must use asset:<path>")
+        return
+    }
+    let path = value[6..value.len()]
+    if !bms_path_valid(path) {
+        bms_add_diag(mut diags, "EPATH", unit.path, node.token.start, node.end, "invalid asset path \"${path}\"")
+        return
+    }
+    if !bms_file_exists(snapshot, path) {
+        bms_add_diag(mut diags, "EPATH", unit.path, node.token.start, node.end, "asset \"${path}\" does not exist")
+    }
+}
+
+fn bms_validate_assets(units: Vec<BmUnit>, snapshot: BmsSnapshot, expansions: Vec<BmsExpansion>, mut diags: Vec<BmsDiag>) {
+    for exp in expansions.view_of() {
+        for site in exp.blocks.view_of() {
+            let unit = units[site.unit]
+            if unit.file.tree.nodes[site.index].kind == .Record {
+                let refs: Vec<u64> = []
+                bms_component_asset_nodes(unit.file, site.index, mut refs)
+                for idx in refs.view_of() {
+                    bms_validate_asset_ref(unit, idx, snapshot, mut diags)
+                }
+            }
+        }
+    }
+}
+
+fn bms_hex_val(c: u8) -> u8 {
+    if c >= 48 && c <= 57 { c - 48 }
+    else if c >= 65 && c <= 70 { c - 55 }
+    else if c >= 97 && c <= 102 { c - 87 }
+    else { 255 }
+}
+
+fn bms_url_bytes_ok(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() == 0 { return false }
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c <= 32 || c == 127 || c == 92 || c >= 128 { return false }
+        if c == 37 {
+            if i + 2 >= bytes.len() { return false }
+            let hi = bms_hex_val(bytes[i + 1])
+            let lo = bms_hex_val(bytes[i + 2])
+            if hi == 255 || lo == 255 { return false }
+            let value = hi * 16 + lo
+            if value < 32 || value == 127 { return false }
+            i += 3
+            continue
+        }
+        i += 1
+    }
+    true
+}
+
+fn bms_all_digits(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() == 0 { return false }
+    for c in bytes { if c < 48 || c > 57 { return false } }
+    true
+}
+
+fn bms_port_valid(text: str) -> bool {
+    if !bms_all_digits(text) { return false }
+    let bytes: [u8] = text
+    let value: u64 = 0
+    for c in bytes {
+        value = value * 10 + (c - 48).to_u64()
+        if value > 65535 { return false }
+    }
+    value >= 1
+}
+
+fn bms_valid_http(rest: str) -> bool {
+    if rest.is_empty() { return false }
+    let bytes: [u8] = rest
+    let end: u64 = rest.len()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c == 47 || c == 63 || c == 35 { end = i; break }
+        i += 1
+    }
+    let authority = rest[0..end]
+    if authority.is_empty() || authority.contains("@") { return false }
+    if authority.starts_with("[") {
+        let authority_bytes: [u8] = authority
+        let close: u64 = authority.len()
+        let j: u64 = 1
+        while j < authority_bytes.len() {
+            if authority_bytes[j] == 93 { close = j; break }
+            j += 1
+        }
+        if close >= authority.len() || close == 1 { return false }
+        if close + 1 == authority.len() { return true }
+        if authority_bytes[close + 1] != 58 { return false }
+        return bms_port_valid(authority[close + 2..authority.len()])
+    }
+    let authority_bytes: [u8] = authority
+    let colon: u64 = authority.len()
+    let j: u64 = 0
+    while j < authority_bytes.len() {
+        if authority_bytes[j] == 58 {
+            if colon != authority.len() { return false }
+            colon = j
+        }
+        j += 1
+    }
+    if colon == authority.len() { return !authority.is_empty() }
+    if colon == 0 { return false }
+    bms_port_valid(authority[colon + 1..authority.len()])
+}
+
+fn bms_valid_mailto(rest: str) -> bool {
+    if rest.is_empty() || rest.starts_with("/") { return false }
+    if rest.contains("?") || rest.contains("#") { return false }
+    let bytes: [u8] = rest
+    let at: u64 = rest.len()
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 64 { count += 1; at = i }
+        else if bytes[i] == 47 { return false }
+        i += 1
+    }
+    count == 1 && at > 0 && at + 1 < rest.len()
+}
+
+fn bms_valid_external_url(url: str) -> bool {
+    if !bms_url_bytes_ok(url) { return false }
+    if url.starts_with("http://") { return bms_valid_http(url[7..url.len()]) }
+    if url.starts_with("https://") { return bms_valid_http(url[8..url.len()]) }
+    if url.starts_with("mailto:") { return bms_valid_mailto(url[7..url.len()]) }
+    false
+}
+
+fn bms_digits_only(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() == 0 { return false }
+    for c in bytes { if c < 48 || c > 57 { return false } }
+    true
+}
+
+fn bms_reserved_id(id: str) -> bool {
+    if id.starts_with("fn-") { return bms_digits_only(id[3..id.len()]) }
+    if id.starts_with("fnref-") {
+        let rest = id[6..id.len()]
+        let bytes: [u8] = rest
+        let dash: u64 = rest.len()
+        let count: u64 = 0
+        let i: u64 = 0
+        while i < bytes.len() {
+            if bytes[i] == 45 { count += 1; dash = i }
+            i += 1
+        }
+        if count != 1 { return false }
+        return bms_digits_only(rest[0..dash]) && bms_digits_only(rest[dash + 1..rest.len()])
+    }
+    false
+}
+
+fn bms_validate_headings(units: Vec<BmUnit>, expansions: Vec<BmsExpansion>, mut diags: Vec<BmsDiag>) -> Vec<BmsPageHeadings> {
+    let result: Vec<BmsPageHeadings> = []
+    for e in 0..expansions.len() {
+        let exp = expansions[e]
+        let page_unit = units[exp.page_unit]
+        let root_file = page_unit.file
+        let title_idx = bm_field(root_file, 0, "title")
+        let title = if title_idx == 0 { "" } else { root_file.tree.nodes[title_idx].decoded.clone() }
+        let headings: Vec<str> = []
+        let ids: Vec<str> = []
+        let first_seen = false
+        let count: u64 = 0
+        let prev_level: u64 = 0
+        for site in exp.blocks.view_of() {
+            let unit = units[site.unit]
+            let file = unit.file
+            let name = bm_word(file, site.index)
+            let nodes = file.tree.nodes
+            if name == "Heading" {
+                let level_idx = bm_field(file, site.index, "level")
+                let id_idx = bm_field(file, site.index, "id")
+                let text_idx = bm_field(file, site.index, "text")
+                let level_node = nodes[level_idx]
+                let id_node = nodes[id_idx]
+                let text_node = nodes[text_idx]
+                let digits: [u8] = bm_word(file, level_idx)
+                let level = digits[0].to_u64() - 48
+                if !first_seen {
+                    if level != 1 {
+                        bms_add_diag(mut diags, "EHEADING", unit.path, level_node.token.start, level_node.end, "first heading must be level 1")
+                    }
+                    if text_node.decoded != title {
+                        bms_add_diag(mut diags, "EHEADING", unit.path, text_node.token.start, text_node.end, "first heading text must equal the document title")
+                    }
+                } else {
+                    if level == 1 {
+                        bms_add_diag(mut diags, "EHEADING", unit.path, level_node.token.start, level_node.end, "document must have exactly one level-1 heading")
+                    }
+                    if level > prev_level + 1 {
+                        bms_add_diag(mut diags, "EHEADING", unit.path, level_node.token.start, level_node.end, "heading level skips from ${prev_level} to ${level}")
+                    }
+                }
+                let id = id_node.decoded.clone()
+                if !bms_id_valid(id) {
+                    bms_add_diag(mut diags, "EHEADING", unit.path, id_node.token.start, id_node.end, "invalid heading id \"${id}\"")
+                } else if bms_reserved_id(id) {
+                    bms_add_diag(mut diags, "EHEADING", unit.path, id_node.token.start, id_node.end, "reserved heading id \"${id}\"")
+                }
+                if ids.contains(id) {
+                    bms_add_diag(mut diags, "EHEADING", unit.path, id_node.token.start, id_node.end, "duplicate heading or endnote id \"${id}\"")
+                } else {
+                    ids.push(id.clone())
+                }
+                headings.push(id)
+                prev_level = level
+                first_seen = true
+                count += 1
+            } else if name == "Footnote" {
+                let id_idx = bm_field(file, site.index, "id")
+                if id_idx != 0 && nodes[id_idx].kind == .String {
+                    let id_node = nodes[id_idx]
+                    let id = id_node.decoded.clone()
+                    if bms_id_valid(id) {
+                        if ids.contains(id) {
+                            bms_add_diag(mut diags, "EHEADING", unit.path, id_node.token.start, id_node.end, "duplicate heading or endnote id \"${id}\"")
+                        } else {
+                            ids.push(id)
+                        }
+                    }
+                }
+            }
+        }
+        if count == 0 {
+            let body_idx = bm_field(root_file, 0, "body")
+            if body_idx != 0 {
+                let body_node = root_file.tree.nodes[body_idx]
+                bms_add_diag(mut diags, "EHEADING", page_unit.path, body_node.token.start, body_node.end, "document is missing a level-1 heading")
+            }
+        }
+        result.push(BmsPageHeadings { page_id: exp.page_id.clone(), page_unit: exp.page_unit, headings: headings, title: title })
+    }
+    result
+}
+
+fn bms_heading_present(headings: Vec<BmsPageHeadings>, page_id: str, fragment: str) -> bool {
+    for item in headings.view_of() {
+        if item.page_id == page_id {
+            for heading in item.headings.view_of() {
+                if heading == fragment { return true }
+            }
+            return false
+        }
+    }
+    false
+}
+
+fn bms_find_source_index(sources: Vec<BmSource>, id: str) -> Option<u64> {
+    for i in 0..sources.len() { if sources[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn bms_collect_sources(units: Vec<BmUnit>, mut diags: Vec<BmsDiag>, mut warnings: Vec<BmsDiag>) -> Vec<BmSource> {
+    let registry: Vec<BmSource> = []
+    let warned: Vec<str> = []
+    for u in 0..units.len() {
+        let unit = units[u]
+        if unit.file.tree.nodes.is_empty() || unit.path.starts_with("includes/") { continue }
+        let sources_idx = bm_field(unit.file, 0, "sources")
+        if sources_idx == 0 { continue }
+        let nodes = unit.file.tree.nodes
+        let j = sources_idx + 1
+        while j < nodes[sources_idx].next {
+            let item = nodes[j]
+            if item.kind == .Record && bm_word(unit.file, j) == "Source" {
+                let id_idx = bm_field(unit.file, j, "id")
+                let title_idx = bm_field(unit.file, j, "title")
+                let author_idx = bm_field(unit.file, j, "author")
+                let url_idx = bm_field(unit.file, j, "url")
+                if id_idx != 0 && title_idx != 0 && author_idx != 0 && url_idx != 0 {
+                    let id = nodes[id_idx].decoded.clone()
+                    let title = nodes[title_idx].decoded.clone()
+                    let author = nodes[author_idx].decoded.clone()
+                    let url = nodes[url_idx].decoded.clone()
+                    registry.push(BmSource { id: id.clone(), title, author, url: url.clone() })
+                    if !bms_id_valid(id) {
+                        bms_add_diag(mut diags, "ECITATION", unit.path, nodes[id_idx].token.start, nodes[id_idx].end, "invalid source id \"${id}\"")
+                    }
+                    let url_node = nodes[url_idx]
+                    if !bms_valid_external_url(url) {
+                        bms_add_diag(mut diags, "ELINK", unit.path, url_node.token.start, url_node.end, "invalid external URL \"${url}\"")
+                    } else if !warned.contains(url) {
+                        warned.push(url.clone())
+                        bms_add_diag(mut warnings, "WEXTERNAL", unit.path, url_node.token.start, url_node.end, "external URL \"${url}\" is not checked")
+                    }
+                }
+            }
+            j = item.next
+        }
+    }
+    registry
+}
+
+fn bms_record_asset(
+    units: Vec<BmUnit>,
+    site: BmBlockSite,
+    field_idx: u64,
+    mut uses: Vec<BmsUse>,
+    mut edges: Vec<BmGraphEdge>,
+) -> str {
+    let unit = units[site.unit]
+    let node = unit.file.tree.nodes[field_idx]
+    let value = node.decoded
+    uses.push(BmsUse { token: value.clone(), unit: site.unit, start: node.token.start, end: node.end })
+    let path = if value.starts_with("asset:") { value[6..value.len()] } else { "" }
+    edges.push(BmGraphEdge {
+        from: bms_owner_node(units, site.unit),
+        relation: "uses_asset",
+        to: BmGraphNode { kind: "asset_file", id: path.clone() },
+        at: bm_at(unit, field_idx),
+        include_chain: site.chain.clone(),
+    })
+    if path.is_empty() { return "" }
+    "/_assets/${bms_percent_path(path)}"
+}
+
+fn bms_find_endnote(notes: Vec<BmsEndnoteState>, kind: str, id: str) -> u64 {
+    for i in 0..notes.len() {
+        if notes[i].kind == kind && notes[i].id == id { return i }
+    }
+    notes.len()
+}
+
+fn bms_find_footnote_def(defs: Vec<BmsFootnoteDef>, id: str) -> u64 {
+    for i in 0..defs.len() { if defs[i].id == id { return i } }
+    defs.len()
+}
+
+fn bms_lower_page(
+    units: Vec<BmUnit>,
+    exp: BmsExpansion,
+    sources: Vec<BmSource>,
+    headings: Vec<BmsPageHeadings>,
+    mut diags: Vec<BmsDiag>,
+) -> BmsPageWork {
+    let page_unit = units[exp.page_unit]
+    let root_file = page_unit.file
+    let page_id = exp.page_id.clone()
+    let title_idx = bm_field(root_file, 0, "title")
+    let title = if title_idx == 0 { "" } else { root_file.tree.nodes[title_idx].decoded.clone() }
+    let defs: Vec<BmsFootnoteDef> = []
+    for site in exp.blocks.view_of() {
+        let unit = units[site.unit]
+        let file = unit.file
+        if bm_word(file, site.index) != "Footnote" { continue }
+        let nodes = file.tree.nodes
+        let id_idx = bm_field(file, site.index, "id")
+        let text_idx = bm_field(file, site.index, "text")
+        let id_node = nodes[id_idx]
+        let id = id_node.decoded.clone()
+        if !bms_id_valid(id) {
+            bms_add_diag(mut diags, "ENOTE", unit.path, id_node.token.start, id_node.end, "invalid footnote id \"${id}\"")
+        }
+        if bms_find_footnote_def(defs, id) == defs.len() {
+            defs.push(BmsFootnoteDef { id: id.clone(), text: nodes[text_idx].decoded.clone(), unit: site.unit, start: id_node.token.start, end: id_node.end })
+        }
+    }
+    let notes: Vec<BmsEndnoteState> = []
+    let blocks: Vec<BodyBlock> = []
+    let uses: Vec<BmsUse> = []
+    let edges: Vec<BmGraphEdge> = []
+    let next_number: u64 = 1
+    for site in exp.blocks.view_of() {
+        let unit = units[site.unit]
+        let file = unit.file
+        let name = bm_word(file, site.index)
+        let nodes = file.tree.nodes
+        if name == "Footnote" {
+            continue
+        } else if name == "Heading" {
+            let level_idx = bm_field(file, site.index, "level")
+            let id_idx = bm_field(file, site.index, "id")
+            let text_idx = bm_field(file, site.index, "text")
+            let digits: [u8] = bm_word(file, level_idx)
+            let level = digits[0].to_u64() - 48
+            blocks.push(body_heading(level, nodes[id_idx].decoded.clone(), nodes[text_idx].decoded.clone()))
+        } else if name == "Paragraph" {
+            let children: Vec<BodyInline> = []
+            let content = bm_field(file, site.index, "content")
+            let j = content + 1
+            while j < nodes[content].next {
+                let item = nodes[j]
+                let inline = bm_word(file, j)
+                if inline == "Text" {
+                    let text_idx = bm_field(file, j, "text")
+                    children.push(body_text(nodes[text_idx].decoded.clone()))
+                } else if inline == "Note" {
+                    let id_idx = bm_field(file, j, "id")
+                    let id_node = nodes[id_idx]
+                    let id = id_node.decoded.clone()
+                    if !bms_id_valid(id) {
+                        bms_add_diag(mut diags, "ENOTE", unit.path, id_node.token.start, id_node.end, "invalid footnote id \"${id}\"")
+                    } else {
+                        let n = bms_find_endnote(notes, "footnote", id)
+                        if n == notes.len() {
+                            notes.push(BmsEndnoteState { kind: "footnote", id: id.clone(), number: 0, occurrences: 0, unit: site.unit, start: id_node.token.start, end: id_node.end })
+                        }
+                        if notes[n].number == 0 {
+                            notes[n].number = next_number
+                            next_number += 1
+                        }
+                        notes[n].occurrences += 1
+                        children.push(body_endnote_ref(notes[n].number, notes[n].occurrences))
+                    }
+                } else if inline == "Cite" {
+                    let source_idx = bm_field(file, j, "source")
+                    let source_node = nodes[source_idx]
+                    let sid = source_node.decoded.clone()
+                    if bms_find_source_index(sources, sid) is .None {
+                        bms_add_diag(mut diags, "ECITATION", unit.path, source_node.token.start, source_node.end, "citation source \"${sid}\" is not declared")
+                    } else {
+                        let n = bms_find_endnote(notes, "citation", sid)
+                        if n == notes.len() {
+                            notes.push(BmsEndnoteState { kind: "citation", id: sid.clone(), number: 0, occurrences: 0, unit: site.unit, start: source_node.token.start, end: source_node.end })
+                        }
+                        if notes[n].number == 0 {
+                            notes[n].number = next_number
+                            next_number += 1
+                        }
+                        notes[n].occurrences += 1
+                        children.push(body_endnote_ref(notes[n].number, notes[n].occurrences))
+                        edges.push(BmGraphEdge {
+                            from: bms_owner_node(units, site.unit),
+                            relation: "cites",
+                            to: BmGraphNode { kind: "reference_source", id: sid.clone() },
+                            at: bm_at(unit, source_idx),
+                            include_chain: site.chain.clone(),
+                        })
+                        uses.push(BmsUse { token: "source:${sid}", unit: site.unit, start: source_node.token.start, end: source_node.end })
+                    }
+                } else if inline == "Wiki" {
+                    let target_idx = bm_field(file, j, "target")
+                    let frag_idx = bm_field(file, j, "fragment")
+                    let label_idx = bm_field(file, j, "label")
+                    let target_node = nodes[target_idx]
+                    let target = target_node.decoded.clone()
+                    let label = nodes[label_idx].decoded.clone()
+                    let has_fragment = frag_idx != 0
+                    let fragment = if has_fragment { nodes[frag_idx].decoded.clone() } else { "" }
+                    if bms_find_page_unit(units, target) is .None {
+                        bms_add_diag(mut diags, "ELINK", unit.path, target_node.token.start, target_node.end, "page \"${target}\" is not declared")
+                        children.push(body_text(label))
+                    } else {
+                        let frag_ok = true
+                        if has_fragment && !fragment.is_empty() {
+                            if !bms_heading_present(headings, target, fragment) {
+                                let frag_node = nodes[frag_idx]
+                                bms_add_diag(mut diags, "ELINK", unit.path, frag_node.token.start, frag_node.end, "page \"${target}\" has no heading \"${fragment}\"")
+                                frag_ok = false
+                            }
+                        }
+                        if frag_ok {
+                            let dest = if has_fragment && !fragment.is_empty() { "/${target}/#${fragment}" } else { "/${target}/" }
+                            children.push(body_link(dest, .None, [body_text(label)]))
+                            edges.push(BmGraphEdge {
+                                from: bms_owner_node(units, site.unit),
+                                relation: "links",
+                                to: BmGraphNode { kind: "page", id: target.clone() },
+                                at: bm_at(unit, target_idx),
+                                include_chain: site.chain.clone(),
+                            })
+                            uses.push(BmsUse { token: "page:${target}", unit: site.unit, start: target_node.token.start, end: target_node.end })
+                        } else {
+                            children.push(body_text(label))
+                        }
+                    }
+                }
+                j = item.next
+            }
+            blocks.push(body_paragraph(children))
+        } else if name == "Pony" {
+            blocks.push(body_pony())
+        } else if name == "Callout" {
+            let kind = nodes[bm_field(file, site.index, "kind")].decoded.clone()
+            let title = nodes[bm_field(file, site.index, "title")].decoded.clone()
+            let text = nodes[bm_field(file, site.index, "text")].decoded.clone()
+            blocks.push(body_callout(kind, title, text))
+        } else if name == "Figure" {
+            let src_idx = bm_field(file, site.index, "src")
+            let alt = nodes[bm_field(file, site.index, "alt")].decoded.clone()
+            let caption = nodes[bm_field(file, site.index, "caption")].decoded.clone()
+            let deco_idx = bm_field(file, site.index, "decorative")
+            let decorative = deco_idx != 0 && bm_word(file, deco_idx) == "true"
+            let src = bms_record_asset(units, site, src_idx, mut uses, mut edges)
+            blocks.push(body_figure(src, alt, caption, decorative))
+        } else if name == "Comparison" {
+            let before_idx = bm_field(file, site.index, "before")
+            let after_idx = bm_field(file, site.index, "after")
+            let before_alt = nodes[bm_field(file, site.index, "before_alt")].decoded.clone()
+            let after_alt = nodes[bm_field(file, site.index, "after_alt")].decoded.clone()
+            let caption = nodes[bm_field(file, site.index, "caption")].decoded.clone()
+            let before = bms_record_asset(units, site, before_idx, mut uses, mut edges)
+            let after = bms_record_asset(units, site, after_idx, mut uses, mut edges)
+            blocks.push(body_comparison(before, after, before_alt, after_alt, caption))
+        } else if name == "Slider" {
+            let label = nodes[bm_field(file, site.index, "label")].decoded.clone()
+            let items_idx = bm_field(file, site.index, "items")
+            let slides: Vec<BodySlide> = []
+            let j = items_idx + 1
+            while j < nodes[items_idx].next {
+                let slide_node = nodes[j]
+                if slide_node.kind == .Record && bm_word(file, j) == "Slide" {
+                    let src_idx = bm_field(file, j, "src")
+                    let alt = nodes[bm_field(file, j, "alt")].decoded.clone()
+                    let caption = nodes[bm_field(file, j, "caption")].decoded.clone()
+                    let src = bms_record_asset(units, site, src_idx, mut uses, mut edges)
+                    slides.push(BodySlide { src: src, alt: alt, caption: caption })
+                }
+                j = slide_node.next
+            }
+            blocks.push(body_slider(label, slides))
+        } else if name == "Quiz" {
+            let question = nodes[bm_field(file, site.index, "question")].decoded.clone()
+            let choices_idx = bm_field(file, site.index, "choices")
+            let choices: Vec<BodyChoice> = []
+            let j = choices_idx + 1
+            while j < nodes[choices_idx].next {
+                let choice_node = nodes[j]
+                if choice_node.kind == .Record && bm_word(file, j) == "Choice" {
+                    let text = nodes[bm_field(file, j, "text")].decoded.clone()
+                    let correct_idx = bm_field(file, j, "correct")
+                    let correct = correct_idx != 0 && bm_word(file, correct_idx) == "true"
+                    choices.push(BodyChoice { text: text, correct })
+                }
+                j = choice_node.next
+            }
+            blocks.push(body_quiz(question, choices))
+        }
+    }
+    for def in defs.view_of() {
+        let n = bms_find_endnote(notes, "footnote", def.id)
+        if n == notes.len() || notes[n].occurrences == 0 {
+            bms_add_diag(mut diags, "ENOTE", units[def.unit].path, def.start, def.end, "footnote \"${def.id}\" is never referenced")
+        }
+    }
+    for note in notes.view_of() {
+        if note.kind == "footnote" && bms_find_footnote_def(defs, note.id) == defs.len() {
+            bms_add_diag(mut diags, "ENOTE", units[note.unit].path, note.start, note.end, "footnote \"${note.id}\" has no definition")
+        }
+    }
+    let endnotes: Vec<BodyFootnote> = []
+    let number: u64 = 1
+    while number < next_number {
+        for note in notes.view_of() {
+            if note.number == number {
+                if note.kind == "footnote" {
+                    let def_idx = bms_find_footnote_def(defs, note.id)
+                    let text = if def_idx < defs.len() { defs[def_idx].text.clone() } else { "" }
+                    endnotes.push(body_endnote(number, "footnote", note.id, [body_text(text)], note.occurrences))
+                } else {
+                    let source_idx = bms_find_source_index(sources, note.id)
+                    let author = if source_idx is .Some(idx) { sources[idx].author.clone() } else { "" }
+                    let source_title = if source_idx is .Some(idx) { sources[idx].title.clone() } else { "" }
+                    let url = if source_idx is .Some(idx) { sources[idx].url.clone() } else { "" }
+                    let prefix = "${author}. ${source_title}. "
+                    endnotes.push(body_endnote(number, "citation", note.id, [body_text(prefix), body_link(url, .None, [body_text(url)])], note.occurrences))
+                }
+            }
+        }
+        number += 1
+    }
+    let body = bloodmark_body(page_id.clone(), blocks, endnotes)
+    let html = bm_body_html(body)
+    let out = BmsPageOut {
+        id: page_id.clone(),
+        title: title.clone(),
+        url: "/${page_id}/",
+        output_path: "${page_id}/index.html",
+        body: body.clone(),
+        html: html,
+        body_json: bloodmark_body_json(body),
+    }
+    BmsPageWork { page_unit: exp.page_unit, page_id: page_id, out: out, uses: uses, edges: edges }
+}
+
+fn bms_need_format_valid(token: str) -> bool {
+    if token.starts_with("page:") { return bms_page_id_valid(token[5..token.len()]) }
+    if token.starts_with("asset:") { return bms_path_valid(token[6..token.len()]) }
+    if token.starts_with("include:") { return bms_include_path_valid(token[8..token.len()]) }
+    if token.starts_with("source:") { return bms_id_valid(token[7..token.len()]) }
+    false
+}
+
+fn bms_direct_uses(unit: BmUnit) -> Vec<BmsUse> {
+    let uses: Vec<BmsUse> = []
+    if unit.file.tree.nodes.is_empty() { return uses }
+    let file = unit.file
+    let nodes = file.tree.nodes
+    let body = bm_field(file, 0, "body")
+    if body == 0 { return uses }
+    let i = body + 1
+    while i < nodes[body].next {
+        let node = nodes[i]
+        if node.kind == .Record {
+            let name = bm_word(file, i)
+            if name == "Include" {
+                let idx = bm_field(file, i, "path")
+                if idx != 0 {
+                    let value = nodes[idx].decoded
+                    uses.push(BmsUse { token: "include:${value}", unit: 0, start: nodes[idx].token.start, end: nodes[idx].end })
+                }
+            } else if name == "Paragraph" {
+                let content = bm_field(file, i, "content")
+                if content != 0 {
+                    let j = content + 1
+                    while j < nodes[content].next {
+                        let inline = bm_word(file, j)
+                        if inline == "Wiki" {
+                            let idx = bm_field(file, j, "target")
+                            if idx != 0 {
+                                let value = nodes[idx].decoded
+                                uses.push(BmsUse { token: "page:${value}", unit: 0, start: nodes[idx].token.start, end: nodes[idx].end })
+                            }
+                        } else if inline == "Cite" {
+                            let idx = bm_field(file, j, "source")
+                            if idx != 0 {
+                                let value = nodes[idx].decoded
+                                uses.push(BmsUse { token: "source:${value}", unit: 0, start: nodes[idx].token.start, end: nodes[idx].end })
+                            }
+                        }
+                        j = nodes[j].next
+                    }
+                }
+            } else if name == "Figure" || name == "Comparison" || name == "Slider" {
+                let refs: Vec<u64> = []
+                bms_component_asset_nodes(file, i, mut refs)
+                for idx in refs.view_of() {
+                    let value = nodes[idx].decoded
+                    uses.push(BmsUse { token: value.clone(), unit: 0, start: nodes[idx].token.start, end: nodes[idx].end })
+                }
+            }
+        }
+        i = node.next
+    }
+    uses
+}
+
+fn bms_req_add(mut reqs: Vec<BmsRequirement>, item: BmsUse) {
+    for req in reqs.view_of() {
+        if req.token == item.token { return }
+    }
+    reqs.push(BmsRequirement { token: item.token.clone(), use_at: item.clone() })
+}
+
+fn bms_check_needs(
+    units: Vec<BmUnit>,
+    expansions: Vec<BmsExpansion>,
+    works: Vec<BmsPageWork>,
+    mut diags: Vec<BmsDiag>,
+) {
+    for u in 0..units.len() {
+        let unit = units[u]
+        if unit.file.tree.nodes.is_empty() { continue }
+        let file = unit.file
+        let nodes = file.tree.nodes
+        let needs_idx = bm_field(file, 0, "needs")
+        if needs_idx == 0 { continue }
+        let fragment = unit.path.starts_with("includes/")
+        let decls: Vec<BmsNeedDecl> = []
+        let j = needs_idx + 1
+        while j < nodes[needs_idx].next {
+            let item = nodes[j]
+            if item.kind == .String {
+                decls.push(BmsNeedDecl { value: item.decoded.clone(), start: item.token.start, end: item.end })
+            }
+            j = item.next
+        }
+        for d in 0..decls.len() {
+            let decl = decls[d]
+            if d > 0 {
+                let prev = decls[d - 1]
+                if decl.value == prev.value {
+                    bms_add_diag(mut diags, "ENEED", unit.path, decl.start, decl.end, "duplicate need \"${decl.value}\"")
+                } else if !(cmp_str(prev.value, decl.value) is .Less) {
+                    bms_add_diag(mut diags, "ENEED", unit.path, decl.start, decl.end, "needs are not sorted")
+                }
+            }
+            if !bms_need_format_valid(decl.value) {
+                bms_add_diag(mut diags, "ENEED", unit.path, decl.start, decl.end, "invalid need \"${decl.value}\"")
+            }
+        }
+        let reqs: Vec<BmsRequirement> = []
+        if fragment {
+            let direct: Vec<BmsUse> = bms_direct_uses(unit)
+            for item in direct.view_of() {
+                let fixed = BmsUse { token: item.token.clone(), unit: u, start: item.start, end: item.end }
+                bms_req_add(mut reqs, fixed)
+            }
+        } else {
+            for e in 0..expansions.len() {
+                if expansions[e].page_unit == u {
+                    for item in expansions[e].include_uses.view_of() {
+                        bms_req_add(mut reqs, item.clone())
+                    }
+                }
+            }
+            for w in 0..works.len() {
+                if works[w].page_unit == u {
+                    for item in works[w].uses.view_of() {
+                        bms_req_add(mut reqs, item.clone())
+                    }
+                }
+            }
+        }
+        for req in reqs.view_of() {
+            let declared = false
+            for decl in decls.view_of() {
+                if decl.value == req.token { declared = true }
+            }
+            if !declared {
+                let use_unit = units[req.use_at.unit]
+                let message = if fragment {
+                    "missing need \"${req.token}\" required by fragment"
+                } else {
+                    "missing need \"${req.token}\" required by expanded page"
+                }
+                bms_add_diag(mut diags, "ENEED", use_unit.path, req.use_at.start, req.use_at.end, message)
+            }
+        }
+        for decl in decls.view_of() {
+            let required = false
+            for req in reqs.view_of() {
+                if req.token == decl.value { required = true }
+            }
+            if !required {
+                bms_add_diag(mut diags, "ENEED", unit.path, decl.start, decl.end, "unused need \"${decl.value}\"")
+            }
+        }
+    }
+}
+
+pub fn bms_compile(snapshot: BmsSnapshot) -> BmsSite {
+    let files = bms_ordered_files(snapshot)
+    let diags: Vec<BmsDiag> = []
+    let warnings: Vec<BmsDiag> = []
+    // Phase 1: discovery and snapshot paths.
+    for symlink in snapshot.symlinks.view_of() {
+        bms_add_diag(mut diags, "EPATH", symlink.clone(), 0, 0, "symlink in Blood Mark content")
+    }
+    for file in files.view_of() {
+        if !bms_path_valid(file.path) {
+            bms_add_diag(mut diags, "EPATH", file.path.clone(), 0, 0, "invalid content path")
+        } else if bms_legacy_name(file.path) {
+            bms_add_diag(mut diags, "EPATH", file.path.clone(), 0, 0, "legacy source in Blood Mark content")
+        }
+    }
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Phase 2: file envelope, lexing and syntax.
+    let units: Vec<BmUnit> = []
+    for file in files.view_of() {
+        if file.path.ends_with(".bmark") {
+            units.push(BmUnit { path: file.path.clone(), file: bm_parse(file.bytes.view_of()) })
+        }
+    }
+    for unit in units.view_of() {
+        if unit.file.tree.error is .Some(err) {
+            bms_add_diag(mut diags, err.code, unit.path.clone(), err.start, err.end, bms_syntax_message(err.code))
+        }
+    }
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Phase 3: root location, array limits, closed records, duplicate IDs.
+    for unit in units.view_of() {
+        let fragment = unit.path.starts_with("includes/")
+        let expected = if fragment { "FRAGMENT" } else { "DOCUMENT" }
+        let root = unit.file.tree.nodes[0]
+        if unit.file.tree.root != expected {
+            bms_add_diag(mut diags, "EINCLUDE", unit.path.clone(), root.token.start, root.end, "invalid document or fragment location")
+        }
+    }
+    for unit in units.view_of() {
+        if unit.file.tree.nodes.is_empty() { continue }
+        bms_array_limits(unit.file, unit.path, mut diags)
+        bms_validate_root(unit.file, unit.path, mut diags)
+    }
+    let page_ids: Vec<str> = []
+    for unit in units.view_of() {
+        if unit.path.starts_with("includes/") || unit.file.tree.nodes.is_empty() { continue }
+        let id_idx = bm_field(unit.file, 0, "id")
+        if id_idx != 0 && unit.file.tree.nodes[id_idx].kind == .String {
+            let node = unit.file.tree.nodes[id_idx]
+            let id = node.decoded.clone()
+            if page_ids.contains(id) {
+                bms_add_diag(mut diags, "EPATH", unit.path.clone(), node.token.start, node.end, "duplicate page id \"${id}\"")
+            } else {
+                page_ids.push(id)
+            }
+        }
+    }
+    let source_ids: Vec<str> = []
+    for unit in units.view_of() {
+        if unit.path.starts_with("includes/") || unit.file.tree.nodes.is_empty() { continue }
+        let sources_idx = bm_field(unit.file, 0, "sources")
+        if sources_idx == 0 { continue }
+        let nodes = unit.file.tree.nodes
+        let j = sources_idx + 1
+        while j < nodes[sources_idx].next {
+            let item = nodes[j]
+            if item.kind == .Record && bm_word(unit.file, j) == "Source" {
+                let id_idx = bm_field(unit.file, j, "id")
+                if id_idx != 0 && nodes[id_idx].kind == .String {
+                    let node = nodes[id_idx]
+                    let id = node.decoded.clone()
+                    if source_ids.contains(id) {
+                        bms_add_diag(mut diags, "ECITATION", unit.path.clone(), node.token.start, node.end, "duplicate source ID")
+                    } else {
+                        source_ids.push(id)
+                    }
+                }
+            }
+            j = item.next
+        }
+    }
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Phase 4: include targets, cycles and depth.
+    for u in 0..units.len() {
+        let unit = units[u]
+        if unit.file.tree.nodes.is_empty() { continue }
+        let file = unit.file
+        let nodes = file.tree.nodes
+        let body = bm_field(file, 0, "body")
+        if body == 0 { continue }
+        let i = body + 1
+        while i < nodes[body].next {
+            let item = nodes[i]
+            if item.kind == .Record && bm_word(file, i) == "Include" {
+                let path_idx = bm_field(file, i, "path")
+                if path_idx != 0 {
+                    let path_node = nodes[path_idx]
+                    let path = path_node.decoded.clone()
+                    if !bms_include_path_valid(path) {
+                        bms_add_diag(mut diags, "EPATH", unit.path.clone(), path_node.token.start, path_node.end, "invalid include path")
+                    } else if bms_find_unit(units, path) is .None {
+                        bms_add_diag(mut diags, "EINCLUDE", unit.path.clone(), item.token.start, item.end, "include target \"${path}\" does not exist")
+                    }
+                }
+            }
+            i = item.next
+        }
+    }
+    let expansions: Vec<BmsExpansion> = []
+    for u in 0..units.len() {
+        if units[u].path.starts_with("includes/") { continue }
+        let out = BmsExpansion {
+            page_unit: u,
+            page_id: bms_page_id(units[u]),
+            blocks: [],
+            include_uses: [],
+            edges: [],
+        }
+        let expanded = bms_expand_page(units, u, [], [u], mut out, mut diags)
+        expansions.push(expanded)
+    }
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Phase 5: content validation and lowering.
+    bms_validate_component_bounds(units, expansions, mut diags)
+    bms_validate_assets(units, snapshot, expansions, mut diags)
+    let sources = bms_collect_sources(units, mut diags, mut warnings)
+    let headings = bms_validate_headings(units, expansions, mut diags)
+    let works: Vec<BmsPageWork> = []
+    for e in 0..expansions.len() {
+        let work = bms_lower_page(units, expansions[e], sources, headings, mut diags)
+        works.push(work)
+    }
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Phase 6: exact needs comparison.
+    bms_check_needs(units, expansions, works, mut diags)
+    if !diags.is_empty() { return bms_site_failure(diags) }
+    // Success: canonical artifacts and publication inventory.
+    let pages: Vec<BmsPageOut> = []
+    for work in works.view_of() { pages.push(work.out.clone()) }
+    let all_edges: Vec<BmGraphEdge> = []
+    for exp in expansions.view_of() {
+        for edge in exp.edges.view_of() { all_edges.push(edge.clone()) }
+    }
+    for work in works.view_of() {
+        for edge in work.edges.view_of() { all_edges.push(edge.clone()) }
+    }
+    let nodes: Vec<BmGraphNode> = []
+    for u in 0..units.len() {
+        if units[u].path.starts_with("includes/") { continue }
+        nodes.push(BmGraphNode { kind: "page", id: bms_page_id(units[u]) })
+    }
+    for source in sources.view_of() {
+        nodes.push(BmGraphNode { kind: "reference_source", id: source.id.clone() })
+    }
+    for edge in all_edges.view_of() {
+        nodes.push(edge.from.clone())
+        nodes.push(edge.to.clone())
+    }
+    let dependencies_json = bm_dependencies_json(nodes, all_edges)
+    let sources_json = bm_sources_json(sources)
+    let asset_paths: Vec<str> = []
+    for edge in all_edges.view_of() {
+        if edge.relation == "uses_asset" {
+            if !asset_paths.contains(edge.to.id) { asset_paths.push(edge.to.id.clone()) }
+        }
+    }
+    asset_paths.sort_by(|a: str, b: str| -> Ordering { cmp_str(a, b) })
+    let assets: Vec<BmsAssetOut> = []
+    for path in asset_paths.view_of() {
+        assets.push(BmsAssetOut {
+            path: path.clone(),
+            output_path: "_assets/${path}",
+            url: "/_assets/${bms_percent_path(path)}",
+            bytes: bms_file_bytes(snapshot, path),
+        })
+    }
+    let page_url: Option<str> = if pages.is_empty() { .None } else { .Some(pages[0].url.clone()) }
+    let asset_url: Option<str> = if assets.is_empty() { .None } else { .Some(assets[0].url.clone()) }
+    BmsSite {
+        failed: false,
+        diagnostics_json: bms_diagnostics_json(warnings),
+        dependencies_json: dependencies_json,
+        sources_json: sources_json,
+        pages: pages,
+        assets: assets,
+        report_json: bms_report_json(page_url, asset_url),
+    }
+}
