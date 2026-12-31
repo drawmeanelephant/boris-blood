@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('rollback_rehearsal', ROOT / 'scripts/rollback_rehearsal.py')
@@ -116,6 +117,34 @@ class RollbackRehearsalTests(unittest.TestCase):
                 rb.unpack(archive, 'macos', dest, expected_source_sha=CANDIDATE_SHA, expected_archive_sha256='short')
             with self.assertRaisesRegex(ValueError, 'archive checksum mismatch'):
                 rb.unpack(archive, 'macos', dest, expected_source_sha=CANDIDATE_SHA, expected_archive_sha256='0' * 64)
+
+    def test_unpack_uses_verified_bytes_after_path_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / 'candidate.tar.gz'
+            digest = build_archive(archive)
+            replacement = root / 'replacement.tar.gz'
+            with tarfile.open(replacement, 'w:gz') as tar:
+                info = tarfile.TarInfo('../escape')
+                info.size = 3
+                tar.addfile(info, io.BytesIO(b'bad'))
+            replacement_bytes = replacement.read_bytes()
+            real_open = tarfile.open
+
+            def swap_then_open(*args, **kwargs):
+                archive.write_bytes(replacement_bytes)
+                return real_open(*args, **kwargs)
+
+            dest = root / 'unpack'
+            dest.mkdir()
+            with patch.object(rb.tarfile, 'open', side_effect=swap_then_open):
+                binary, _ = rb.unpack(
+                    archive, 'macos', dest,
+                    expected_source_sha=CANDIDATE_SHA,
+                    expected_archive_sha256=digest,
+                )
+            self.assertEqual(archive.read_bytes(), replacement_bytes)
+            self.assertEqual(binary.read_bytes(), b'#!/bin/sh\necho boris\n')
 
     def test_verify_oracle_revision_rejects_wrong_head(self):
         with tempfile.TemporaryDirectory() as tmp:
