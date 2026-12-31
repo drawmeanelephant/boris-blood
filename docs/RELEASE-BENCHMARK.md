@@ -402,3 +402,109 @@ for the proposed M2 host, conditional on the gate being ready and host isolation
 being verified. A matching model is only a screening result; it does not prove
 the machine is the approved host or that the conditions are met. Linux and all
 other protocol requirements remain unchanged. No qualifying run has been made.
+
+## Suite-mode rehearsal record (2026-12-30, macOS arm64)
+
+A full end-to-end suite-mode rehearsal was executed on the local Apple M4
+rehearsal workstation on 2026-12-30 using `benchmark_build.py`,
+`benchmark_pinned_fixture.py`, `benchmark_fixture.py`, `benchmark_release.py`,
+and `benchmark_gate.py`. Nothing was tuned to make the gate pass.
+
+### Rehearsal inputs and provenance
+
+- **Candidate (Blood)**: `0023cfcdca8f5589de763e39d5acf14372908ef3`
+  - Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
+  - Build command: `blood build boris.main --release -o boris`
+  - Artifact SHA-256: `acf6e48f5dd0a6f7c962b5e84dde8ce9e7efd704bfa9927294f057d7e97b60c3`
+- **Oracle (Zig)**: `b19bccc3b3acb8be20692d6c7c32750affc982be` (clean local clone)
+  - Toolchain: `0.17.1`
+  - Build command: `zig build -Doptimize=ReleaseSafe`
+  - Artifact SHA-256: `687bbdf83dd79bf54a9d385dcfbc4763797829eef0f064c491cf706afdde7b1a`
+- **Fixture pins** (both matched `TRUSTED_FIXTURE_PINS` in `benchmark_gate.py`):
+  - `pinned`: `90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194`
+  - `generated`: `c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32`
+- **Observed host** (`metadata.json` `observed_host`, identical across both archives):
+  - `Darwin` `27.4.0`, `arm64`, `Apple M4`, `17179869184` bytes RAM (16 GiB), `10` physical cores
+  - `build_filesystem`: `apfs`, `local: true`, `rotational: false`
+  - `power`: `power_source: "ac"`, `low_power_mode: false`, `cpu_governors: null`
+- **Operational note**: Invoking `python3 scripts/benchmark_build.py` without
+  `-B` writes `scripts/__pycache__/*.pyc` inside the candidate checkout, which
+  is not in `.gitignore` and causes `clean_revision` to reject the checkout as
+  dirty. All rehearsal commands were run with `python3 -B` after removing
+  `scripts/__pycache__`.
+- **Parity and archive integrity**: Both `macos-pinned` (236 MiB) and
+  `macos-generated` (2.5 GiB) completed all warm-ups, ten alternating pairs,
+  clean rebuilds, post-build input checks, and `--require-boris-proof` checks
+  with zero output or proof mismatches, and passed `benchmark_gate.py` suite
+  validation without exposing any gate bugs.
+
+### Gate verdict and exit code
+
+```sh
+python3 -B scripts/benchmark_gate.py \
+  --candidate-sha 0023cfcdca8f5589de763e39d5acf14372908ef3 \
+  --macos-pinned /tmp/boris-rehearsal-33/archives/macos-pinned \
+  --macos-generated /tmp/boris-rehearsal-33/archives/macos-generated
+```
+
+- **Exit code**: `1`
+- **Top-level verdict**: `fail` (`qualification: "pending"`)
+- **`macos-arm64` platform verdict**: `fail` (`reason: "rehearsal cannot qualify"`)
+- **`linux-x86_64` platform verdict**: `pending` (`reason: "missing platform suite"`)
+
+### Per-fixture scenario results (`macos-arm64`)
+
+| Fixture | Scenario | Verdict | Blood wall median | Zig wall median | Wall ratio (<= 2.00) | Wall relMAD (<= 0.15) | Blood RSS median | Zig RSS median | RSS ratio (<= 2.00) | RSS relMAD (<= 0.15) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pinned` | `cold` | `fail` | `0.1406 s` | `0.0418 s` | `3.311x` | `0.0171` | `11.39 MiB` | `8.78 MiB` | `1.297x` | `0.0000` |
+| `pinned` | `leaf` | `fail` | `0.1804 s` | `0.0357 s` | `5.071x` | `0.0114` | `12.95 MiB` | `8.59 MiB` | `1.507x` | `0.0006` |
+| `pinned` | `shared` | `fail` | `0.1780 s` | `0.0387 s` | `4.575x` | `0.0116` | `12.62 MiB` | `8.44 MiB` | `1.495x` | `0.0006` |
+| `generated` | `cold` | `fail` | `1.5779 s` | `0.3359 s` | `4.711x` | `0.0220` | `28.45 MiB` | `30.27 MiB` | `0.940x` | `0.0003` |
+| `generated` | `leaf` | `fail` | `2.7215 s` | `0.2039 s` | `13.327x` | `0.0175` | `36.16 MiB` | `30.31 MiB` | `1.193x` | `0.0000` |
+| `generated` | `shared` | `fail` | `1.8717 s` | `0.5563 s` | `3.364x` | `0.0163` | `33.41 MiB` | `32.64 MiB` | `1.023x` | `0.0028` |
+
+### Recorded rejection, inconclusive, and pending reasons
+
+- **Rejections (`fail`)**:
+  - All six `macos-arm64` fixture/scenario wall-time median ratios exceeded the
+    `2.00` ceiling (`3.311x` to `13.327x`; notably `generated`/`leaf`
+    incremental builds regressed slower than `generated`/`cold` in Blood:
+    `2.7215 s` vs `1.5779 s`).
+- **Inconclusive (`inconclusive`)**:
+  - None. Every scenario had `relative_mad <= 0.0220` (well below the `0.15`
+    noise threshold), so no retry set was required.
+- **Pending / unverified (`pending` / `unverified`)**:
+  - `linux-x86_64`: `pending` — `"missing platform suite"`.
+  - `macos-arm64`: `reason: "rehearsal cannot qualify"`; `host_screen.status: "unverified"` (`reasons: []`), with unverified items:
+    - `specific approved host identity`
+    - `dedicated host and core allocation`
+    - `installed RAM where not observable`
+    - `filesystem and local SSD`
+    - `power settings and competing workload`
+  - Top-level `qualification: "pending"` and unconditional nonzero exit (`1`).
+
+### Unmet qualification prerequisites
+
+1. **Wall-time budget compliance**: Blood must meet the `<= 2.00x` paired
+   Blood/Zig wall-time ceiling across all three scenarios (`cold`, `leaf`,
+   `shared`) on both approved fixtures; all six failed in this rehearsal.
+2. **Paired same-hardware Linux `x86_64` suite**: No Linux suite was collected.
+   Qualification requires paired same-hardware runs for both fixtures on the
+   approved 4-physical-core Intel Xeon `x86_64` host with `ext4` local SSD, AC
+   power, and `performance` CPU scaling governors.
+3. **Approved dedicated host isolation and clean no-Zig verification**: This
+   rehearsal ran on a local developer workstation with interactive/background
+   activity and both toolchains installed; physical host identity, dedicated
+   isolation, thermal/turbo stability, and clean no-Zig runtime/packaging
+   verification remain unmet.
+4. **Process-tree peak RSS and subprocess absence**: `/usr/bin/time -l` reports
+   only single-process maximum RSS, not simultaneous process-tree peak RSS, and
+   does not establish absence of renderer subprocesses during timed runs on
+   either platform.
+5. **Complete proof inventory**: `--require-boris-proof` checked the six
+   standard files in `dist/_boris/proof`, but whether additional proof outputs
+   outside `dist` are required for qualification is not yet established.
+6. **Immutable provenance and qualification-capable release gate**: The current
+   build records and gate validate rehearsal consistency only; they cannot
+   cryptographically attest build inputs, host identity, or execution history,
+   nor carry a qualified candidate SHA into release packaging.
