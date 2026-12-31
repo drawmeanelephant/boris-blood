@@ -1,0 +1,70 @@
+namespace boris.core
+
+fn bms_test_snapshot(files: Vec<(str, str)>) -> BmsSnapshot {
+    let out: Vec<BmsFile> = []
+    for item in files.view_of() {
+        let (path, text) = item.clone()
+        out.push(BmsFile { path: path, bytes: std.text.into_bytes(text).into_vec() })
+    }
+    BmsSnapshot { files: out, symlinks: [] }
+}
+
+test "site asset URL percent encoding preserves slashes and uppercase hex" {
+    assert bms_percent_path("img/a & 雪%20.png") == "img/a%20%26%20%E9%9B%AA%2520.png"
+}
+
+test "site compile resolves links citations and asset dependencies" {
+    let home = "const DOCUMENT: Document = Document { id: \"home\", title: \"Home\", needs: [\"asset:img/a.png\", \"include:includes/detail.bmark\", \"page:other\", \"source:ref\"], sources: [Source { id: \"ref\", title: \"Title\", author: \"Author\", url: \"https://example.com/a?b=c\" }], body: [Heading { level: 1, id: \"home\", text: \"Home\" }, Paragraph { content: [Wiki { target: \"other\", fragment: \"intro\", label: \"Other\" }, Cite { source: \"ref\" }] }, Include { path: \"includes/detail.bmark\" }] }"
+    let other = "const DOCUMENT: Document = Document { id: \"other\", title: \"Other\", needs: [], body: [Heading { level: 1, id: \"intro\", text: \"Other\" }] }"
+    let detail = "const FRAGMENT: Fragment = Fragment { needs: [\"asset:img/a.png\", \"page:other\", \"source:ref\"], body: [Heading { level: 2, id: \"detail\", text: \"Detail\" }, Paragraph { content: [Wiki { target: \"other\", label: \"Again\" }, Cite { source: \"ref\" }] }, Figure { src: \"asset:img/a.png\", alt: \"Alt\", caption: \"Cap\" }] }"
+    let site = bms_compile(bms_test_snapshot([
+        ("source.bmark", home),
+        ("target.bmark", other),
+        ("includes/detail.bmark", detail),
+        ("img/a.png", "PNG"),
+    ]))
+    assert !site.failed
+    assert site.diagnostics_json == "[{\"code\":\"WEXTERNAL\",\"path\":\"source.bmark\",\"start\":223,\"end\":250,\"message\":\"external URL \\\"https://example.com/a?b=c\\\" is not checked\"}]\n"
+    assert site.report_json == "{\"asset_url\":\"/_assets/img/a.png\",\"page_url\":\"/home/\"}\n"
+    assert site.sources_json == "{\"format\":\"bloodmark-sources/1\",\"sources\":[{\"author\":\"Author\",\"id\":\"ref\",\"title\":\"Title\",\"url\":\"https://example.com/a?b=c\"}]}\n"
+    assert site.dependencies_json.contains("\"relation\":\"links\"")
+    assert site.dependencies_json.contains("\"relation\":\"cites\"")
+    assert site.dependencies_json.contains("\"relation\":\"uses_asset\"")
+    assert site.dependencies_json.contains("\"include_chain\":[{\"end\":")
+    assert site.pages.len() == 2
+    assert site.pages[0].url == "/home/"
+    assert site.pages[0].output_path == "home/index.html"
+    assert site.assets.len() == 1
+    assert site.assets[0].output_path == "_assets/img/a.png"
+    assert site.assets[0].url == "/_assets/img/a.png"
+}
+
+test "site compile reports duplicate page and source ids" {
+    let page = "const DOCUMENT: Document = Document { id: \"same\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"same\", text: \"P\" }] }"
+    let duplicate_pages = bms_compile(bms_test_snapshot([("a.bmark", page.clone()), ("b.bmark", page.clone())]))
+    assert duplicate_pages.failed
+    assert duplicate_pages.diagnostics_json == "[{\"code\":\"EPATH\",\"path\":\"b.bmark\",\"start\":42,\"end\":48,\"message\":\"duplicate page id \\\"same\\\"\"}]\n"
+    let source = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], sources: [Source { id: \"ref\", title: \"T\", author: \"A\", url: \"https://example.com\" }], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Paragraph { content: [Cite { source: \"ref\" }] }] }"
+    let duplicate_sources = bms_compile(bms_test_snapshot([("a.bmark", source.clone()), ("b.bmark", source.clone())]))
+    assert duplicate_sources.failed
+    assert duplicate_sources.diagnostics_json.contains("\"code\":\"ECITATION\"")
+    assert duplicate_sources.diagnostics_json.contains("\"message\":\"duplicate source ID\"")
+    assert duplicate_sources.diagnostics_json.contains("\"path\":\"b.bmark\"")
+}
+
+test "site compile rejects include cycles and missing transitive needs" {
+    let page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"include:includes/a.bmark\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Include { path: \"includes/a.bmark\" }] }"
+    let cycle = "const FRAGMENT: Fragment = Fragment { needs: [\"include:includes/a.bmark\"], body: [Include { path: \"includes/a.bmark\" }] }"
+    let cyclic = bms_compile(bms_test_snapshot([("source.bmark", page), ("includes/a.bmark", cycle)]))
+    assert cyclic.failed
+    assert cyclic.diagnostics_json.contains("\"code\":\"EINCLUDE\"")
+    assert cyclic.diagnostics_json.contains("include cycle detected")
+    assert cyclic.diagnostics_json.contains("\"path\":\"includes/a.bmark\"")
+    let outer = "const FRAGMENT: Fragment = Fragment { needs: [\"include:includes/inner.bmark\"], body: [Include { path: \"includes/inner.bmark\" }] }"
+    let inner = "const FRAGMENT: Fragment = Fragment { needs: [], body: [] }"
+    let missing_page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"include:includes/outer.bmark\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Include { path: \"includes/outer.bmark\" }] }"
+    let missing = bms_compile(bms_test_snapshot([("source.bmark", missing_page), ("includes/outer.bmark", outer), ("includes/inner.bmark", inner)]))
+    assert missing.failed
+    assert missing.diagnostics_json.contains("\"code\":\"ENEED\"")
+    assert missing.diagnostics_json.contains("missing need \\\"include:includes/inner.bmark\\\" required by expanded page")
+}
