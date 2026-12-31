@@ -304,6 +304,72 @@ fn bm_html_block(mut out: std.bytes.Bytes, block: BodyBlock) -> bool {
             false
         }
         .Pony => true,
+        .Callout(style, title, text) => {
+            out.push_str("<aside class=\"bloodmark-callout bloodmark-callout--")
+            bm_html_escape(mut out, style, true)
+            out.push_str("\"><p class=\"bloodmark-callout__title\"><strong>")
+            bm_html_escape(mut out, title, false)
+            out.push_str("</strong></p><p>")
+            bm_html_escape(mut out, text, false)
+            out.push_str("</p></aside>\n")
+            false
+        }
+        .Figure(src, alt, caption, _decorative) => {
+            out.push_str("<figure class=\"bloodmark-figure\"><img src=\"")
+            bm_html_escape(mut out, src, true)
+            out.push_str("\" alt=\"")
+            bm_html_escape(mut out, alt, true)
+            out.push_str("\"><figcaption>")
+            bm_html_escape(mut out, caption, false)
+            out.push_str("</figcaption></figure>\n")
+            false
+        }
+        .Comparison(before, after, before_alt, after_alt, caption) => {
+            out.push_str("<figure class=\"bloodmark-comparison\"><div class=\"bloodmark-comparison__item\"><span>Before</span><img src=\"")
+            bm_html_escape(mut out, before, true)
+            out.push_str("\" alt=\"")
+            bm_html_escape(mut out, before_alt, true)
+            out.push_str("\"></div><div class=\"bloodmark-comparison__item\"><span>After</span><img src=\"")
+            bm_html_escape(mut out, after, true)
+            out.push_str("\" alt=\"")
+            bm_html_escape(mut out, after_alt, true)
+            out.push_str("\"></div><figcaption>")
+            bm_html_escape(mut out, caption, false)
+            out.push_str("</figcaption></figure>\n")
+            false
+        }
+        .Slider(label, items) => {
+            out.push_str("<section class=\"bloodmark-slider\" aria-label=\"")
+            bm_html_escape(mut out, label, true)
+            out.push_str("\"><ol>")
+            for item in items.view_of() {
+                out.push_str("<li><figure><img src=\"")
+                bm_html_escape(mut out, item.src, true)
+                out.push_str("\" alt=\"")
+                bm_html_escape(mut out, item.alt, true)
+                out.push_str("\"><figcaption>")
+                bm_html_escape(mut out, item.caption, false)
+                out.push_str("</figcaption></figure></li>")
+            }
+            out.push_str("</ol></section>\n")
+            false
+        }
+        .Quiz(question, choices) => {
+            out.push_str("<section class=\"bloodmark-quiz\"><p class=\"bloodmark-quiz__question\">")
+            bm_html_escape(mut out, question, false)
+            out.push_str("</p><ol>")
+            let correct: str = ""
+            for choice in choices.view_of() {
+                out.push_str("<li>")
+                bm_html_escape(mut out, choice.text, false)
+                out.push_str("</li>")
+                if choice.correct { correct = choice.text.clone() }
+            }
+            out.push_str("</ol><details><summary>Show answer</summary><p>")
+            bm_html_escape(mut out, correct, false)
+            out.push_str("</p></details></section>\n")
+            false
+        }
     }
 }
 

@@ -13,6 +13,17 @@ pub enum BodyInline {
     EndnoteRef(u64, u64)
 }
 
+pub struct BodySlide {
+    pub src: str
+    pub alt: str
+    pub caption: str
+}
+
+pub struct BodyChoice {
+    pub text: str
+    pub correct: bool
+}
+
 @derive(Copy, Eq)
 pub enum BodyAlign { None, Left, Center, Right }
 
@@ -30,10 +41,16 @@ pub enum BodyBlock {
     ThematicBreak
     Table { align: Vec<BodyAlign>, header: Vec<Vec<BodyInline>>, rows: Vec<Vec<Vec<BodyInline>>> }
     Pony
+    Callout(str, str, str)
+    Figure(str, str, str, bool)
+    Comparison(str, str, str, str, str)
+    Slider(str, Vec<BodySlide>)
+    Quiz(str, Vec<BodyChoice>)
 }
 
 pub struct BodyFootnote {
     pub number: u64
+    pub kind: str
     pub id: str
     pub children: Vec<BodyInline>
     pub occurrences: u64
@@ -171,8 +188,32 @@ pub fn body_pony() -> BodyBlock {
     .Pony
 }
 
+pub fn body_callout(style: str, title: str, text: str) -> BodyBlock {
+    .Callout(style.clone(), title.clone(), text.clone())
+}
+
+pub fn body_figure(src: str, alt: str, caption: str, decorative: bool) -> BodyBlock {
+    .Figure(src.clone(), alt.clone(), caption.clone(), decorative)
+}
+
+pub fn body_comparison(before: str, after: str, before_alt: str, after_alt: str, caption: str) -> BodyBlock {
+    .Comparison(before.clone(), after.clone(), before_alt.clone(), after_alt.clone(), caption.clone())
+}
+
+pub fn body_slider(label: str, items: Vec<BodySlide>) -> BodyBlock {
+    .Slider(label.clone(), items.clone())
+}
+
+pub fn body_quiz(question: str, choices: Vec<BodyChoice>) -> BodyBlock {
+    .Quiz(question.clone(), choices.clone())
+}
+
 pub fn body_footnote(number: u64, id: str, children: Vec<BodyInline>, occurrences: u64) -> BodyFootnote {
-    BodyFootnote { number, id: id.clone(), children: body_normalize(children), occurrences }
+    BodyFootnote { number, kind: "footnote", id: id.clone(), children: body_normalize(children), occurrences }
+}
+
+pub fn body_endnote(number: u64, kind: str, id: str, children: Vec<BodyInline>, occurrences: u64) -> BodyFootnote {
+    BodyFootnote { number, kind: kind.clone(), id: id.clone(), children: body_normalize(children), occurrences }
 }
 
 pub fn bloodmark_body(page: str, blocks: Vec<BodyBlock>, endnotes: Vec<BodyFootnote>) -> BloodmarkBody {
@@ -359,6 +400,71 @@ fn body_write_block(mut b: std.bytes.Bytes, block: BodyBlock) {
             b.push_str("]}")
         }
         .Pony => b.push_str("{\"kind\":\"pony\"}"),
+        .Callout(style, title, text) => {
+            b.push_str("{\"kind\":\"callout\",\"style\":")
+            bm_quote(mut b, style)
+            b.push_str(",\"text\":")
+            bm_quote(mut b, text)
+            b.push_str(",\"title\":")
+            bm_quote(mut b, title)
+            b.push_byte(125)
+        }
+        .Figure(src, alt, caption, decorative) => {
+            b.push_str("{\"alt\":")
+            bm_quote(mut b, alt)
+            b.push_str(",\"caption\":")
+            bm_quote(mut b, caption)
+            b.push_str(",\"decorative\":")
+            if decorative { b.push_str("true") } else { b.push_str("false") }
+            b.push_str(",\"kind\":\"figure\",\"src\":")
+            bm_quote(mut b, src)
+            b.push_byte(125)
+        }
+        .Comparison(before, after, before_alt, after_alt, caption) => {
+            b.push_str("{\"after\":")
+            bm_quote(mut b, after)
+            b.push_str(",\"after_alt\":")
+            bm_quote(mut b, after_alt)
+            b.push_str(",\"before\":")
+            bm_quote(mut b, before)
+            b.push_str(",\"before_alt\":")
+            bm_quote(mut b, before_alt)
+            b.push_str(",\"caption\":")
+            bm_quote(mut b, caption)
+            b.push_str(",\"kind\":\"comparison\"}")
+        }
+        .Slider(label, items) => {
+            b.push_str("{\"items\":[")
+            for i in 0..items.len() {
+                if i > 0 { b.push_byte(44) }
+                let item: BodySlide = items[i]
+                b.push_str("{\"alt\":")
+                bm_quote(mut b, item.alt)
+                b.push_str(",\"caption\":")
+                bm_quote(mut b, item.caption)
+                b.push_str(",\"src\":")
+                bm_quote(mut b, item.src)
+                b.push_byte(125)
+            }
+            b.push_str("],\"kind\":\"slider\",\"label\":")
+            bm_quote(mut b, label)
+            b.push_byte(125)
+        }
+        .Quiz(question, choices) => {
+            b.push_str("{\"choices\":[")
+            for i in 0..choices.len() {
+                if i > 0 { b.push_byte(44) }
+                let choice: BodyChoice = choices[i]
+                b.push_str("{\"correct\":")
+                if choice.correct { b.push_str("true") } else { b.push_str("false") }
+                b.push_str(",\"text\":")
+                bm_quote(mut b, choice.text)
+                b.push_byte(125)
+            }
+            b.push_str("],\"kind\":\"quiz\",\"question\":")
+            bm_quote(mut b, question)
+            b.push_byte(125)
+        }
     }
 }
 
@@ -377,7 +483,9 @@ pub fn bloodmark_body_json(body: BloodmarkBody) -> str {
         body_write_inlines(mut b, note.children)
         b.push_str(",\"id\":")
         bm_quote(mut b, note.id)
-        b.push_str(",\"kind\":\"footnote\",\"number\":")
+        b.push_str(",\"kind\":")
+        bm_quote(mut b, note.kind)
+        b.push_str(",\"number\":")
         b.push_u64(note.number)
         b.push_str(",\"occurrences\":")
         b.push_u64(note.occurrences)
