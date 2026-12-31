@@ -121,7 +121,10 @@ test "production publish renders a complete site tree and leaves staging clean" 
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
         bp_test_assert_tree(publication.clone(), ["_bloodmark/", "_bloodmark/site-v1.css", "hello/", "hello/index.html"])?
-        bp_test_assert_tree(artifacts.clone(), [])?
+        bp_test_assert_tree(artifacts.clone(), ["dependencies.json", "report.json", "sources.json"])?
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))? == "{\"edges\":[],\"format\":\"bloodmark-dependencies/1\",\"nodes\":[{\"id\":\"hello\",\"kind\":\"page\"}]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "sources.json"))? == "{\"format\":\"bloodmark-sources/1\",\"sources\":[]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "report.json"))? == "{\"page_url\":\"/hello/\"}\n"
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
@@ -161,5 +164,173 @@ test "publish rejects unknown profiles and keeps diagnostics on stderr" {
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+    }
+}
+
+
+test "production publish stages route fixture pages, asset bytes, CSS, island and artifacts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-route")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let artifacts: str = std.path.join(root, "artifacts")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(content, "img"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "source.bmark"), "const DOCUMENT: Document = Document { id: \"journal/first\", title: \"First\", needs: [\"asset:img/a & 雪%20.png\"], body: [Heading { level: 1, id: \"first\", text: \"First\" }, Figure { src: \"asset:img/a & 雪%20.png\", alt: \"Snow\", caption: \"Image\" }] }")?
+        let asset_bytes: [u8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8, 0u8, 0u8, 0u8, 13u8, 73u8, 72u8, 68u8, 82u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 8u8, 2u8, 0u8, 0u8, 0u8, 144u8, 119u8, 83u8, 222u8, 0u8, 0u8, 0u8, 12u8, 73u8, 68u8, 65u8, 84u8, 120u8, 156u8, 99u8, 248u8, 255u8, 255u8, 63u8, 0u8, 5u8, 254u8, 2u8, 254u8, 13u8, 239u8, 70u8, 184u8, 0u8, 0u8, 0u8, 0u8, 73u8, 69u8, 78u8, 68u8, 174u8, 66u8, 96u8, 130u8]
+        assert bm_write_bytes_file(std.path.join(content, "img/a & 雪%20.png"), asset_bytes)
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
+        bp_test_assert_tree(publication.clone(), [
+            "_assets/", "_assets/img/", "_assets/img/a & 雪%20.png",
+            "_bloodmark/", "_bloodmark/islands-v1.js", "_bloodmark/site-v1.css",
+            "journal/", "journal/first/", "journal/first/index.html",
+        ])?
+        assert std.sys.Fs.read_text(std.path.join(publication.clone(), "journal/first/index.html"))? == "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>First</title>\n<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">\n</head>\n<body>\n<main>\n<h1 id=\"first\">First</h1>\n<figure class=\"bloodmark-figure\"><img src=\"/_assets/img/a%20%26%20%E9%9B%AA%2520.png\" alt=\"Snow\"><figcaption>Image</figcaption></figure>\n</main>\n<script src=\"/_bloodmark/islands-v1.js\" defer></script>\n</body>\n</html>\n"
+        assert std.sys.Fs.read(std.path.join(publication.clone(), "_assets/img/a & 雪%20.png"))? == asset_bytes.to_vec()
+        assert std.sys.Fs.read_text(std.path.join(publication.clone(), "_bloodmark/site-v1.css"))? == BM_SITE_CSS_TEXT
+        assert std.sys.Fs.read_text(std.path.join(publication.clone(), "_bloodmark/islands-v1.js"))? == BM_ISLAND_JS_TEXT
+        bp_test_assert_tree(artifacts.clone(), ["dependencies.json", "report.json", "sources.json"])?
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))? == "{\"edges\":[{\"at\":{\"end\":209,\"path\":\"source.bmark\",\"start\":183},\"from\":{\"id\":\"journal/first\",\"kind\":\"page\"},\"include_chain\":[],\"relation\":\"uses_asset\",\"to\":{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"}}],\"format\":\"bloodmark-dependencies/1\",\"nodes\":[{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"},{\"id\":\"journal/first\",\"kind\":\"page\"}]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "sources.json"))? == "{\"format\":\"bloodmark-sources/1\",\"sources\":[]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "report.json"))? == "{\"asset_url\":\"/_assets/img/a%20%26%20%E9%9B%AA%2520.png\",\"page_url\":\"/journal/first/\"}\n"
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+    }
+}
+
+test "production publish preserves existing publication and emits no artifacts on content failure" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-site-fail")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let artifacts: str = std.path.join(root, "artifacts")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(content, "pages"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "pages/hello.bmark"),
+            "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Other\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n")?
+        assert bm_write_fixture_o0(publication.clone())
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 1 && run.stdout.len() == 0
+        assert std.text.from_utf8(run.stderr)? == "[{\"code\":\"EHEADING\",\"path\":\"pages/hello.bmark\",\"start\":137,\"end\":144,\"message\":\"first heading text must equal the document title\"}]\n"
+        bp_test_assert_tree(publication.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bp_test_assert_tree(artifacts.clone(), [])?
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+    }
+}
+
+test "production publish renders resolved wiki and citation pages with shell and CSS but no island" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-wiki")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let artifacts: str = std.path.join(root, "artifacts")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(content.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "home.bmark"),
+            "const DOCUMENT: Document = Document { id: \"home\", title: \"Home\", needs: [\"page:target\", \"source:ref\"], sources: [Source { id: \"ref\", title: \"Title\", author: \"Author\", url: \"mailto:ref@example.com\" }], body: [Heading { level: 1, id: \"home\", text: \"Home\" }, Paragraph { content: [Wiki { target: \"target\", fragment: \"intro\", label: \"Other\" }, Text { text: \" \" }, Cite { source: \"ref\" }] }] }\n")?
+        std.sys.write_text(std.path.join(content, "target.bmark"),
+            "const DOCUMENT: Document = Document { id: \"target\", title: \"Target\", needs: [], body: [Heading { level: 1, id: \"intro\", text: \"Target\" }] }\n")?
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 0 && run.stdout.len() == 0
+        let err: str = std.text.from_utf8(run.stderr)?
+        assert err.starts_with("[{\"code\":\"WEXTERNAL\",\"path\":\"home.bmark\"")
+        assert err.contains("external URL \\\"mailto:ref@example.com\\\" is not checked")
+        bp_test_assert_tree(publication.clone(), [
+            "_bloodmark/", "_bloodmark/site-v1.css",
+            "home/", "home/index.html", "target/", "target/index.html",
+        ])?
+        let home: str = std.sys.Fs.read_text(std.path.join(publication.clone(), "home/index.html"))?
+        assert home.starts_with("<!doctype html>\n<html lang=\"en\">\n<head>")
+        assert home.contains("<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">")
+        assert home.contains("<a href=\"/target/#intro\">Other</a>")
+        assert home.contains("<sup id=\"fnref-1-1\"><a href=\"#fn-1\">1</a></sup>")
+        assert home.contains("<section class=\"endnotes\"><ol>\n<li id=\"fn-1\">Author. Title. <a href=\"mailto:ref@example.com\">mailto:ref@example.com</a> <a href=\"#fnref-1-1\" aria-label=\"Back to reference 1.1\">↩</a></li>\n</ol></section>\n")
+        assert !home.contains("<script")
+        assert !bp_test_exists(std.path.join(publication.clone(), "_bloodmark/islands-v1.js"))
+        let target: str = std.sys.Fs.read_text(std.path.join(publication.clone(), "target/index.html"))?
+        assert target.contains("<h1 id=\"intro\">Target</h1>")
+        bp_test_assert_tree(artifacts.clone(), ["dependencies.json", "report.json", "sources.json"])?
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "sources.json"))? == "{\"format\":\"bloodmark-sources/1\",\"sources\":[{\"author\":\"Author\",\"id\":\"ref\",\"title\":\"Title\",\"url\":\"mailto:ref@example.com\"}]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "report.json"))? == "{\"page_url\":\"/home/\"}\n"
+        let deps: str = std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))?
+        assert deps.contains("\"relation\":\"links\"") && deps.contains("\"relation\":\"cites\"")
+    }
+}
+
+test "production publish follows only in-root asset symlinks and rejects source symlinks" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-symlinks")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "asset-content")
+        let artifacts: str = std.path.join(root, "asset-artifacts")
+        let publication: str = std.path.join(root, "asset-output/site")
+        let trace: str = std.path.join(root, "asset-trace.json")
+        std.sys.Fs.make_dir_all(content.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root, "asset-output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "source.bmark"),
+            "const DOCUMENT: Document = Document { id: \"a\", title: \"A\", needs: [\"asset:alias.png\"], body: [Heading { level: 1, id: \"a\", text: \"A\" }, Figure { src: \"asset:alias.png\", alt: \"Alias\", caption: \"Cap\" }] }\n")?
+        assert bm_write_bytes_file(std.path.join(content, "real.png"), [1, 2, 3])
+        std.sys.Fs.symlink("real.png", std.path.join(content, "alias.png"))?
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
+        bp_test_assert_tree(publication.clone(), [
+            "_assets/", "_assets/alias.png",
+            "_bloodmark/", "_bloodmark/islands-v1.js", "_bloodmark/site-v1.css",
+            "a/", "a/index.html",
+        ])?
+        assert std.sys.Fs.read(std.path.join(publication.clone(), "_assets/alias.png"))? == [1u8, 2u8, 3u8].to_vec()
+        bp_test_assert_tree(artifacts.clone(), ["dependencies.json", "report.json", "sources.json"])?
+
+        let bad_content: str = std.path.join(root, "source-content")
+        let bad_artifacts: str = std.path.join(root, "source-artifacts")
+        let bad_publication: str = std.path.join(root, "source-output/site")
+        let bad_trace: str = std.path.join(root, "source-trace.json")
+        std.sys.Fs.make_dir_all(bad_content.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root, "source-output"))?
+        std.sys.Fs.make_dir_all(bad_artifacts.clone())?
+        std.sys.write_text(std.path.join(bad_content, "target.bmark"),
+            "const DOCUMENT: Document = Document { id: \"t\", title: \"T\", needs: [], body: [Heading { level: 1, id: \"t\", text: \"T\" }] }\n")?
+        std.sys.Fs.symlink("target.bmark", std.path.join(bad_content, "alias.bmark"))?
+        let bad_args: Vec<str> = bp_test_publish_args(bad_content.clone(), bad_publication.clone(), bad_trace.clone())
+        bad_args.push("--output-dir".clone())
+        bad_args.push(bad_artifacts.clone())
+        let bad: BpTestRun = bp_test_run_publish(bad_args)
+        assert bad.code == 1 && bad.stdout.len() == 0
+        assert std.text.from_utf8(bad.stderr)? == "[{\"code\":\"EPATH\",\"path\":\"alias.bmark\",\"start\":0,\"end\":0,\"message\":\"symlink in Blood Mark content\"}]\n"
+        assert !bp_test_exists(bad_publication.clone())
+        bp_test_assert_tree(bad_artifacts.clone(), [])?
+        assert !bp_test_exists(bm_sibling_path(bad_publication.clone(), ".bloodmark-stage"))
+        assert !bp_test_exists(bm_sibling_path(bad_publication.clone(), ".bloodmark-backup"))
+        assert !bp_test_exists(bm_sibling_path(bad_publication.clone(), ".bloodmark-lock"))
     }
 }
