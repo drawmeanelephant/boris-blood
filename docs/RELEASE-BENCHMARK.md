@@ -734,3 +734,77 @@ with `--require-boris-proof --collect-proc-diagnostics` against Blood `f11b42a9`
   validated all 6 diagnostic records and all 3 scenarios while remaining
   fail-closed (`verdict: "pending"`, `qualification: "pending"`, exit `1`).
   Operator protocol approval for Option A vs. Option B remains open in `#174`.
+
+## Suite-mode rehearsal record (2026-12-31, macOS arm64, candidate 9dcbf24 / PR #182)
+
+A full 10-pair suite-mode rehearsal was executed on the same local Apple M4
+rehearsal workstation against candidate
+`9dcbf2401cec49285ef7c791cfe5ec4c13bac67c` (the `perf/profile-hotspots` commit
+merged by PR #182; the merge commit `349a981` tree is identical for
+`packages/`, `scripts/` and `tests/benchmark/`, verified by empty diff), using
+`benchmark_build.py` provenance records, both approved fixtures,
+`benchmark_release.py --require-boris-proof --collect-proc-diagnostics`, and
+`benchmark_gate.py` in rehearsal mode. No qualification is claimed.
+
+### Inputs and provenance
+
+- **Candidate (Blood)**: `9dcbf2401cec49285ef7c791cfe5ec4c13bac67c`
+  - Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`, `blood build boris.main --release -o boris`
+  - Artifact SHA-256: `1bd26fdb5db523ebe88493d3de744103344c55173f56caf191d0031dbe062d5d`
+- **Oracle (Zig)**: `b19bccc3b3acb8be20692d6c7c32750affc982be`
+  - Toolchain: `0.17.1`, `zig build -Doptimize=ReleaseSafe`
+  - Artifact SHA-256: `546e5d39d7c7f3722e5276ebbdaa7009fcde1731a6359961149371fb9da41cbe`
+- **Fixture pins** (matched `TRUSTED_FIXTURE_PINS`): `pinned` `90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194`, `generated` `c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32`
+- **Observed host** (identical across both archives): Darwin `27.4.0` arm64,
+  Apple M4, 16 GiB RAM, 10 physical cores, APFS local non-rotational SSD,
+  AC power, low power mode off. Load averages during collection were
+  ~4.3–4.8 on 10 cores (interactive workstation; alternating pairs).
+- **Parity**: every recorded sample (warm-ups, 10 alternating pairs, clean
+  rebuilds) reports success with 100% `dist/` and `dist/_boris/proof` byte
+  parity between engines; post-build input checks passed. Archives:
+  `macos-pinned` (237 MiB), `macos-generated` (2.5 GiB), retained locally.
+
+### Gate verdict
+
+- Top-level: `pending` (`qualification: "pending"`), `macos-arm64`: `pending`
+  (`"rehearsal cannot qualify"`), `linux-x86_64`: `pending`
+  (`"missing platform suite"`).
+- `host_screen.status: "unverified"` with zero ineligible reasons; unverified:
+  specific approved host identity, dedicated host/core allocation, installed
+  RAM where not observable, filesystem/local SSD, power settings/competing
+  workload.
+- Process diagnostics: `observed-no-child`, qualification `pending` (#174).
+
+### Per-fixture scenario results (`macos-arm64`)
+
+| Fixture | Scenario | Verdict | Blood wall median | Zig wall median | Wall ratio (<= 2.00) | Wall relMAD (<= 0.15) | Blood RSS median | Zig RSS median | RSS ratio (<= 2.00) | RSS relMAD (<= 0.15) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pinned` | `cold` | `pass` | 0.0324 s | 0.0430 s | 0.762x | 0.0260 | 11.44 MiB | 8.77 MiB | 1.305x | 0.0000 |
+| `pinned` | `leaf` | `pass` | 0.0321 s | 0.0365 s | 0.861x | 0.0263 | 12.79 MiB | 8.58 MiB | 1.491x | 0.0006 |
+| `pinned` | `shared` | `pass` | 0.0348 s | 0.0402 s | 0.863x | 0.0124 | 12.46 MiB | 8.42 MiB | 1.480x | 0.0006 |
+| `generated` | `cold` | `pass` | 0.2182 s | 0.3296 s | 0.660x | 0.0227 | 28.03 MiB | 30.25 MiB | 0.927x | 0.0009 |
+| `generated` | `leaf` | `pass` | 0.1546 s | 0.2022 s | 0.766x | 0.0135 | 34.89 MiB | 30.30 MiB | 1.152x | 0.0000 |
+| `generated` | `shared` | `pass` | 0.4547 s | 0.5481 s | 0.833x | 0.0051 | 32.92 MiB | 32.62 MiB | 1.009x | 0.0000 |
+
+All six wall-time ratios (0.660x–0.863x) and RSS ratios (0.927x–1.491x) pass
+the 2.00x ceilings with relMAD <= 0.0263. Versus the #172 record at `035b352`,
+`generated` cold improved 1.099x -> 0.660x and shared 1.076x -> 0.833x,
+consistent with the PR #182 staged-write fix measured in that PR.
+
+### Superseded battery attempt (same day, same candidate)
+
+A first collection against the same candidate and binaries ran on battery
+power. The gate reported every scenario `pass` on ratios (wall medians
+0.651x–0.866x) but `macos-arm64` verdict `fail`: `host_screen` was
+`ineligible` with reason `host is running on battery power`. That attempt is
+superseded by the AC-power collection above and is not qualification-usable;
+it is retained locally only. No ratios from it are used above.
+
+### Unmet qualification prerequisites
+
+1. Paired Linux x86_64 suite for this candidate (#173, in flight on a cloud
+   host; pending at time of writing).
+2. Approved dedicated host isolation/identity on both platforms (#175).
+3. Process-tree peak RSS / subprocess-absence protocol approval (#174);
+   current diagnostics are `observed-no-child` only.
+4. Operator attestation sign-off and `--qualify` verdict (#175/#176).
