@@ -735,6 +735,67 @@ with `--require-boris-proof --collect-proc-diagnostics` against Blood `f11b42a9`
   fail-closed (`verdict: "pending"`, `qualification: "pending"`, exit `1`).
   Operator protocol approval for Option A vs. Option B remains open in `#174`.
 
+## Suite-mode rehearsal record (2026-12-31, Linux x86-64, candidate 9dcbf24)
+
+A full 10-pair suite-mode rehearsal was executed on the available Factory remote
+host against the same candidate as the macOS record below, using clean Git
+export build records, both approved fixtures, `benchmark_release.py`
+`--require-boris-proof --collect-proc-diagnostics`, and `benchmark_gate.py`.
+Both fixture pins matched `TRUSTED_FIXTURE_PINS`. One warm-up and ten alternating
+pairs were collected per scenario, with no retry or selective outlier removal.
+No qualification is claimed.
+
+### Inputs and provenance
+
+- **Candidate (Blood)**: `9dcbf2401cec49285ef7c791cfe5ec4c13bac67c`
+  - Toolchain: `blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)`, `blood build boris.main --release -o boris`
+  - Artifact SHA-256: `e57909ca6378ddb74ba67c386480a581a2f5ae736b238559b8be99a167313494`
+  - Merge commit `349a9816b5d29332034121a4c82e7072d53bc26b` has the identical full Git tree.
+- **Oracle (Zig)**: `b19bccc3b3acb8be20692d6c7c32750affc982be`
+  - Toolchain: `0.17.1`, `zig build -Doptimize=ReleaseSafe`
+  - Artifact SHA-256: `c3af29592b3005a78d22ec981f1602ed4de68dc2c35414ad5c243005d2f7ae62`
+- **Observed host**: `blood`, Factory KVM guest, Ubuntu 24.04.5 LTS, Linux
+  6.1.190+ x86-64, Intel Xeon with 4 logical vCPUs on 2 physical cores, 7.77 GiB
+  RAM, and ext4 on rotational virtio storage. AC power and CPU governor were
+  unobservable. Load was 0.08, 0.04, 0.13 before collection and 0.96, 0.89, 0.55
+  at the final recording. This is a non-approved substitute host.
+- **Evidence**: [issue #173 comment](https://github.com/drawmeanelephant/boris-blood/issues/173#issuecomment-8260116998)
+  contains the complete environment and provenance. Raw archives are retained on
+  `blood` under `/home/factory-user/blood-linux-20261231.QHs0PGw9/archives/` as
+  `linux-9dcbf24-pinned` and `linux-9dcbf24-generated`.
+
+### Per-fixture scenario results (`linux-x86_64`)
+
+| Fixture | Scenario | Verdict | Blood wall median | Zig wall median | Wall ratio (<= 2.00) | Wall relMAD (<= 0.15) | Blood RSS median | Zig RSS median | RSS ratio (<= 2.00) | RSS relMAD (<= 0.15) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pinned` | `cold` | `pass` | 0.054414 s | 0.104287 s | 0.538740x | 0.107176 | 10.166 MiB | 10.504 MiB | 0.968012x | 0.002107 |
+| `pinned` | `leaf` | `pass` | 0.047692 s | 0.077252 s | 0.611518x | 0.022066 | 11.445 MiB | 9.949 MiB | 1.150373x | 0.002074 |
+| `pinned` | `shared` | `pass` | 0.050742 s | 0.087513 s | 0.575334x | 0.066799 | 11.109 MiB | 10.043 MiB | 1.106226x | 0.005061 |
+| `generated` | `cold` | `pass` | 0.189487 s | 0.448814 s | 0.420684x | 0.060951 | 26.527 MiB | 35.785 MiB | 0.741254x | 0.001380 |
+| `generated` | `leaf` | `pass` | 0.188728 s | 0.299677 s | 0.638250x | 0.064716 | 29.105 MiB | 32.391 MiB | 0.898577x | 0.000463 |
+| `generated` | `shared` | `pass` | 0.365699 s | 0.630927 s | 0.561569x | 0.093559 | 28.367 MiB | 36.752 MiB | 0.771855x | 0.002065 |
+
+All six wall-time ratios (0.420684x–0.638250x) and RSS ratios
+(0.741254x–1.150373x) pass the 2.00x ceilings. Maximum wall relMAD was 0.107176
+and maximum RSS relMAD was 0.005061, below the 0.15 limit.
+
+### Gate verdict and parity
+
+- The gate exited 1 as expected: top-level `fail`, `qualification: "pending"`.
+  Both archives were accepted and all six scenario verdicts were `pass`.
+- Full `dist/` and `dist/_boris/proof/` parity passed, including clean rebuilds.
+  All 12 untimed Linux process diagnostics reported `observed-no-child`.
+- Linux `host_screen.status` was `ineligible` with reasons `Linux allocation is
+  not four physical cores` and `build storage is rotational`.
+- macOS arm64 was `pending`, `missing platform suite` in this Linux-only gate
+  invocation. The macOS record below is separate; its raw archives were not
+  available for independent reproduction here.
+
+This records candidate `9dcbf24` only. It is not a qualification result for
+subsequent main revisions and does not close
+[issue #173](https://github.com/drawmeanelephant/boris-blood/issues/173) or
+[issue #33](https://github.com/drawmeanelephant/boris-blood/issues/33).
+
 ## Suite-mode rehearsal record (2026-12-31, macOS arm64, candidate 9dcbf24 / PR #182)
 
 A full 10-pair suite-mode rehearsal was executed on the same local Apple M4
@@ -766,8 +827,9 @@ merged by PR #182; the merge commit `349a981` tree is identical for
 
 ### Gate verdict
 
-- Top-level: `pending` (`qualification: "pending"`), `macos-arm64`: `pending`
-  (`"rehearsal cannot qualify"`), `linux-x86_64`: `pending`
+- At the time of the macOS-only gate invocation: top-level `pending`
+  (`qualification: "pending"`), `macos-arm64`: `pending`
+  (`"rehearsal cannot qualify"`), and `linux-x86_64`: `pending`
   (`"missing platform suite"`).
 - `host_screen.status: "unverified"` with zero ineligible reasons; unverified:
   specific approved host identity, dedicated host/core allocation, installed
@@ -800,11 +862,22 @@ power. The gate reported every scenario `pass` on ratios (wall medians
 superseded by the AC-power collection above and is not qualification-usable;
 it is retained locally only. No ratios from it are used above.
 
-### Unmet qualification prerequisites
+### Unmet qualification prerequisites for candidate 9dcbf24
 
-1. Paired Linux x86_64 suite for this candidate (#173, in flight on a cloud
-   host; pending at time of writing).
-2. Approved dedicated host isolation/identity on both platforms (#175).
-3. Process-tree peak RSS / subprocess-absence protocol approval (#174);
+1. Approved-host paired Linux x86_64 suite for this candidate
+   ([issue #173](https://github.com/drawmeanelephant/boris-blood/issues/173)).
+   The Linux rehearsal above passed all six scenario budgets, but its host was
+   ineligible, so approved-host recollection remains required.
+2. Approved dedicated host isolation/identity on both platforms
+   ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175)).
+3. Clean no-Zig runtime and packaging verification on both platforms
+   ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175)).
+4. Complete proof-inventory confirmation, including whether additional outputs
+   outside `dist` are required
+   ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175)).
+5. Process-tree peak RSS / subprocess-absence protocol approval
+   ([issue #174](https://github.com/drawmeanelephant/boris-blood/issues/174));
    current diagnostics are `observed-no-child` only.
-4. Operator attestation sign-off and `--qualify` verdict (#175/#176).
+6. Operator attestation sign-off and `--qualify` verdict
+   ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175) and
+   [issue #176](https://github.com/drawmeanelephant/boris-blood/issues/176)).
