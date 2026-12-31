@@ -1,18 +1,20 @@
 namespace boris
 
 fn write_staged_bytes(dest: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    // Private staging files are unpublished until commit_tree. Avoid per-file
-    // durable flushes while retaining atomic replacement and close errors.
-    let file = std.sys.AtomicFile.create(dest, 384u32)?
+    // Staged files stay in the private transaction directory until commit_tree
+    // publishes the tree, and a failure discards the whole stage. Writing the
+    // destination directly keeps the 0600 mode without a sibling temp file
+    // and rename per file; no fsync, matching the previous staged writes.
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dest), .Truncate, 384u32)?
     try {
-        std.sys.AtomicFile.write_all(file, bytes)?
+        std.sys.Fs.write_all(file, bytes)?
     } catch {
         err => {
-            std.sys.AtomicFile.abort(move file)
+            std.sys.Fs.close_quiet(move file)
             fail err
         }
     }
-    std.sys.AtomicFile.commit(move file)?
+    std.sys.Fs.close(move file)?
 }
 
 fn write_staged_text(dest: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
