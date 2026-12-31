@@ -712,3 +712,25 @@ attestation pass and emit a verifiable verdict, deliberately over-budget
 candidates (`> 2.00x` wall time or RSS) fail with exit code `1` and emit no
 verdict, and missing platforms, noisy sets, ineligible hosts, or mismatched
 attestations/verdicts are rejected.
+
+## Real-binary macOS `arm64` process-event diagnostics validation (2026-12-31, `#174`)
+
+After PR #177 (`ecfa63b`) and PR #180 (`f11b42a`) merged, a real-binary paired
+`pinned` rehearsal was executed on the local Apple M4 16 GiB macOS `arm64` host
+with `--require-boris-proof --collect-proc-diagnostics` against Blood `f11b42a9`
+(`blood 0.0.28`, `blood build boris.main --release -o boris`) and pinned Zig
+`b19bccc3` (`0.17.1`, `zig build -Doptimize=ReleaseSafe`):
+
+- **Process-event diagnostics (`scripts/benchmark_darwin_proc.c`, `EVFILT_PROC`)**:
+  All 6 untimed scenario/engine runs (`cold`, `leaf`, `shared` × `blood`, `zig`)
+  completed with `diagnostic: "observed-no-child"`, `exit_observed: true`,
+  `reaped: true`, and `wait_status: 0` (zero `fork`/`vfork`/`exec` events
+  observed).
+- **Paired ratios (`pinned`, 10 pairs, 100% output and proof parity)**:
+  - `cold`: wall `0.827x` (`relMAD 0.0144`), RSS `1.301x` (`relMAD 0.0000`)
+  - `leaf`: wall `0.913x` (`relMAD 0.0124`), RSS `1.496x` (`relMAD 0.0000`)
+  - `shared`: wall `0.900x` (`relMAD 0.0244`), RSS `1.481x` (`relMAD 0.0006`)
+- **Gate validation**: `scripts/benchmark_gate.py --candidate-sha f11b42a9bd7a6ea5fd4cf558b799e84416425e15 --macos ... --require-proc-diagnostics`
+  validated all 6 diagnostic records and all 3 scenarios while remaining
+  fail-closed (`verdict: "pending"`, `qualification: "pending"`, exit `1`).
+  Operator protocol approval for Option A vs. Option B remains open in `#174`.

@@ -1,6 +1,52 @@
 name: Surrogate rollback rehearsal
 on:
   workflow_dispatch:
+    inputs:
+      linux_artifact_id:
+        description: GitHub Actions artifact ID for Linux packaging-build-linux-x86_64
+        required: false
+        default: '18219622129'
+        type: string
+      linux_artifact_sha256:
+        description: Expected SHA-256 of the downloaded Linux Actions artifact zip
+        required: false
+        default: 'd9d37c2415bd304ac474464a620c9f07fd9c115e497eed70ac1872cfb9c19306'
+        type: string
+      macos_artifact_id:
+        description: GitHub Actions artifact ID for macOS packaging-build-macos-arm64
+        required: false
+        default: '18220222959'
+        type: string
+      macos_artifact_sha256:
+        description: Expected SHA-256 of the downloaded macOS Actions artifact zip
+        required: false
+        default: '3abc9df632ea56729a7c158840148663920c3ae97b2499f23d1e3d66c844b0d2'
+        type: string
+      expected_source_sha:
+        description: Optional 40-hex candidate source SHA (must be paired with platform archive SHA-256 inputs)
+        required: false
+        default: ''
+        type: string
+      linux_archive_sha256:
+        description: Optional 64-hex Linux tar.gz archive SHA-256 (paired with expected_source_sha)
+        required: false
+        default: ''
+        type: string
+      macos_archive_sha256:
+        description: Optional 64-hex macOS tar.gz archive SHA-256 (paired with expected_source_sha)
+        required: false
+        default: ''
+        type: string
+      expected_tag:
+        description: Optional reviewed release tag expected in candidate provenance.json
+        required: false
+        default: ''
+        type: string
+      qualification_verdict_path:
+        description: Optional repo-relative path to verifiable qualification verdict JSON
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
   actions: read
@@ -12,14 +58,10 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux
-            artifact: 18219622129
-            artifact_sha: d9d37c2415bd304ac474464a620c9f07fd9c115e497eed70ac1872cfb9c19306
             zig_asset: zig-x86_64-linux-0.17.1.tar.xz
             zig_sha: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
           - os: macos-15
             platform: macos
-            artifact: 18220222959
-            artifact_sha: 3abc9df632ea56729a7c158840148663920c3ae97b2499f23d1e3d66c844b0d2
             zig_asset: zig-aarch64-macos-0.17.1.tar.xz
             zig_sha: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
     runs-on: ${{ matrix.os }}
@@ -37,24 +79,68 @@ jobs:
       - name: Verify transferred artifact and Zig
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          LINUX_ARTIFACT_ID: ${{ inputs.linux_artifact_id }}
+          LINUX_ARTIFACT_SHA256: ${{ inputs.linux_artifact_sha256 }}
+          MACOS_ARTIFACT_ID: ${{ inputs.macos_artifact_id }}
+          MACOS_ARTIFACT_SHA256: ${{ inputs.macos_artifact_sha256 }}
+          ZIG_ASSET: ${{ matrix.zig_asset }}
+          ZIG_SHA: ${{ matrix.zig_sha }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$PLATFORM" = "linux" ]; then
+            ARTIFACT_ID="${LINUX_ARTIFACT_ID:-18219622129}"
+            ARTIFACT_SHA="${LINUX_ARTIFACT_SHA256:-d9d37c2415bd304ac474464a620c9f07fd9c115e497eed70ac1872cfb9c19306}"
+          else
+            ARTIFACT_ID="${MACOS_ARTIFACT_ID:-18220222959}"
+            ARTIFACT_SHA="${MACOS_ARTIFACT_SHA256:-3abc9df632ea56729a7c158840148663920c3ae97b2499f23d1e3d66c844b0d2}"
+          fi
+          case "$ARTIFACT_ID" in ''|*[!0-9]*) echo "Invalid artifact ID" >&2; exit 1 ;; esac
+          case "$ARTIFACT_SHA" in ''|*[!0-9a-f]*) echo "Invalid artifact SHA-256" >&2; exit 1 ;; esac
+          if [ "${#ARTIFACT_SHA}" -ne 64 ]; then echo "Artifact SHA-256 must be 64 hex chars" >&2; exit 1; fi
           mkdir -p "$RUNNER_TEMP/package" "$RUNNER_TEMP/evidence"
-          gh api repos/drawmeanelephant/boris-blood/actions/artifacts/${{ matrix.artifact }}/zip > "$RUNNER_TEMP/package.zip"
-          echo '${{ matrix.artifact_sha }}  '"$RUNNER_TEMP/package.zip" | shasum -a 256 -c -
+          gh api "repos/drawmeanelephant/boris-blood/actions/artifacts/${ARTIFACT_ID}/zip" > "$RUNNER_TEMP/package.zip"
+          printf '%s  %s\n' "$ARTIFACT_SHA" "$RUNNER_TEMP/package.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/package.zip" -d "$RUNNER_TEMP/package"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" 'https://ziglang.org/download/0.17.1/${{ matrix.zig_asset }}'
-          echo '${{ matrix.zig_sha }}  '"$RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/0.17.1/${ZIG_ASSET}"
+          printf '%s  %s\n' "$ZIG_SHA" "$RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
           tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/${{ matrix.zig_asset }}" | sed 's/\.tar\.xz$//' >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/${ZIG_ASSET}" | sed 's/\.tar\.xz$//' >> "$GITHUB_PATH"
       - name: Build pinned surrogate and rehearse locally
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          LINUX_ARCHIVE_SHA256: ${{ inputs.linux_archive_sha256 }}
+          MACOS_ARCHIVE_SHA256: ${{ inputs.macos_archive_sha256 }}
+          EXPECTED_TAG: ${{ inputs.expected_tag }}
+          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C oracle-src rev-parse HEAD)" = b19bccc3b3acb8be20692d6c7c32750affc982be
           (cd oracle-src && zig build -Dvcs-revision=)
-          python3 scripts/rollback_rehearsal.py --archive "$RUNNER_TEMP"/package/*.tar.gz --platform '${{ matrix.platform }}' --oracle-root "$GITHUB_WORKSPACE/oracle-src" --evidence "$RUNNER_TEMP/evidence" 2>&1 | tee "$RUNNER_TEMP/evidence/run.log"
+          rehearsal_args=(
+            --archive "$RUNNER_TEMP"/package/*.tar.gz
+            --platform "$PLATFORM"
+            --oracle-root "$GITHUB_WORKSPACE/oracle-src"
+            --evidence "$RUNNER_TEMP/evidence"
+          )
+          if [ "$PLATFORM" = "linux" ]; then
+            ARCHIVE_SHA="$LINUX_ARCHIVE_SHA256"
+          else
+            ARCHIVE_SHA="$MACOS_ARCHIVE_SHA256"
+          fi
+          if [ -n "$EXPECTED_SOURCE_SHA" ] || [ -n "$ARCHIVE_SHA" ]; then
+            rehearsal_args+=(--expected-source-sha "$EXPECTED_SOURCE_SHA" --expected-archive-sha256 "$ARCHIVE_SHA")
+          fi
+          if [ -n "$EXPECTED_TAG" ]; then
+            rehearsal_args+=(--expected-tag "$EXPECTED_TAG")
+          fi
+          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+            rehearsal_args+=(--qualification-verdict "$QUALIFICATION_VERDICT_PATH")
+          fi
+          python3 -B scripts/rollback_rehearsal.py "${rehearsal_args[@]}" 2>&1 | tee "$RUNNER_TEMP/evidence/run.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
