@@ -1,4 +1,4 @@
-"""Report release qualification status; rehearsal archives cannot qualify."""
+"""Report release qualification status; rehearsal archives cannot qualify without --qualify."""
 import argparse
 import hashlib
 import json
@@ -7,16 +7,37 @@ import re
 from pathlib import Path
 import sys
 
-from benchmark_budget import evaluate_attempts
+from benchmark_budget import LIMIT, MAX_NOISE, evaluate_attempts
 from benchmark_build import verify
 import benchmark_proc_diag
-from benchmark_release import RUNTIME_SETTINGS, build_command, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
+from benchmark_release import PROOF_FILES, RUNTIME_SETTINGS, build_command, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 TRUSTED_FIXTURE_PINS = {
     'pinned': '90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194',
     'generated': 'c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32',
 }
 PINNED_ORACLE = 'b19bccc3b3acb8be20692d6c7c32750affc982be'
+REQUIRED_PLATFORMS = ('linux-x86_64', 'macos-arm64')
+QUALIFICATION_ATTESTATION_FORMAT = 'boris-benchmark-qualification-attestation'
+QUALIFICATION_VERDICT_FORMAT = 'boris-benchmark-qualification-verdict'
+QUALIFICATION_SCHEMA_VERSION = 1
+APPROVED_RSS_PROTOCOLS = frozenset((
+    'single-process-rss-with-proc-diagnostics',
+    'process-tree-rss',
+))
+
+
+def canonical_sha256(obj):
+    encoded = json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _is_hex(value, length):
+    return isinstance(value, str) and bool(re.fullmatch(rf'[0-9a-f]{{{length}}}', value))
+
+
+def _is_nonempty_str(value):
+    return isinstance(value, str) and bool(value.strip())
 
 
 def read_json(path):
@@ -269,8 +290,301 @@ def validate_suite(archives, candidate_sha, platform_name, require_proc_diagnost
         proc_diag_summary = {'status': 'observed-no-child', 'qualification': 'pending'}
     else:
         proc_diag_summary = {'status': 'missing', 'qualification': 'pending'}
+    provenance = {
+        'candidate_sha': first['candidate_sha'],
+        'oracle_revision': first['oracle_revision'],
+        'blood_binary_sha256': first['binaries']['blood']['sha256'],
+        'zig_binary_sha256': first['binaries']['zig']['sha256'],
+        'blood_toolchain': first['blood_toolchain'],
+        'zig_toolchain': first['zig_toolchain'],
+        'observed_host': first['observed_host'],
+        'observed_host_sha256': canonical_sha256(first['observed_host']),
+        'fixture_pins': dict(TRUSTED_FIXTURE_PINS),
+        'process_diagnostics_source_sha256': first.get('process_diagnostics_source_sha256'),
+    }
     return {'fixtures': fixtures, 'host_screen': screen_host(first['observed_host']),
-            'process_diagnostics': proc_diag_summary}
+            'process_diagnostics': proc_diag_summary, 'provenance': provenance}
+
+
+def validate_attestation(attestation, candidate_sha, platform_provenance):
+    """Fail-closed validation of operator qualification attestation against measured suites."""
+    if not isinstance(attestation, dict):
+        raise ValueError('attestation must be a JSON object')
+    if attestation.get('format') != QUALIFICATION_ATTESTATION_FORMAT:
+        raise ValueError('invalid attestation format')
+    if attestation.get('schema_version') != QUALIFICATION_SCHEMA_VERSION:
+        raise ValueError('unsupported attestation schema_version')
+    if not _is_hex(candidate_sha, 40) or attestation.get('candidate_sha') != candidate_sha:
+        raise ValueError('attestation candidate_sha mismatch')
+    if attestation.get('oracle_revision') != PINNED_ORACLE:
+        raise ValueError('attestation oracle_revision mismatch')
+    for field in ('approver', 'approved_at'):
+        if not _is_nonempty_str(attestation.get(field)):
+            raise ValueError(f'attestation missing {field}')
+    proof = attestation.get('proof_inventory')
+    if (not isinstance(proof, dict) or proof.get('complete') is not True
+            or proof.get('proof_path') != 'dist/_boris/proof'
+            or not isinstance(proof.get('files'), list)
+            or sorted(proof['files']) != sorted(PROOF_FILES)
+            or len(proof['files']) != len(PROOF_FILES)):
+        raise ValueError('attestation proof_inventory incomplete or invalid')
+    rss = attestation.get('rss_protocol')
+    if (not isinstance(rss, dict) or rss.get('approved') is not True
+            or rss.get('method') not in APPROVED_RSS_PROTOCOLS):
+        raise ValueError('attestation rss_protocol unapproved or invalid')
+    platforms = attestation.get('platforms')
+    if not isinstance(platforms, dict) or set(platforms) != set(REQUIRED_PLATFORMS):
+        raise ValueError('attestation must cover both linux-x86_64 and macos-arm64')
+    verified_flags = (
+        'host_identity_verified',
+        'dedicated_isolation_verified',
+        'local_ssd_verified',
+        'power_thermal_verified',
+        'clean_no_zig_verified',
+    )
+    for platform_name in REQUIRED_PLATFORMS:
+        entry = platforms.get(platform_name)
+        prov = platform_provenance.get(platform_name)
+        if not isinstance(entry, dict) or not isinstance(prov, dict):
+            raise ValueError(f'attestation missing platform entry for {platform_name}')
+        if not _is_nonempty_str(entry.get('host_id')):
+            raise ValueError(f'attestation {platform_name}: missing host_id')
+        for flag in verified_flags:
+            if entry.get(flag) is not True:
+                raise ValueError(f'attestation {platform_name}: {flag} is not true')
+        for digest_key in ('blood_binary_sha256', 'zig_binary_sha256', 'observed_host_sha256'):
+            expected = prov.get(digest_key)
+            if not _is_hex(entry.get(digest_key), 64) or entry[digest_key] != expected:
+                raise ValueError(f'attestation {platform_name}: {digest_key} mismatch')
+    return {
+        'approver': attestation['approver'],
+        'approved_at': attestation['approved_at'],
+        'rss_protocol': rss['method'],
+        'proof_inventory': {'proof_path': proof['proof_path'], 'files': sorted(proof['files'])},
+        'host_ids': {p: platforms[p]['host_id'] for p in REQUIRED_PLATFORMS},
+    }
+
+
+def _summarize_scenarios(fixtures):
+    summary = {}
+    for fixture_name in ('pinned', 'generated'):
+        summary[fixture_name] = {}
+        for scenario in ('cold', 'leaf', 'shared'):
+            row = fixtures[fixture_name][scenario]
+            final_set = row['sets'][-1] if row.get('sets') else None
+            metrics = final_set.get('metrics', {}) if isinstance(final_set, dict) else {}
+            wall = metrics.get('wall_seconds', {})
+            rss = metrics.get('peak_rss_bytes', {})
+            summary[fixture_name][scenario] = {
+                'verdict': row['verdict'],
+                'wall_median_ratio': wall.get('median'),
+                'wall_relative_mad': wall.get('relative_mad'),
+                'rss_median_ratio': rss.get('median'),
+                'rss_relative_mad': rss.get('relative_mad'),
+            }
+    return summary
+
+
+def build_qualification_verdict(result, attestation_sha256, attestation_summary, platform_provenance):
+    """Build a self-verifying qualification verdict artifact for release packaging."""
+    if result.get('qualification') != 'qualified' or result.get('verdict') != 'pass':
+        raise ValueError('cannot build qualification verdict from non-passing result')
+    platforms = {}
+    for platform_name in REQUIRED_PLATFORMS:
+        prov = platform_provenance[platform_name]
+        platforms[platform_name] = {
+            'verdict': 'pass',
+            'host_id': attestation_summary['host_ids'][platform_name],
+            'observed_host_sha256': prov['observed_host_sha256'],
+            'blood_binary_sha256': prov['blood_binary_sha256'],
+            'zig_binary_sha256': prov['zig_binary_sha256'],
+            'blood_toolchain': prov['blood_toolchain'],
+            'zig_toolchain': prov['zig_toolchain'],
+            'fixture_pins': dict(prov['fixture_pins']),
+            'process_diagnostics_source_sha256': prov['process_diagnostics_source_sha256'],
+            'scenarios': _summarize_scenarios(result['platforms'][platform_name]['fixtures']),
+        }
+    payload = {
+        'format': QUALIFICATION_VERDICT_FORMAT,
+        'schema_version': QUALIFICATION_SCHEMA_VERSION,
+        'qualification': 'qualified',
+        'verdict': 'pass',
+        'candidate_sha': result['candidate_sha'],
+        'oracle_revision': PINNED_ORACLE,
+        'limits': {
+            'wall_seconds_ratio': LIMIT,
+            'peak_rss_bytes_ratio': LIMIT,
+            'max_relative_mad': MAX_NOISE,
+        },
+        'attestation_sha256': attestation_sha256,
+        'approver': attestation_summary['approver'],
+        'approved_at': attestation_summary['approved_at'],
+        'rss_protocol': attestation_summary['rss_protocol'],
+        'proof_inventory': attestation_summary['proof_inventory'],
+        'platforms': platforms,
+    }
+    payload['payload_sha256'] = canonical_sha256(payload)
+    return payload
+
+
+def verify_qualification_verdict(verdict_data, expected_candidate_sha=None, expected_platform=None, expected_blood_binary_sha256=None):
+    """Fail-closed verification of an emitted qualification verdict artifact."""
+    if not isinstance(verdict_data, dict):
+        raise ValueError('qualification verdict must be a JSON object')
+    recorded_sha = verdict_data.get('payload_sha256')
+    if not _is_hex(recorded_sha, 64):
+        raise ValueError('qualification verdict missing valid payload_sha256')
+    body = {k: v for k, v in verdict_data.items() if k != 'payload_sha256'}
+    if canonical_sha256(body) != recorded_sha:
+        raise ValueError('qualification verdict payload_sha256 mismatch')
+    if verdict_data.get('format') != QUALIFICATION_VERDICT_FORMAT:
+        raise ValueError('invalid qualification verdict format')
+    if verdict_data.get('schema_version') != QUALIFICATION_SCHEMA_VERSION:
+        raise ValueError('unsupported qualification verdict schema_version')
+    if verdict_data.get('qualification') != 'qualified' or verdict_data.get('verdict') != 'pass':
+        raise ValueError('qualification verdict is not qualified/pass')
+    candidate_sha = verdict_data.get('candidate_sha')
+    if not _is_hex(candidate_sha, 40):
+        raise ValueError('qualification verdict invalid candidate_sha')
+    if expected_candidate_sha is not None and candidate_sha != expected_candidate_sha:
+        raise ValueError('qualification verdict candidate_sha mismatch')
+    if verdict_data.get('oracle_revision') != PINNED_ORACLE:
+        raise ValueError('qualification verdict oracle_revision mismatch')
+    if verdict_data.get('limits') != {
+        'wall_seconds_ratio': LIMIT,
+        'peak_rss_bytes_ratio': LIMIT,
+        'max_relative_mad': MAX_NOISE,
+    }:
+        raise ValueError('qualification verdict limits mismatch')
+    if not _is_hex(verdict_data.get('attestation_sha256'), 64):
+        raise ValueError('qualification verdict invalid attestation_sha256')
+    for field in ('approver', 'approved_at'):
+        if not _is_nonempty_str(verdict_data.get(field)):
+            raise ValueError(f'qualification verdict missing {field}')
+    if verdict_data.get('rss_protocol') not in APPROVED_RSS_PROTOCOLS:
+        raise ValueError('qualification verdict unapproved rss_protocol')
+    proof = verdict_data.get('proof_inventory')
+    if (not isinstance(proof, dict) or proof.get('proof_path') != 'dist/_boris/proof'
+            or sorted(proof.get('files', [])) != sorted(PROOF_FILES)):
+        raise ValueError('qualification verdict invalid proof_inventory')
+    platforms = verdict_data.get('platforms')
+    if not isinstance(platforms, dict) or set(platforms) != set(REQUIRED_PLATFORMS):
+        raise ValueError('qualification verdict must cover both required platforms')
+    for platform_name in REQUIRED_PLATFORMS:
+        entry = platforms[platform_name]
+        if not isinstance(entry, dict) or entry.get('verdict') != 'pass':
+            raise ValueError(f'qualification verdict {platform_name}: not pass')
+        if not _is_nonempty_str(entry.get('host_id')):
+            raise ValueError(f'qualification verdict {platform_name}: missing host_id')
+        for key in ('observed_host_sha256', 'blood_binary_sha256', 'zig_binary_sha256', 'process_diagnostics_source_sha256'):
+            if not _is_hex(entry.get(key), 64):
+                raise ValueError(f'qualification verdict {platform_name}: invalid {key}')
+        if entry.get('fixture_pins') != TRUSTED_FIXTURE_PINS:
+            raise ValueError(f'qualification verdict {platform_name}: fixture_pins mismatch')
+        scenarios = entry.get('scenarios')
+        if not isinstance(scenarios, dict) or set(scenarios) != set(TRUSTED_FIXTURE_PINS):
+            raise ValueError(f'qualification verdict {platform_name}: incomplete scenarios')
+        for fixture_name in TRUSTED_FIXTURE_PINS:
+            sc_map = scenarios.get(fixture_name)
+            if not isinstance(sc_map, dict) or set(sc_map) != {'cold', 'leaf', 'shared'}:
+                raise ValueError(f'qualification verdict {platform_name}/{fixture_name}: incomplete scenarios')
+            for sc_name, row in sc_map.items():
+                if not isinstance(row, dict) or row.get('verdict') != 'pass':
+                    raise ValueError(f'qualification verdict {platform_name}/{fixture_name}/{sc_name}: not pass')
+                for ratio_key in ('wall_median_ratio', 'rss_median_ratio'):
+                    val = row.get(ratio_key)
+                    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0 or val > LIMIT:
+                        raise ValueError(f'qualification verdict {platform_name}/{fixture_name}/{sc_name}: invalid {ratio_key}')
+                for mad_key in ('wall_relative_mad', 'rss_relative_mad'):
+                    val = row.get(mad_key)
+                    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val < 0 or val > MAX_NOISE:
+                        raise ValueError(f'qualification verdict {platform_name}/{fixture_name}/{sc_name}: invalid {mad_key}')
+    if expected_platform is not None:
+        if expected_platform not in platforms:
+            raise ValueError(f'qualification verdict missing platform: {expected_platform}')
+        if expected_blood_binary_sha256 is not None:
+            if platforms[expected_platform]['blood_binary_sha256'] != expected_blood_binary_sha256:
+                raise ValueError(f'qualification verdict {expected_platform} blood_binary_sha256 mismatch')
+    return verdict_data
+
+
+def qualify_suites(archives, candidate_sha, attestation_path):
+    """Evaluate dual-platform suites with attestation for release qualification."""
+    result = {'candidate_sha': candidate_sha, 'qualification': 'rejected', 'platforms': {}}
+    if not _is_hex(candidate_sha, 40):
+        result['verdict'] = 'fail'
+        result['reason'] = 'qualification requires a full 40-hex candidate_sha'
+        return result, None
+    platform_provenance = {}
+    platform_states = []
+    for platform_name in REQUIRED_PLATFORMS:
+        supplied = archives.get(platform_name)
+        if supplied is None or supplied == {} or (isinstance(supplied, dict) and set(supplied) == {'pinned', 'generated'} and all(value is None for value in supplied.values())):
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': 'missing required platform suite'}
+            platform_states.append('fail')
+            continue
+        try:
+            suite = validate_suite(
+                supplied, candidate_sha, platform_name, require_proc_diagnostics=True,
+            )
+            fixtures = suite['fixtures']
+            states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
+            if suite['host_screen']['status'] == 'ineligible':
+                states.append('fail')
+            prov = suite.get('provenance')
+            if not isinstance(prov, dict):
+                raise ValueError('missing suite provenance')
+            platform_provenance[platform_name] = prov
+            if 'fail' in states:
+                p_verdict, p_reason = 'fail', 'resource budget or host screen failed'
+            elif 'inconclusive' in states:
+                p_verdict, p_reason = 'inconclusive', 'noisy scenario cannot qualify'
+            else:
+                p_verdict, p_reason = 'pass', 'suite checks passed'
+            platform_states.append(p_verdict)
+            platform_entry = {
+                'verdict': p_verdict,
+                'fixtures': fixtures,
+                'host_screen': suite['host_screen'],
+                'process_diagnostics': suite['process_diagnostics'],
+                'reason': p_reason,
+            }
+            result['platforms'][platform_name] = platform_entry
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
+            result['platforms'][platform_name] = {'verdict': 'fail', 'reason': f'invalid or incomplete fixture suite: {exc}'}
+            platform_states.append('fail')
+    if 'fail' in platform_states:
+        result['verdict'] = 'fail'
+        result['reason'] = 'one or more required platform suites failed'
+        return result, None
+    if 'inconclusive' in platform_states:
+        result['verdict'] = 'inconclusive'
+        result['reason'] = 'one or more required platform suites are inconclusive'
+        return result, None
+    if attestation_path is None:
+        result['verdict'] = 'fail'
+        result['reason'] = 'qualification requires --attestation'
+        return result, None
+    att_path = Path(attestation_path)
+    try:
+        if att_path.is_symlink() or not att_path.is_file():
+            raise ValueError('attestation must be a regular file')
+        attestation_sha256 = digest(att_path)
+        attestation_data = read_json(att_path)
+        attestation_summary = validate_attestation(attestation_data, candidate_sha, platform_provenance)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        result['verdict'] = 'fail'
+        result['reason'] = f'invalid qualification attestation: {exc}'
+        return result, None
+    result['qualification'] = 'qualified'
+    result['verdict'] = 'pass'
+    result['attestation_sha256'] = attestation_sha256
+    for platform_name in REQUIRED_PLATFORMS:
+        result['platforms'][platform_name]['reason'] = 'qualified'
+    verdict_artifact = build_qualification_verdict(
+        result, attestation_sha256, attestation_summary, platform_provenance,
+    )
+    return result, verdict_artifact
 
 
 def aggregate(states):
@@ -337,11 +651,40 @@ def main():
     parser.add_argument('--macos', type=Path)
     parser.add_argument('--require-proc-diagnostics', action='store_true',
                         help='require validated untimed process-event diagnostics in archives')
+    parser.add_argument('--qualify', action='store_true',
+                        help='run fail-closed dual-platform qualification gate (requires --attestation)')
+    parser.add_argument('--attestation', type=Path,
+                        help='operator qualification attestation JSON (valid only with --qualify)')
+    parser.add_argument('--emit-verdict', type=Path,
+                        help='write verifiable qualification verdict JSON on pass (valid only with --qualify)')
     for platform_name in ('linux', 'macos'):
         for fixture in ('pinned', 'generated'):
             parser.add_argument('--' + platform_name + '-' + fixture, type=Path)
     args = parser.parse_args()
     suite_args = (args.linux_pinned, args.linux_generated, args.macos_pinned, args.macos_generated)
+    if not args.qualify and (args.attestation or args.emit_verdict):
+        parser.error('--attestation and --emit-verdict require --qualify')
+    if args.qualify:
+        if args.linux or args.macos:
+            parser.error('--qualify requires suite mode and cannot be combined with --linux/--macos')
+        if not args.attestation:
+            parser.error('--qualify requires --attestation')
+        if args.emit_verdict and (args.emit_verdict.exists() or args.emit_verdict.is_symlink()):
+            parser.error('--emit-verdict target must not already exist')
+        result, verdict_artifact = qualify_suites(
+            {'linux-x86_64': {'pinned': args.linux_pinned, 'generated': args.linux_generated},
+             'macos-arm64': {'pinned': args.macos_pinned, 'generated': args.macos_generated}},
+            args.candidate_sha,
+            args.attestation,
+        )
+        if result.get('qualification') == 'qualified' and result.get('verdict') == 'pass' and verdict_artifact is not None:
+            if args.emit_verdict:
+                args.emit_verdict.parent.mkdir(parents=True, exist_ok=True)
+                args.emit_verdict.write_text(json.dumps(verdict_artifact, indent=2, sort_keys=True) + '\n')
+            print(json.dumps(result, indent=2))
+            return 0
+        print(json.dumps(result, indent=2))
+        return 1
     if any(suite_args):
         if args.linux or args.macos:
             parser.error('single-archive and suite modes cannot be combined')
@@ -352,7 +695,7 @@ def main():
         result = verdict({'linux-x86_64': args.linux, 'macos-arm64': args.macos}, args.candidate_sha,
                          require_proc_diagnostics=args.require_proc_diagnostics)
     print(json.dumps(result, indent=2))
-    return 1  # No qualification-capable collection is implemented yet.
+    return 1  # Rehearsal mode never qualifies.
 
 
 if __name__ == '__main__':

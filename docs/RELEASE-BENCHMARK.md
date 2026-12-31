@@ -628,3 +628,75 @@ can qualify:
 5. **Immutable provenance and qualification-capable release gate**: Attesting
    build inputs, host identity, and execution history, and carrying the measured
    candidate SHA into release packaging.
+
+## Proof inventory audit (#175)
+
+Source inspection of both the Blood compiler (`packages/cli/compiler_cli.blood`
+and `packages/cli/proof.blood`) and the pinned Zig oracle
+(`b19bccc3b3acb8be20692d6c7c32750affc982be`, `src/artifact_inventory.zig`)
+confirms that `boris build --quiet --input content --html-dir dist` (with or
+without `--incremental`) emits exactly six publication proof files, all inside
+`dist/_boris/proof/`:
+
+- `artifacts.json`
+- `checks.json`
+- `claims.json`
+- `touches.json`
+- `proof-pack.json`
+- `index.html`
+
+No proof artifacts are written outside `dist/`. Incremental builds also stage
+internal cache state under `dist/.boris-cache/`, which is already covered by
+the full `dist/` byte-for-byte tree comparison, and `benchmark_release.py`
+verifies via `post-input-manifest.json` after every stage (`prime`, `measured`,
+`clean`) that no files outside `dist` and `.boris` are created or modified.
+Operator sign-off on this inventory is recorded in the qualification
+attestation (`proof_inventory.complete: true`).
+
+## Qualification-mode release gate (#176)
+
+By default, `scripts/benchmark_gate.py` remains strictly fail-closed in
+rehearsal mode (`qualification: "pending"`, exit code `1`).
+
+Once dual-platform suites (`linux-x86_64` and `macos-arm64`), both approved
+fixtures (`pinned` and `generated`), validated untimed process-event
+diagnostics (`--collect-proc-diagnostics`), and an operator-approved
+attestation JSON (`format: "boris-benchmark-qualification-attestation"`,
+`schema_version: 1`) are available, run the qualification gate:
+
+```sh
+python3 -B scripts/benchmark_gate.py \
+  --candidate-sha FULL_40_HEX_SHA \
+  --linux-pinned LINUX_PINNED --linux-generated LINUX_GENERATED \
+  --macos-pinned MACOS_PINNED --macos-generated MACOS_GENERATED \
+  --qualify --attestation ATTESTATION.json --emit-verdict VERDICT.json
+```
+
+`--qualify` fails closed (exit code `1`, `qualification: "rejected"`, and no
+verdict file written) unless all of the following hold:
+
+- Both `linux-x86_64` and `macos-arm64` suites are supplied and valid, with
+  both approved fixtures (`pinned`, `generated`) and all three scenarios
+  (`cold`, `leaf`, `shared`) passing `<= 2.00x` wall time and RSS with
+  `relMAD <= 0.15` and zero `ineligible` host-screen reasons.
+- Process-event diagnostics (`process_diagnostics: true`) are validated on
+  every archive (`require_proc_diagnostics=True`).
+- The attestation JSON binds to the exact `candidate_sha`, `PINNED_ORACLE`,
+  and each platform's `observed_host_sha256`, `blood_binary_sha256`, and
+  `zig_binary_sha256`, with explicit `true` verifications for host identity,
+  dedicated isolation, local SSD, power/thermal stability, clean no-Zig
+  runtime, complete proof inventory, and approved RSS protocol.
+
+On pass (exit code `0`), `--emit-verdict` writes a self-verifying
+`boris-benchmark-qualification-verdict` JSON artifact carrying `candidate_sha`,
+`oracle_revision`, per-platform binary digests, scenario ratios, and a
+canonical `payload_sha256`. Release packaging can bind and verify this artifact
+via `scripts/package_rehearsal.py --qualification-verdict VERDICT.json` and
+`scripts/verify_package.py ... --qualification-verdict VERDICT.json`.
+
+Regression coverage in `tests/benchmark/test_qualification_gate.py` verifies
+that default rehearsal mode stays fail-closed, valid dual-platform suites with
+attestation pass and emit a verifiable verdict, deliberately over-budget
+candidates (`> 2.00x` wall time or RSS) fail with exit code `1` and emit no
+verdict, and missing platforms, noisy sets, ineligible hosts, or mismatched
+attestations/verdicts are rejected.
