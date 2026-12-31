@@ -1,6 +1,22 @@
 name: Packaging rehearsal
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional reviewed Git tag pointing to HEAD (requires qualification_verdict_path)
+        required: false
+        default: ''
+        type: string
+      qualification_verdict_path:
+        description: Optional repo-relative path to verifiable qualification verdict JSON from benchmark_gate.py --qualify
+        required: false
+        default: ''
+        type: string
+      require_binary_digest_match:
+        description: Require built boris binary SHA-256 to match qualification verdict
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -13,6 +29,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-tags: true
       - name: Install pinned Blood
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -26,10 +43,25 @@ jobs:
       - name: Build rehearsal package
         id: package
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          REQUIRE_BINARY_DIGEST_MATCH: ${{ inputs.require_binary_digest_match }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/package"
-          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
+          args=("$RUNNER_TEMP/package")
+          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+            args+=(--qualification-verdict "$QUALIFICATION_VERDICT_PATH")
+            cp "$QUALIFICATION_VERDICT_PATH" "$RUNNER_TEMP/package/qualification-verdict.json"
+          fi
+          if [ "$REQUIRE_BINARY_DIGEST_MATCH" = "true" ]; then
+            args+=(--require-binary-digest-match)
+          fi
+          if [ -n "$RELEASE_TAG" ]; then
+            args+=(--release-tag "$RELEASE_TAG")
+          fi
+          python3 -B scripts/package_rehearsal.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
           git diff --exit-code -- package.lock
           echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
           cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
@@ -51,9 +83,18 @@ jobs:
         shell: bash
         env:
           BUILDER_DIGEST: ${{ needs.build_linux.outputs.digest }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
         run: |
           set -o pipefail
-          python3 "$RUNNER_TEMP/package/verify_package.py" "$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json" 2>&1 | tee "$RUNNER_TEMP/verification.log"
+          verify_args=("$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json")
+          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+            verify_args+=(--qualification-verdict "$RUNNER_TEMP/package/qualification-verdict.json")
+          fi
+          if [ -n "$RELEASE_TAG" ]; then
+            verify_args+=(--expected-tag "$RELEASE_TAG")
+          fi
+          python3 -B "$RUNNER_TEMP/package/verify_package.py" "${verify_args[@]}" 2>&1 | tee "$RUNNER_TEMP/verification.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -69,6 +110,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-tags: true
       - name: Install pinned Blood
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -82,10 +124,25 @@ jobs:
       - name: Build rehearsal package
         id: package
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          REQUIRE_BINARY_DIGEST_MATCH: ${{ inputs.require_binary_digest_match }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/package"
-          python3 scripts/package_rehearsal.py "$RUNNER_TEMP/package" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
+          args=("$RUNNER_TEMP/package")
+          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+            args+=(--qualification-verdict "$QUALIFICATION_VERDICT_PATH")
+            cp "$QUALIFICATION_VERDICT_PATH" "$RUNNER_TEMP/package/qualification-verdict.json"
+          fi
+          if [ "$REQUIRE_BINARY_DIGEST_MATCH" = "true" ]; then
+            args+=(--require-binary-digest-match)
+          fi
+          if [ -n "$RELEASE_TAG" ]; then
+            args+=(--release-tag "$RELEASE_TAG")
+          fi
+          python3 -B scripts/package_rehearsal.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
           git diff --exit-code -- package.lock
           echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
           cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
@@ -107,9 +164,18 @@ jobs:
         shell: bash
         env:
           BUILDER_DIGEST: ${{ needs.build_macos.outputs.digest }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
         run: |
           set -o pipefail
-          python3 "$RUNNER_TEMP/package/verify_package.py" "$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json" 2>&1 | tee "$RUNNER_TEMP/verification.log"
+          verify_args=("$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json")
+          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+            verify_args+=(--qualification-verdict "$RUNNER_TEMP/package/qualification-verdict.json")
+          fi
+          if [ -n "$RELEASE_TAG" ]; then
+            verify_args+=(--expected-tag "$RELEASE_TAG")
+          fi
+          python3 -B "$RUNNER_TEMP/package/verify_package.py" "${verify_args[@]}" 2>&1 | tee "$RUNNER_TEMP/verification.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
