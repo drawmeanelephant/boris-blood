@@ -1,0 +1,505 @@
+namespace boris
+
+/// Publication profile v1 replacement/recovery state machine
+/// (PUBLICATION-CONTRACT.md "Replacement and recovery").
+pub const BM_PUBLICATION_PROFILE: str = "publication-v1"
+
+const BM_STAGE_SUFFIX: str = ".bloodmark-stage"
+const BM_BACKUP_SUFFIX: str = ".bloodmark-backup"
+const BM_LOCK_SUFFIX: str = ".bloodmark-lock"
+
+pub enum BmOutcomeKind {
+    Success
+    ContentFailure
+    HostError
+    RecoveryError
+    LockContention
+}
+
+pub struct BmOutcome {
+    pub kind: BmOutcomeKind
+    pub operation: str
+    pub stderr: str
+}
+
+pub struct BmTraceEvent {
+    pub event: str
+    pub operation: Option<str>
+    pub sequence: u64
+}
+
+pub struct BmPubSession {
+    pub publication: str
+    pub stage: str
+    pub backup: str
+    pub lock_path: str
+    pub trace_file: str
+    pub mode: str
+    pub fault_point: str
+    pub trace: Vec<BmTraceEvent>
+    pub sequence: u64
+    pub locked: bool
+}
+
+enum BmProbe {
+    Absent
+    File
+    Dir
+    Symlink
+    Other
+}
+
+fn bm_pub_bytes_str(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => { assert false; "" }
+    }
+}
+
+fn bm_pub_quote(mut b: std.bytes.Bytes, s: str) {
+    let hex: str = "0123456789abcdef"
+    let bytes: [u8] = s
+    b.push_byte(34)
+    for byte in bytes {
+        if byte == 34 { b.push_str("\\\"") }
+        else if byte == 92 { b.push_str("\\\\") }
+        else if byte < 32 {
+            let hi: u64 = (byte / 16).to_u64()
+            let lo: u64 = (byte % 16).to_u64()
+            b.push_str("\\u00")
+            b.push_str(hex[hi..hi + 1])
+            b.push_str(hex[lo..lo + 1])
+        } else { b.push_byte(byte) }
+    }
+    b.push_byte(34)
+}
+
+pub fn bm_host_record(kind: str, operation: str) -> str {
+    let message: str = if kind == "lock-contention" {
+        "publication is already locked"
+    } else if kind == "host-error" {
+        "host operation failed: ${operation}"
+    } else {
+        "recovery operation failed: ${operation}"
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"kind\":")
+    bm_pub_quote(mut b, kind)
+    b.push_str(",\"operation\":")
+    bm_pub_quote(mut b, operation)
+    b.push_str(",\"message\":")
+    bm_pub_quote(mut b, message)
+    b.push_byte(125)
+    b.push_byte(10)
+    bm_pub_bytes_str(mut b)
+}
+
+pub fn bm_trace_json(events: Vec<BmTraceEvent>) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(91)
+    for i in 0..events.len() {
+        if i > 0 { b.push_byte(44) }
+        let event = events[i]
+        b.push_str("{\"event\":")
+        bm_pub_quote(mut b, event.event)
+        b.push_str(",\"operation\":")
+        match event.operation {
+            .Some(operation) => bm_pub_quote(mut b, operation),
+            .None => b.push_str("null"),
+        }
+        b.push_str(",\"sequence\":")
+        b.push_u64(event.sequence)
+        b.push_byte(125)
+    }
+    b.push_str("]\n")
+    bm_pub_bytes_str(mut b)
+}
+
+pub fn bm_outcome_success() -> BmOutcome {
+    BmOutcome { kind: .Success, operation: "", stderr: "" }
+}
+
+pub fn bm_outcome_content(stderr: str) -> BmOutcome {
+    BmOutcome { kind: .ContentFailure, operation: "", stderr: stderr.clone() }
+}
+
+pub fn bm_outcome_host(operation: str) -> BmOutcome {
+    BmOutcome { kind: .HostError, operation: operation.clone(), stderr: bm_host_record("host-error", operation) }
+}
+
+pub fn bm_outcome_recovery(operation: str) -> BmOutcome {
+    BmOutcome { kind: .RecoveryError, operation: operation.clone(), stderr: bm_host_record("recovery-error", operation) }
+}
+
+pub fn bm_outcome_lock() -> BmOutcome {
+    BmOutcome { kind: .LockContention, operation: "lock-acquire", stderr: bm_host_record("lock-contention", "lock-acquire") }
+}
+
+pub fn bm_outcome_exit(outcome: BmOutcome) -> u8 {
+    if outcome.kind is .Success { return 0 }
+    if outcome.kind is .ContentFailure { return 1 }
+    2
+}
+
+fn bm_last_slash(path: str) -> Option<u64> {
+    let bytes: [u8] = path
+    let i: u64 = bytes.len()
+    while i > 0 {
+        i -= 1
+        if bytes[i] == 47 { return .Some(i) }
+    }
+    .None
+}
+
+fn bm_strip_trailing_slashes(path: str) -> str {
+    let bytes: [u8] = path
+    let n: u64 = bytes.len()
+    while n > 1 && bytes[n - 1] == 47 { n -= 1 }
+    path[0..n].clone()
+}
+
+pub fn bm_publication_name(publication: str) -> str {
+    let trimmed: str = bm_strip_trailing_slashes(publication)
+    match bm_last_slash(trimmed) {
+        .Some(at) => trimmed[at + 1..trimmed.len()].clone(),
+        .None => trimmed.clone(),
+    }
+}
+
+pub fn bm_publication_parent(publication: str) -> str {
+    let trimmed: str = bm_strip_trailing_slashes(publication)
+    match bm_last_slash(trimmed) {
+        .Some(at) => {
+            if at == 0 { "/" } else { trimmed[0..at].clone() }
+        }
+        .None => ".",
+    }
+}
+
+pub fn bm_sibling_path(publication: str, suffix: str) -> str {
+    let name: str = bm_publication_name(publication)
+    let parent: str = bm_publication_parent(publication)
+    std.path.join(parent, ".${name}${suffix}")
+}
+
+pub fn bm_pub_session(publication: str, trace_file: str, mode: str, fault_point: str) -> BmPubSession {
+    BmPubSession {
+        publication: publication.clone(),
+        stage: bm_sibling_path(publication, BM_STAGE_SUFFIX),
+        backup: bm_sibling_path(publication, BM_BACKUP_SUFFIX),
+        lock_path: bm_sibling_path(publication, BM_LOCK_SUFFIX),
+        trace_file: trace_file.clone(),
+        mode: mode.clone(),
+        fault_point: fault_point.clone(),
+        trace: [],
+        sequence: 0,
+        locked: false,
+    }
+}
+
+pub fn BmPubSession.event(mut s: BmPubSession, event: str, operation: Option<str>) {
+    s.trace.push(BmTraceEvent { event: event.clone(), operation: operation.clone(), sequence: s.sequence })
+    s.sequence += 1
+}
+
+pub fn BmPubSession.attempt(mut s: BmPubSession, operation: str) {
+    s.event("operation-attempt", .Some(operation.clone()))
+}
+
+pub fn BmPubSession.complete(mut s: BmPubSession, operation: str) {
+    s.event("operation-complete", .Some(operation.clone()))
+}
+
+pub fn bm_fault_hits(fault: str, operation: str) -> bool {
+    if fault.is_empty() || fault == "none" { return false }
+    if fault == operation { return true }
+    if operation == "stage-cleanup" { return fault == "stage-write-cleanup" }
+    if operation == "install-rename" { return fault == "rollback-rename" || fault == "install-rollback-failure" }
+    if operation == "rollback-rename" { return fault == "rollback-rename" || fault == "install-rollback-failure" }
+    if operation == "backup-cleanup" { return fault == "post-commit-backup-cleanup" }
+    false
+}
+
+fn bm_probe(path: str) -> BmProbe needs { std.sys.Fs } {
+    let found: Option<std.sys.FileKind> = try {
+        .Some(std.sys.Fs.lstat(path)?.kind)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    match found {
+        .None => .Absent,
+        .Some(kind) => {
+            if kind is .Dir { return .Dir }
+            if kind is .File { return .File }
+            if kind is .Symlink { return .Symlink }
+            .Other
+        }
+    }
+}
+
+fn bm_make_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn bm_write_text_file(dest: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.write_text(dest, text)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn bm_write_bytes_file(dest: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    try {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dest), .Truncate, 384u32)?
+        try {
+            std.sys.Fs.write_all(file, bytes)?
+        } catch {
+            err => {
+                std.sys.Fs.close_quiet(move file)
+                fail err
+            }
+        }
+        std.sys.Fs.close(move file)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn bm_rename(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.rename(from, to)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn bm_tree_inspect(path: str) -> bool needs { std.sys.Fs } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    for entry in entries.view_of() {
+        let child: str = std.path.join(path, entry.name)
+        match bm_probe(child) {
+            .Dir => {
+                if !bm_tree_inspect(child) { return false }
+            }
+            .File => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn bm_tree_remove(path: str) -> bool needs { std.sys.Fs } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    let names: Vec<str> = []
+    for entry in entries.view_of() { names.push(entry.name.clone()) }
+    names.sort_by(|a: str, b: str| -> Ordering { boris.core.cmp_str(a, b) })
+    for name in names.view_of() {
+        let child: str = std.path.join(path, name)
+        match bm_probe(child) {
+            .Dir => {
+                if !bm_tree_remove(child) { return false }
+            }
+            .File => {
+                try { std.sys.Fs.remove(child)? } catch { std.sys.IoError { .. } => return false }
+            }
+            _ => return false,
+        }
+    }
+    try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Remove a stage or backup tree only after a complete lstat-only inspection.
+/// A symlink or non-regular entry fails without mutating the tree.
+fn bm_remove_tree_nofollow(path: str) -> bool needs { std.sys.Fs } {
+    match bm_probe(path) {
+        .Absent => return true,
+        .Dir => {}
+        _ => return false,
+    }
+    if !bm_tree_inspect(path) { return false }
+    bm_tree_remove(path)
+}
+
+fn BmPubSession.acquire_lock(mut s: BmPubSession) -> bool needs { std.sys.Fs } {
+    let fd = try {
+        std.sys.Fs.open(s.lock_path, .CreateNew)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    std.sys.Fs.close_quiet(move fd)
+    s.locked = true
+    true
+}
+
+fn BmPubSession.paths_valid(s: BmPubSession) -> bool needs { std.sys.Fs } {
+    if bm_publication_name(s.publication).is_empty() { return false }
+    if s.fault_point == "path-preflight" { return false }
+    let paths: Vec<str> = [s.publication.clone(), s.stage.clone(), s.backup.clone()]
+    for path in paths.view_of() {
+        match bm_probe(path) {
+            .Absent => {}
+            .Dir => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn BmPubSession.cleanup_operation(mut s: BmPubSession, operation: str, path: str) -> bool needs { std.sys.Fs } {
+    s.attempt(operation)
+    if bm_fault_hits(s.fault_point, operation) { return false }
+    if !bm_remove_tree_nofollow(path) { return false }
+    s.complete(operation)
+    true
+}
+
+fn BmPubSession.recover(mut s: BmPubSession) -> BmOutcome needs { std.sys.Fs } {
+    let has_o: bool = bm_probe(s.publication) is .Dir
+    let has_s: bool = bm_probe(s.stage) is .Dir
+    let has_b: bool = bm_probe(s.backup) is .Dir
+    if !has_b {
+        if has_s {
+            if !s.cleanup_operation("stage-cleanup", s.stage.clone()) { return bm_outcome_recovery("stage-cleanup") }
+        }
+        return bm_outcome_success()
+    }
+    if !has_o {
+        s.attempt("restore-backup")
+        if bm_fault_hits(s.fault_point, "restore-backup") || !bm_rename(s.backup.clone(), s.publication.clone()) {
+            return bm_outcome_recovery("restore-backup")
+        }
+        s.complete("restore-backup")
+        if has_s {
+            if !s.cleanup_operation("stage-cleanup", s.stage.clone()) { return bm_outcome_recovery("stage-cleanup") }
+        }
+        return bm_outcome_success()
+    }
+    if !has_s {
+        if !s.cleanup_operation("backup-cleanup", s.backup.clone()) { return bm_outcome_recovery("backup-cleanup") }
+        return bm_outcome_success()
+    }
+    s.attempt("unexpected-state")
+    bm_outcome_recovery("unexpected-state")
+}
+
+/// Acquire the canonical per-O lock, preflight paths, run startup recovery, and
+/// record `recovery-complete`. On failure the caller must not build.
+pub fn BmPubSession.begin(mut s: BmPubSession) -> BmOutcome needs { std.sys.Fs } {
+    s.attempt("lock-acquire")
+    if !s.acquire_lock() { return bm_outcome_lock() }
+    s.complete("lock-acquire")
+    s.attempt("path-preflight")
+    if !s.paths_valid() { return bm_outcome_recovery("path-preflight") }
+    s.complete("path-preflight")
+    let recovered: BmOutcome = s.recover()
+    if !(recovered.kind is .Success) { return recovered }
+    s.event("recovery-complete", .None)
+    bm_outcome_success()
+}
+
+pub fn BmPubSession.build_started(mut s: BmPubSession) {
+    s.event("build-started", .None)
+}
+
+/// Mandated pre-commit cleanup. An absent stage is a successful no-op. A
+/// cleanup failure supersedes the pending content or host outcome.
+pub fn BmPubSession.precommit_failure(mut s: BmPubSession, pending: BmOutcome) -> BmOutcome needs { std.sys.Fs } {
+    if !s.cleanup_operation("stage-cleanup", s.stage.clone()) {
+        return bm_outcome_host("stage-cleanup")
+    }
+    pending.clone()
+}
+
+/// Commit S to O atomically through the B backup path.
+pub fn BmPubSession.commit(mut s: BmPubSession) -> BmOutcome needs { std.sys.Fs } {
+    let has_o: bool = bm_probe(s.publication) is .Dir
+    if has_o {
+        s.attempt("backup-rename")
+        if bm_fault_hits(s.fault_point, "backup-rename") || !bm_rename(s.publication.clone(), s.backup.clone()) {
+            if !s.cleanup_operation("stage-cleanup", s.stage.clone()) {
+                return bm_outcome_host("stage-cleanup")
+            }
+            return bm_outcome_host("backup-rename")
+        }
+        s.complete("backup-rename")
+    }
+    let has_backup: bool = bm_probe(s.backup) is .Dir
+    s.attempt("install-rename")
+    if bm_fault_hits(s.fault_point, "install-rename") || !bm_rename(s.stage.clone(), s.publication.clone()) {
+        if has_backup {
+            s.attempt("rollback-rename")
+            if bm_fault_hits(s.fault_point, "rollback-rename") || !bm_rename(s.backup.clone(), s.publication.clone()) {
+                return bm_outcome_host("rollback-rename")
+            }
+            s.complete("rollback-rename")
+            if !s.cleanup_operation("stage-cleanup", s.stage.clone()) {
+                return bm_outcome_host("stage-cleanup")
+            }
+            return bm_outcome_host("install-rename")
+        }
+        if !s.cleanup_operation("stage-cleanup", s.stage.clone()) {
+            return bm_outcome_host("stage-cleanup")
+        }
+        return bm_outcome_host("install-rename")
+    }
+    s.complete("install-rename")
+    if has_o {
+        if !s.cleanup_operation("backup-cleanup", s.backup.clone()) {
+            return bm_outcome_host("backup-cleanup")
+        }
+    }
+    bm_outcome_success()
+}
+
+/// Write the canonical trace and release our lock. A contender's existing lock
+/// is never removed.
+pub fn BmPubSession.finalize(mut s: BmPubSession) needs { std.sys.Fs } {
+    if !s.trace_file.is_empty() {
+        let text: str = bm_trace_json(s.trace.clone())
+        let _: bool = bm_write_text_file(s.trace_file.clone(), text)
+    }
+    if s.locked {
+        let _: bool = try {
+            std.sys.Fs.remove(s.lock_path)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        s.locked = false
+    }
+}
+
+/// Deterministic review sentinels. `O1` is the clean-build expected output.
+pub fn bm_write_fixture_o1(stage: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(stage, "empty-new")) { return false }
+    if !bm_make_dir(std.path.join(stage, "nested")) { return false }
+    if !bm_write_bytes_file(std.path.join(stage, "nested/new.bin"), [254, 0, 255]) { return false }
+    if !bm_write_text_file(std.path.join(stage, "new.txt"), "new output\n") { return false }
+    true
+}
+
+/// Partial stage `s` for first-publication cleanup evidence.
+pub fn bm_write_fixture_partial_s(stage: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(stage, "nested")) { return false }
+    if !bm_write_bytes_file(std.path.join(stage, "nested/new.bin"), [254, 0]) { return false }
+    if !bm_write_text_file(std.path.join(stage, "new.txt"), "new out") { return false }
+    true
+}
+
+/// Old output `O0` reused by recovery and failure packs.
+fn bm_write_fixture_o0(target: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(target, "empty-old")) { return false }
+    if !bm_make_dir(std.path.join(target, "nested")) { return false }
+    if !bm_write_bytes_file(std.path.join(target, "nested/old.bin"), [0, 255, 10]) { return false }
+    if !bm_write_text_file(std.path.join(target, "old.txt"), "old output\n") { return false }
+    true
+}
+
+/// Complete uncommitted stage `S1`.
+fn bm_write_fixture_s1(target: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(target, "empty-stage")) { return false }
+    if !bm_write_text_file(std.path.join(target, "new.txt"), "new stage\n") { return false }
+    if !bm_write_bytes_file(std.path.join(target, "partial.bin"), [0, 255]) { return false }
+    true
+}

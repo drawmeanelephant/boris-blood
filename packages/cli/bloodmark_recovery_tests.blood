@@ -1,0 +1,717 @@
+namespace boris
+
+struct BmTestRun {
+    pub code: u8
+    pub stdout: Vec<u8>
+    pub stderr: Vec<u8>
+}
+
+fn bm_test_run_publish(args: Vec<str>) -> BmTestRun needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } {
+    let result: (u8, Vec<u8>, Vec<u8>) = provide { std.sys.Stdio.Capture } {
+        let code: u8 = run_compiler(args.clone())
+        let out: Vec<u8> = std.sys.Stdio.Capture.stdout_bytes()
+        let err: Vec<u8> = std.sys.Stdio.Capture.stderr_bytes()
+        (code, out, err)
+    }
+    BmTestRun { code: result.0, stdout: result.1, stderr: result.2 }
+}
+
+fn bm_test_publish_args(content: str, publication: str, trace: str, mode: str, fault: str, extra: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = [
+        "bloodmark", "publish", "--profile", "publication-v1",
+        "--content-root", content.clone(), "--publication-dir", publication.clone(),
+        "--recovery-mode", mode.clone(), "--fault-point", fault.clone(),
+        "--trace-file", trace.clone(),
+    ]
+    for item in extra.view_of() { args.push(item.clone()) }
+    args
+}
+
+fn bm_test_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn bm_test_tree_collect(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    for entry in std.sys.Fs.list(dir)?.view_of() {
+        let child: str = if rel.is_empty() { entry.name.clone() } else { "${rel}/${entry.name}" }
+        if entry.kind is .Dir {
+            out.push("${child}/")
+            bm_test_tree_collect(root, child, mut out)?
+        } else {
+            out.push(child)
+        }
+    }
+}
+
+fn bm_test_tree(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if bm_test_exists(root) { bm_test_tree_collect(root, "", mut out)? }
+    out.sort_by(|a: str, b: str| -> Ordering { boris.core.cmp_str(a, b) })
+    out
+}
+
+fn bm_test_assert_tree(root: str, expected: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let actual: Vec<str> = bm_test_tree(root)?
+    assert actual == expected
+}
+
+fn bm_test_assert_file(path: str, expected: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert std.sys.Fs.read(path)? == std.bytes.of_str(expected)
+}
+
+fn bm_test_seed_o0(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_o0(target) }
+fn bm_test_seed_s1(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_s1(target) }
+fn bm_test_seed_o1(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_o1(target) }
+fn bm_test_seed_s(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_partial_s(target) }
+
+fn bm_test_content_dir(content: str, invalid: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(content, "pages"))?
+    let text = if invalid {
+        "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Other\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n"
+    } else {
+        "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Hello\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n"
+    }
+    std.sys.write_text(std.path.join(content, "pages/hello.bmark"), text)?
+}
+
+fn bm_test_expected_recover_events(actions: Vec<str>) -> Vec<BmTraceEvent> {
+    let events: Vec<BmTraceEvent> = []
+    let seq: u64 = 0
+    events.push(BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: seq })
+    seq += 1
+    events.push(BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: seq })
+    seq += 1
+    events.push(BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: seq })
+    seq += 1
+    events.push(BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: seq })
+    seq += 1
+    for action in actions.view_of() {
+        events.push(BmTraceEvent { event: "operation-attempt", operation: .Some(action.clone()), sequence: seq })
+        seq += 1
+        events.push(BmTraceEvent { event: "operation-complete", operation: .Some(action.clone()), sequence: seq })
+        seq += 1
+    }
+    events.push(BmTraceEvent { event: "recovery-complete", operation: .None, sequence: seq })
+    events
+}
+
+fn bm_test_assert_trace(trace: str, expected: Vec<BmTraceEvent>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    bm_test_assert_file(trace, bm_trace_json(expected))?
+}
+
+test "publication sibling paths, host records and trace bytes are canonical" {
+    assert bm_sibling_path("/tmp/run/site", ".bloodmark-stage") == "/tmp/run/.site.bloodmark-stage"
+    assert bm_sibling_path("/tmp/run/site", ".bloodmark-backup") == "/tmp/run/.site.bloodmark-backup"
+    assert bm_sibling_path("site", ".bloodmark-lock") == "./.site.bloodmark-lock"
+    assert bm_host_record("host-error", "stage-write") == "{\"kind\":\"host-error\",\"operation\":\"stage-write\",\"message\":\"host operation failed: stage-write\"}\n"
+    assert bm_host_record("recovery-error", "unexpected-state") == "{\"kind\":\"recovery-error\",\"operation\":\"unexpected-state\",\"message\":\"recovery operation failed: unexpected-state\"}\n"
+    assert bm_host_record("lock-contention", "lock-acquire") == "{\"kind\":\"lock-contention\",\"operation\":\"lock-acquire\",\"message\":\"publication is already locked\"}\n"
+    let events: Vec<BmTraceEvent> = [
+        BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+        BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 1 },
+    ]
+    assert bm_trace_json(events) == "[{\"event\":\"operation-attempt\",\"operation\":\"lock-acquire\",\"sequence\":0},{\"event\":\"recovery-complete\",\"operation\":null,\"sequence\":1}]\n"
+}
+
+test "startup recovery: all eight presence states" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-recovery-states")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        // 00 none
+        let pub0: str = std.path.join(root, "s00/site")
+        let content0: str = std.path.join(root, "s00/content")
+        let trace0: str = std.path.join(root, "s00/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s00"))?
+        std.sys.Fs.make_dir_all(content0)?
+        let run0: BmTestRun = bm_test_run_publish(bm_test_publish_args(content0.clone(), pub0.clone(), trace0.clone(), "recover", "none", []))
+        assert run0.code == 0 && run0.stdout.len() == 0 && run0.stderr.len() == 0
+        bm_test_assert_tree(pub0.clone(), [])?
+        bm_test_assert_trace(trace0.clone(), bm_test_expected_recover_events([]))?
+
+        // 01 stage only
+        let pub1: str = std.path.join(root, "s01/site")
+        let content1: str = std.path.join(root, "s01/content")
+        let trace1: str = std.path.join(root, "s01/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s01"))?
+        std.sys.Fs.make_dir_all(content1)?
+        assert bm_test_seed_s1(bm_sibling_path(pub1.clone(), ".bloodmark-stage"))
+        let run1: BmTestRun = bm_test_run_publish(bm_test_publish_args(content1.clone(), pub1.clone(), trace1.clone(), "recover", "none", []))
+        assert run1.code == 0 && run1.stdout.len() == 0 && run1.stderr.len() == 0
+        bm_test_assert_tree(pub1.clone(), [])?
+        bm_test_assert_trace(trace1.clone(), bm_test_expected_recover_events(["stage-cleanup"]))?
+
+        // 02 output only
+        let pub2: str = std.path.join(root, "s02/site")
+        let content2: str = std.path.join(root, "s02/content")
+        let trace2: str = std.path.join(root, "s02/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s02"))?
+        std.sys.Fs.make_dir_all(content2)?
+        assert bm_test_seed_o0(pub2.clone())
+        let run2: BmTestRun = bm_test_run_publish(bm_test_publish_args(content2.clone(), pub2.clone(), trace2.clone(), "recover", "none", []))
+        assert run2.code == 0 && run2.stdout.len() == 0 && run2.stderr.len() == 0
+        bm_test_assert_tree(pub2.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_file(std.path.join(pub2.clone(), "old.txt"), "old output\n")?
+        bm_test_assert_trace(trace2.clone(), bm_test_expected_recover_events([]))?
+
+        // 03 output and stage
+        let pub3: str = std.path.join(root, "s03/site")
+        let content3: str = std.path.join(root, "s03/content")
+        let trace3: str = std.path.join(root, "s03/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s03"))?
+        std.sys.Fs.make_dir_all(content3)?
+        assert bm_test_seed_o0(pub3.clone())
+        assert bm_test_seed_s1(bm_sibling_path(pub3.clone(), ".bloodmark-stage"))
+        let run3: BmTestRun = bm_test_run_publish(bm_test_publish_args(content3.clone(), pub3.clone(), trace3.clone(), "recover", "none", []))
+        assert run3.code == 0
+        bm_test_assert_tree(pub3.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(pub3.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_trace(trace3.clone(), bm_test_expected_recover_events(["stage-cleanup"]))?
+
+        // 04 backup only
+        let pub4: str = std.path.join(root, "s04/site")
+        let content4: str = std.path.join(root, "s04/content")
+        let trace4: str = std.path.join(root, "s04/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s04"))?
+        std.sys.Fs.make_dir_all(content4)?
+        assert bm_test_seed_o0(bm_sibling_path(pub4.clone(), ".bloodmark-backup"))
+        let run4: BmTestRun = bm_test_run_publish(bm_test_publish_args(content4.clone(), pub4.clone(), trace4.clone(), "recover", "none", []))
+        assert run4.code == 0
+        bm_test_assert_tree(pub4.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(pub4.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(trace4.clone(), bm_test_expected_recover_events(["restore-backup"]))?
+
+        // 05 backup and stage
+        let pub5: str = std.path.join(root, "s05/site")
+        let content5: str = std.path.join(root, "s05/content")
+        let trace5: str = std.path.join(root, "s05/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s05"))?
+        std.sys.Fs.make_dir_all(content5)?
+        assert bm_test_seed_o0(bm_sibling_path(pub5.clone(), ".bloodmark-backup"))
+        assert bm_test_seed_s1(bm_sibling_path(pub5.clone(), ".bloodmark-stage"))
+        let run5: BmTestRun = bm_test_run_publish(bm_test_publish_args(content5.clone(), pub5.clone(), trace5.clone(), "recover", "none", []))
+        assert run5.code == 0
+        bm_test_assert_tree(pub5.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(pub5.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(pub5.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(trace5.clone(), bm_test_expected_recover_events(["restore-backup", "stage-cleanup"]))?
+
+        // 06 output and backup
+        let pub6: str = std.path.join(root, "s06/site")
+        let content6: str = std.path.join(root, "s06/content")
+        let trace6: str = std.path.join(root, "s06/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s06"))?
+        std.sys.Fs.make_dir_all(content6)?
+        assert bm_test_seed_o1(pub6.clone())
+        assert bm_test_seed_o0(bm_sibling_path(pub6.clone(), ".bloodmark-backup"))
+        let run6: BmTestRun = bm_test_run_publish(bm_test_publish_args(content6.clone(), pub6.clone(), trace6.clone(), "recover", "none", []))
+        assert run6.code == 0
+        bm_test_assert_tree(pub6.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(pub6.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(trace6.clone(), bm_test_expected_recover_events(["backup-cleanup"]))?
+
+        // 07 all present: unexpected state, zero mutations
+        let pub7: str = std.path.join(root, "s07/site")
+        let content7: str = std.path.join(root, "s07/content")
+        let trace7: str = std.path.join(root, "s07/trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(root, "s07"))?
+        std.sys.Fs.make_dir_all(content7)?
+        assert bm_test_seed_o1(pub7.clone())
+        assert bm_test_seed_s1(bm_sibling_path(pub7.clone(), ".bloodmark-stage"))
+        assert bm_test_seed_o0(bm_sibling_path(pub7.clone(), ".bloodmark-backup"))
+        let run7: BmTestRun = bm_test_run_publish(bm_test_publish_args(content7.clone(), pub7.clone(), trace7.clone(), "recover", "none", []))
+        assert run7.code == 2 && run7.stdout.len() == 0
+        assert std.text.from_utf8(run7.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"unexpected-state\",\"message\":\"recovery operation failed: unexpected-state\"}\n"
+        bm_test_assert_tree(pub7.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(pub7.clone(), ".bloodmark-stage"), ["empty-stage/", "new.txt", "partial.bin"])?
+        bm_test_assert_tree(bm_sibling_path(pub7.clone(), ".bloodmark-backup"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        let events7: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("unexpected-state"), sequence: 4 },
+        ]
+        bm_test_assert_trace(trace7.clone(), events7)?
+    }
+}
+
+test "clean first publication and replacement through fixture stage O1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-clean-build")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+
+        let first_root: str = std.path.join(root, "first")
+        let first_pub: str = std.path.join(first_root, "site")
+        let first_content: str = std.path.join(first_root, "content")
+        let first_trace: str = std.path.join(first_root, "trace.json")
+        std.sys.Fs.make_dir_all(first_root.clone())?
+        std.sys.Fs.make_dir_all(first_content.clone())?
+        let run0: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            first_content.clone(), first_pub.clone(), first_trace.clone(), "build", "none", ["--fixture-stage", "O1"]))
+        assert run0.code == 0 && run0.stdout.len() == 0 && run0.stderr.len() == 0
+        bm_test_assert_tree(first_pub.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(first_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(first_pub.clone(), ".bloodmark-backup"), [])?
+        assert std.sys.Fs.read(std.path.join(first_pub.clone(), "nested/new.bin"))? == [254u8, 0u8, 255u8].to_vec()
+        bm_test_assert_file(std.path.join(first_pub.clone(), "new.txt"), "new output\n")?
+        let first_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("render"), sequence: 6 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("render"), sequence: 7 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-write"), sequence: 8 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("stage-write"), sequence: 9 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("install-rename"), sequence: 10 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("install-rename"), sequence: 11 },
+        ]
+        bm_test_assert_trace(first_trace.clone(), first_events)?
+
+        let repl_root: str = std.path.join(root, "replacement")
+        let repl_pub: str = std.path.join(repl_root, "site")
+        let repl_content: str = std.path.join(repl_root, "content")
+        let repl_trace: str = std.path.join(repl_root, "trace.json")
+        std.sys.Fs.make_dir_all(repl_root.clone())?
+        std.sys.Fs.make_dir_all(repl_content.clone())?
+        assert bm_test_seed_o0(repl_pub.clone())
+        let run1: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            repl_content.clone(), repl_pub.clone(), repl_trace.clone(), "build", "none", ["--fixture-stage", "O1"]))
+        assert run1.code == 0 && run1.stdout.len() == 0 && run1.stderr.len() == 0
+        bm_test_assert_tree(repl_pub.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(repl_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(repl_pub.clone(), ".bloodmark-backup"), [])?
+        let repl_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("render"), sequence: 6 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("render"), sequence: 7 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-write"), sequence: 8 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("stage-write"), sequence: 9 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("backup-rename"), sequence: 10 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("backup-rename"), sequence: 11 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("install-rename"), sequence: 12 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("install-rename"), sequence: 13 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("backup-cleanup"), sequence: 14 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("backup-cleanup"), sequence: 15 },
+        ]
+        bm_test_assert_trace(repl_trace.clone(), repl_events)?
+    }
+}
+
+test "pre-commit validation, render, stage-write and partial-stage cleanup failures" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-precommit")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let expected_diag: str = "[{\"code\":\"EHEADING\",\"path\":\"pages/hello.bmark\",\"start\":137,\"end\":144,\"message\":\"first heading text must equal the document title\"}]\n"
+
+        // validation failure preserves the prior tree (production path, no fixture)
+        let val_root: str = std.path.join(root, "validation")
+        let val_pub: str = std.path.join(val_root, "site")
+        let val_content: str = std.path.join(val_root, "content")
+        let val_trace: str = std.path.join(val_root, "trace.json")
+        std.sys.Fs.make_dir_all(val_root.clone())?
+        bm_test_content_dir(val_content.clone(), true)?
+        assert bm_test_seed_o0(val_pub.clone())
+        let val_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            val_content.clone(), val_pub.clone(), val_trace.clone(), "build", "validation", ["--fixture-stage", "O1"]))
+        assert val_run.code == 1 && val_run.stdout.len() == 0
+        assert std.text.from_utf8(val_run.stderr)? == expected_diag
+        bm_test_assert_tree(val_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(val_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(val_pub.clone(), ".bloodmark-backup"), [])?
+        let val_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-cleanup"), sequence: 6 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("stage-cleanup"), sequence: 7 },
+        ]
+        bm_test_assert_trace(val_trace.clone(), val_events)?
+
+        // production content validation failure without injected fault
+        let prod_root: str = std.path.join(root, "prod-validation")
+        let prod_pub: str = std.path.join(prod_root, "site")
+        let prod_content: str = std.path.join(prod_root, "content")
+        let prod_trace: str = std.path.join(prod_root, "trace.json")
+        std.sys.Fs.make_dir_all(prod_root.clone())?
+        bm_test_content_dir(prod_content.clone(), true)?
+        assert bm_test_seed_o0(prod_pub.clone())
+        let prod_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            prod_content.clone(), prod_pub.clone(), prod_trace.clone(), "build", "none", []))
+        assert prod_run.code == 1 && prod_run.stdout.len() == 0
+        assert std.text.from_utf8(prod_run.stderr)? == expected_diag
+        bm_test_assert_tree(prod_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_trace(prod_trace.clone(), val_events)?
+
+        // render failure
+        let ren_root: str = std.path.join(root, "render")
+        let ren_pub: str = std.path.join(ren_root, "site")
+        let ren_content: str = std.path.join(ren_root, "content")
+        let ren_trace: str = std.path.join(ren_root, "trace.json")
+        std.sys.Fs.make_dir_all(ren_root.clone())?
+        std.sys.Fs.make_dir_all(ren_content.clone())?
+        assert bm_test_seed_o0(ren_pub.clone())
+        let ren_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            ren_content.clone(), ren_pub.clone(), ren_trace.clone(), "build", "render", ["--fixture-stage", "O1"]))
+        assert ren_run.code == 2 && ren_run.stdout.len() == 0
+        assert std.text.from_utf8(ren_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"render\",\"message\":\"host operation failed: render\"}\n"
+        bm_test_assert_tree(ren_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(ren_pub.clone(), ".bloodmark-stage"), [])?
+        let ren_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("render"), sequence: 6 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-cleanup"), sequence: 7 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("stage-cleanup"), sequence: 8 },
+        ]
+        bm_test_assert_trace(ren_trace.clone(), ren_events)?
+
+        // stage-write failure
+        let sw_root: str = std.path.join(root, "stage-write")
+        let sw_pub: str = std.path.join(sw_root, "site")
+        let sw_content: str = std.path.join(sw_root, "content")
+        let sw_trace: str = std.path.join(sw_root, "trace.json")
+        std.sys.Fs.make_dir_all(sw_root.clone())?
+        std.sys.Fs.make_dir_all(sw_content.clone())?
+        assert bm_test_seed_o0(sw_pub.clone())
+        let sw_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            sw_content.clone(), sw_pub.clone(), sw_trace.clone(), "build", "stage-write", ["--fixture-stage", "O1"]))
+        assert sw_run.code == 2 && sw_run.stdout.len() == 0
+        assert std.text.from_utf8(sw_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"stage-write\",\"message\":\"host operation failed: stage-write\"}\n"
+        bm_test_assert_tree(sw_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(sw_pub.clone(), ".bloodmark-stage"), [])?
+        let sw_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("render"), sequence: 6 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("render"), sequence: 7 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-write"), sequence: 8 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-cleanup"), sequence: 9 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("stage-cleanup"), sequence: 10 },
+        ]
+        bm_test_assert_trace(sw_trace.clone(), sw_events)?
+
+        // first publication composite fault keeps the exact partial stage s
+        let ps_root: str = std.path.join(root, "partial-stage")
+        let ps_pub: str = std.path.join(ps_root, "site")
+        let ps_content: str = std.path.join(ps_root, "content")
+        let ps_trace: str = std.path.join(ps_root, "trace.json")
+        std.sys.Fs.make_dir_all(ps_root.clone())?
+        std.sys.Fs.make_dir_all(ps_content.clone())?
+        let ps_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            ps_content.clone(), ps_pub.clone(), ps_trace.clone(), "build", "stage-write-cleanup",
+            ["--fixture-stage", "O1", "--fixture-partial-stage", "s"]))
+        assert ps_run.code == 2 && ps_run.stdout.len() == 0
+        assert std.text.from_utf8(ps_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"stage-cleanup\",\"message\":\"host operation failed: stage-cleanup\"}\n"
+        bm_test_assert_tree(ps_pub.clone(), [])?
+        bm_test_assert_tree(bm_sibling_path(ps_pub.clone(), ".bloodmark-stage"), ["nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(ps_pub.clone(), ".bloodmark-backup"), [])?
+        assert std.sys.Fs.read(std.path.join(bm_sibling_path(ps_pub.clone(), ".bloodmark-stage"), "nested/new.bin"))? == [254u8, 0u8].to_vec()
+        bm_test_assert_file(std.path.join(bm_sibling_path(ps_pub.clone(), ".bloodmark-stage"), "new.txt"), "new out")?
+        let ps_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("lock-acquire"), sequence: 1 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("path-preflight"), sequence: 2 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("path-preflight"), sequence: 3 },
+            BmTraceEvent { event: "recovery-complete", operation: .None, sequence: 4 },
+            BmTraceEvent { event: "build-started", operation: .None, sequence: 5 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("render"), sequence: 6 },
+            BmTraceEvent { event: "operation-complete", operation: .Some("render"), sequence: 7 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-write"), sequence: 8 },
+            BmTraceEvent { event: "operation-attempt", operation: .Some("stage-cleanup"), sequence: 9 },
+        ]
+        bm_test_assert_trace(ps_trace.clone(), ps_events)?
+    }
+}
+
+test "commit failures cover backup, install, rollback and cleanup precedence" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-commit-fail")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content_empty: str = std.path.join(root, "empty-content")
+        std.sys.Fs.make_dir_all(content_empty.clone())?
+
+        // backup-rename failure leaves O unchanged and cleans the stage
+        let br_root: str = std.path.join(root, "backup-rename")
+        let br_pub: str = std.path.join(br_root, "site")
+        let br_trace: str = std.path.join(br_root, "trace.json")
+        std.sys.Fs.make_dir_all(br_root.clone())?
+        assert bm_test_seed_o0(br_pub.clone())
+        let br_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), br_pub.clone(), br_trace.clone(), "build", "backup-rename", ["--fixture-stage", "O1"]))
+        assert br_run.code == 2
+        assert std.text.from_utf8(br_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"backup-rename\",\"message\":\"host operation failed: backup-rename\"}\n"
+        bm_test_assert_tree(br_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(br_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(br_pub.clone(), ".bloodmark-backup"), [])?
+        assert std.text.from_utf8(std.sys.Fs.read(br_trace.clone())?)?.ends_with("{\"event\":\"operation-attempt\",\"operation\":\"backup-rename\",\"sequence\":10},{\"event\":\"operation-attempt\",\"operation\":\"stage-cleanup\",\"sequence\":11},{\"event\":\"operation-complete\",\"operation\":\"stage-cleanup\",\"sequence\":12}]\n")
+
+        // install failure with a prior tree rolls back and cleans the stage
+        let ir_root: str = std.path.join(root, "install-rollback")
+        let ir_pub: str = std.path.join(ir_root, "site")
+        let ir_trace: str = std.path.join(ir_root, "trace.json")
+        std.sys.Fs.make_dir_all(ir_root.clone())?
+        assert bm_test_seed_o0(ir_pub.clone())
+        let ir_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), ir_pub.clone(), ir_trace.clone(), "build", "install-rename", ["--fixture-stage", "O1"]))
+        assert ir_run.code == 2
+        assert std.text.from_utf8(ir_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"install-rename\",\"message\":\"host operation failed: install-rename\"}\n"
+        bm_test_assert_tree(ir_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(ir_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(ir_pub.clone(), ".bloodmark-backup"), [])?
+        assert std.sys.Fs.read_text(ir_trace.clone())?.contains("{\"event\":\"operation-complete\",\"operation\":\"rollback-rename\",\"sequence\":14}")
+
+        // install failure without a prior tree cleans the stage
+        let ni_root: str = std.path.join(root, "install-first")
+        let ni_pub: str = std.path.join(ni_root, "site")
+        let ni_trace: str = std.path.join(ni_root, "trace.json")
+        std.sys.Fs.make_dir_all(ni_root.clone())?
+        let ni_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), ni_pub.clone(), ni_trace.clone(), "build", "install-rename", ["--fixture-stage", "O1"]))
+        assert ni_run.code == 2
+        assert std.text.from_utf8(ni_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"install-rename\",\"message\":\"host operation failed: install-rename\"}\n"
+        bm_test_assert_tree(ni_pub.clone(), [])?
+        bm_test_assert_tree(bm_sibling_path(ni_pub.clone(), ".bloodmark-stage"), [] )?
+        bm_test_assert_tree(bm_sibling_path(ni_pub.clone(), ".bloodmark-backup"), [])?
+
+        // rollback failure leaves B and S for the next recovery retry
+        let rf_root: str = std.path.join(root, "rollback-failure")
+        let rf_pub: str = std.path.join(rf_root, "site")
+        let rf_trace: str = std.path.join(rf_root, "trace.json")
+        std.sys.Fs.make_dir_all(rf_root.clone())?
+        assert bm_test_seed_o0(rf_pub.clone())
+        let rf_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), rf_pub.clone(), rf_trace.clone(), "build", "rollback-rename", ["--fixture-stage", "O1"]))
+        assert rf_run.code == 2
+        assert std.text.from_utf8(rf_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"rollback-rename\",\"message\":\"host operation failed: rollback-rename\"}\n"
+        bm_test_assert_tree(rf_pub.clone(), [])?
+        bm_test_assert_tree(bm_sibling_path(rf_pub.clone(), ".bloodmark-stage"), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(rf_pub.clone(), ".bloodmark-backup"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        let rf_retry_trace: str = std.path.join(rf_root, "retry-trace.json")
+        let rf_retry: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), rf_pub.clone(), rf_retry_trace.clone(), "recover", "none", []))
+        assert rf_retry.code == 0 && rf_retry.stdout.len() == 0 && rf_retry.stderr.len() == 0
+        bm_test_assert_tree(rf_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(rf_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_tree(bm_sibling_path(rf_pub.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(rf_retry_trace.clone(), bm_test_expected_recover_events(["restore-backup", "stage-cleanup"]))?
+
+        // post-commit backup-cleanup failure retains the complete new O
+        let bc_root: str = std.path.join(root, "backup-cleanup")
+        let bc_pub: str = std.path.join(bc_root, "site")
+        let bc_trace: str = std.path.join(bc_root, "trace.json")
+        std.sys.Fs.make_dir_all(bc_root.clone())?
+        assert bm_test_seed_o0(bc_pub.clone())
+        let bc_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), bc_pub.clone(), bc_trace.clone(), "build", "backup-cleanup", ["--fixture-stage", "O1"]))
+        assert bc_run.code == 2
+        assert std.text.from_utf8(bc_run.stderr)? == "{\"kind\":\"host-error\",\"operation\":\"backup-cleanup\",\"message\":\"host operation failed: backup-cleanup\"}\n"
+        bm_test_assert_tree(bc_pub.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(bc_pub.clone(), ".bloodmark-backup"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(bc_pub.clone(), ".bloodmark-stage"), [])?
+        let bc_retry_trace: str = std.path.join(bc_root, "retry-trace.json")
+        let bc_retry: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content_empty.clone(), bc_pub.clone(), bc_retry_trace.clone(), "recover", "none", []))
+        assert bc_retry.code == 0
+        bm_test_assert_tree(bc_pub.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(bc_pub.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(bc_retry_trace.clone(), bm_test_expected_recover_events(["backup-cleanup"]))?
+    }
+}
+
+test "recovery action failures stop, preserve evidence and retry" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-recovery-fail")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        std.sys.Fs.make_dir_all(content.clone())?
+
+        // restore-backup failure then retry
+        let rb_root: str = std.path.join(root, "restore")
+        let rb_pub: str = std.path.join(rb_root, "site")
+        let rb_trace: str = std.path.join(rb_root, "fail-trace.json")
+        std.sys.Fs.make_dir_all(rb_root.clone())?
+        assert bm_test_seed_o0(bm_sibling_path(rb_pub.clone(), ".bloodmark-backup"))
+        let rb_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), rb_pub.clone(), rb_trace.clone(), "recover", "restore-backup", []))
+        assert rb_run.code == 2
+        assert std.text.from_utf8(rb_run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"restore-backup\",\"message\":\"recovery operation failed: restore-backup\"}\n"
+        bm_test_assert_tree(rb_pub.clone(), [])?
+        bm_test_assert_tree(bm_sibling_path(rb_pub.clone(), ".bloodmark-backup"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        assert std.sys.Fs.read_text(rb_trace.clone())?.ends_with("{\"event\":\"operation-attempt\",\"operation\":\"restore-backup\",\"sequence\":4}]\n")
+        let rb_retry: str = std.path.join(rb_root, "retry-trace.json")
+        let rb_ok: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), rb_pub.clone(), rb_retry.clone(), "recover", "none", []))
+        assert rb_ok.code == 0
+        bm_test_assert_tree(rb_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(rb_pub.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(rb_retry.clone(), bm_test_expected_recover_events(["restore-backup"]))?
+
+        // post-restore stage-cleanup failure then retry
+        let rs_root: str = std.path.join(root, "post-restore")
+        let rs_pub: str = std.path.join(rs_root, "site")
+        let rs_trace: str = std.path.join(rs_root, "fail-trace.json")
+        std.sys.Fs.make_dir_all(rs_root.clone())?
+        assert bm_test_seed_o0(bm_sibling_path(rs_pub.clone(), ".bloodmark-backup"))
+        assert bm_test_seed_s1(bm_sibling_path(rs_pub.clone(), ".bloodmark-stage"))
+        let rs_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), rs_pub.clone(), rs_trace.clone(), "recover", "stage-cleanup", []))
+        assert rs_run.code == 2
+        assert std.text.from_utf8(rs_run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"stage-cleanup\",\"message\":\"recovery operation failed: stage-cleanup\"}\n"
+        bm_test_assert_tree(rs_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(rs_pub.clone(), ".bloodmark-stage"), ["empty-stage/", "new.txt", "partial.bin"])?
+        bm_test_assert_tree(bm_sibling_path(rs_pub.clone(), ".bloodmark-backup"), [])?
+        let rs_retry: str = std.path.join(rs_root, "retry-trace.json")
+        let rs_ok: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), rs_pub.clone(), rs_retry.clone(), "recover", "none", []))
+        assert rs_ok.code == 0
+        bm_test_assert_tree(bm_sibling_path(rs_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_trace(rs_retry.clone(), bm_test_expected_recover_events(["stage-cleanup"]))?
+
+        // backup-cleanup failure then retry
+        let bcr_root: str = std.path.join(root, "recovery-backup-cleanup")
+        let bcr_pub: str = std.path.join(bcr_root, "site")
+        let bcr_trace: str = std.path.join(bcr_root, "fail-trace.json")
+        std.sys.Fs.make_dir_all(bcr_root.clone())?
+        assert bm_test_seed_o1(bcr_pub.clone())
+        assert bm_test_seed_o0(bm_sibling_path(bcr_pub.clone(), ".bloodmark-backup"))
+        let bcr_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), bcr_pub.clone(), bcr_trace.clone(), "recover", "backup-cleanup", []))
+        assert bcr_run.code == 2
+        assert std.text.from_utf8(bcr_run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"backup-cleanup\",\"message\":\"recovery operation failed: backup-cleanup\"}\n"
+        bm_test_assert_tree(bcr_pub.clone(), ["empty-new/", "nested/", "nested/new.bin", "new.txt"])?
+        bm_test_assert_tree(bm_sibling_path(bcr_pub.clone(), ".bloodmark-backup"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        let bcr_retry: str = std.path.join(bcr_root, "retry-trace.json")
+        let bcr_ok: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), bcr_pub.clone(), bcr_retry.clone(), "recover", "none", []))
+        assert bcr_ok.code == 0
+        bm_test_assert_tree(bm_sibling_path(bcr_pub.clone(), ".bloodmark-backup"), [])?
+        bm_test_assert_trace(bcr_retry.clone(), bm_test_expected_recover_events(["backup-cleanup"]))?
+
+        // stage-cleanup failure during recovery then retry
+        let sc_root: str = std.path.join(root, "recovery-stage-cleanup")
+        let sc_pub: str = std.path.join(sc_root, "site")
+        let sc_trace: str = std.path.join(sc_root, "fail-trace.json")
+        std.sys.Fs.make_dir_all(sc_root.clone())?
+        assert bm_test_seed_s1(bm_sibling_path(sc_pub.clone(), ".bloodmark-stage"))
+        let sc_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), sc_pub.clone(), sc_trace.clone(), "recover", "stage-cleanup", []))
+        assert sc_run.code == 2
+        assert std.text.from_utf8(sc_run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"stage-cleanup\",\"message\":\"recovery operation failed: stage-cleanup\"}\n"
+        bm_test_assert_tree(bm_sibling_path(sc_pub.clone(), ".bloodmark-stage"), ["empty-stage/", "new.txt", "partial.bin"])?
+        let sc_retry: str = std.path.join(sc_root, "retry-trace.json")
+        let sc_ok: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), sc_pub.clone(), sc_retry.clone(), "recover", "none", []))
+        assert sc_ok.code == 0
+        bm_test_assert_tree(bm_sibling_path(sc_pub.clone(), ".bloodmark-stage"), [])?
+        bm_test_assert_trace(sc_retry.clone(), bm_test_expected_recover_events(["stage-cleanup"]))?
+
+        // nested symlink makes cleanup fail without traversing or mutating
+        let sym_root: str = std.path.join(root, "symlink-cleanup")
+        let sym_pub: str = std.path.join(sym_root, "site")
+        let sym_trace: str = std.path.join(sym_root, "trace.json")
+        let sym_stage: str = bm_sibling_path(sym_pub.clone(), ".bloodmark-stage")
+        std.sys.Fs.make_dir_all(sym_root.clone())?
+        std.sys.Fs.make_dir_all(sym_stage.clone())?
+        std.sys.write_text(std.path.join(sym_stage.clone(), "keep.txt"), "keep")?
+        assert bm_test_seed_o0(std.path.join(sym_root, "outside"))
+        std.sys.Fs.symlink("../outside", std.path.join(sym_stage.clone(), "link"))?
+        let sym_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), sym_pub.clone(), sym_trace.clone(), "recover", "none", []))
+        assert sym_run.code == 2
+        assert std.text.from_utf8(sym_run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"stage-cleanup\",\"message\":\"recovery operation failed: stage-cleanup\"}\n"
+        bm_test_assert_file(std.path.join(sym_stage.clone(), "keep.txt"), "keep")?
+        bm_test_assert_tree(std.path.join(sym_root, "outside"), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        assert std.sys.Fs.lstat(std.path.join(sym_stage.clone(), "link"))?.kind is .Symlink
+        assert std.sys.Fs.read_text(sym_trace.clone())?.ends_with("{\"event\":\"operation-attempt\",\"operation\":\"stage-cleanup\",\"sequence\":4}]\n")
+    }
+}
+
+test "lock contention and path preflight mutations are rejected before any mutation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-preflight")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        std.sys.Fs.make_dir_all(content.clone())?
+
+        // lock contention: only lock-acquire attempt, no mutation, no build
+        let lc_root: str = std.path.join(root, "lock")
+        let lc_pub: str = std.path.join(lc_root, "site")
+        let lc_trace: str = std.path.join(lc_root, "trace.json")
+        std.sys.Fs.make_dir_all(lc_root.clone())?
+        assert bm_test_seed_o0(lc_pub.clone())
+        assert bm_test_seed_s1(bm_sibling_path(lc_pub.clone(), ".bloodmark-stage"))
+        let lc_lock: str = bm_sibling_path(lc_pub.clone(), ".bloodmark-lock")
+        std.sys.write_text(lc_lock.clone(), "")?
+        let lc_run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), lc_pub.clone(), lc_trace.clone(), "build", "none", ["--fixture-stage", "O1"]))
+        assert lc_run.code == 2 && lc_run.stdout.len() == 0
+        assert std.text.from_utf8(lc_run.stderr)? == "{\"kind\":\"lock-contention\",\"operation\":\"lock-acquire\",\"message\":\"publication is already locked\"}\n"
+        bm_test_assert_tree(lc_pub.clone(), ["empty-old/", "nested/", "nested/old.bin", "old.txt"])?
+        bm_test_assert_tree(bm_sibling_path(lc_pub.clone(), ".bloodmark-stage"), ["empty-stage/", "new.txt", "partial.bin"])?
+        assert bm_test_exists(lc_lock.clone())
+        let lc_events: Vec<BmTraceEvent> = [
+            BmTraceEvent { event: "operation-attempt", operation: .Some("lock-acquire"), sequence: 0 },
+        ]
+        bm_test_assert_trace(lc_trace.clone(), lc_events)?
+        // release the lock and confirm the next publisher succeeds
+        std.sys.Fs.remove(lc_lock.clone())?
+        let lc_ok_trace: str = std.path.join(lc_root, "ok-trace.json")
+        let lc_ok: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+            content.clone(), lc_pub.clone(), lc_ok_trace.clone(), "recover", "none", []))
+        assert lc_ok.code == 0
+        bm_test_assert_tree(bm_sibling_path(lc_pub.clone(), ".bloodmark-stage"), [])?
+
+        // regular file and symlink variants at each top-level path
+        let kinds: Vec<str> = ["regular", "symlink", "dangling"]
+        for kind in kinds.view_of() {
+            let slot_names: Vec<str> = ["publication".clone(), "stage".clone(), "backup".clone()]
+            for slot in slot_names.view_of() {
+                let base: str = std.path.join(root, "${kind}-${slot}")
+                let pub: str = std.path.join(base.clone(), "site")
+                let target: str = if slot == "publication" { pub.clone() } else if slot == "stage" { bm_sibling_path(pub.clone(), ".bloodmark-stage") } else { bm_sibling_path(pub.clone(), ".bloodmark-backup") }
+                let trace: str = std.path.join(base.clone(), "trace.json")
+                std.sys.Fs.make_dir_all(base.clone())?
+                std.sys.write_text(std.path.join(base.clone(), "outside.txt"), "outside")?
+                if kind == "regular" {
+                    std.sys.write_text(target.clone(), "not a directory")?
+                } else if kind == "symlink" {
+                    std.sys.Fs.symlink("../outside.txt", target.clone())?
+                } else {
+                    std.sys.Fs.symlink("../missing-target", target.clone())?
+                }
+                let run: BmTestRun = bm_test_run_publish(bm_test_publish_args(
+                    content.clone(), pub.clone(), trace.clone(), "recover", "none", []))
+                assert run.code == 2 && run.stdout.len() == 0
+                assert std.text.from_utf8(run.stderr)? == "{\"kind\":\"recovery-error\",\"operation\":\"path-preflight\",\"message\":\"recovery operation failed: path-preflight\"}\n"
+                assert bm_test_exists(target.clone())
+                assert std.text.from_utf8(std.sys.Fs.read(trace.clone())?)?.ends_with("{\"event\":\"operation-attempt\",\"operation\":\"path-preflight\",\"sequence\":2}]\n")
+            }
+        }
+    }
+}
