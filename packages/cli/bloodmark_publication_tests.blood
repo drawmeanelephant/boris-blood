@@ -282,6 +282,57 @@ test "production publish renders resolved wiki and citation pages with shell and
     }
 }
 
+test "production publish renders markdown inline footnotes wiki cite and figure" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-markdown")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let artifacts: str = std.path.join(root, "artifacts")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(content, "img"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "home.bmark"),
+            "const DOCUMENT: Document = Document { id: \"home\", title: \"Home\", needs: [\"asset:img/a.png\", \"page:other\", \"source:ref\"], sources: [Source { id: \"ref\", title: \"Title\", author: \"Author\", url: \"mailto:ref@example.com\" }], body: [Markdown { text: \"# Home\\n\\n## *Intro*, world!\\n\\n~~gone~~\\n\\n| a | b |\\n| :- | -: |\\n| x | y |\\n\\n- [x] done\\n\\nSee [Other](page:other#intro), ![Snow](asset:img/a.png) and <https://example.test/>.\" }, Commonmark { text: \"*plain* ~~kept~~\" }, Paragraph { content: [InlineMarkdown { text: \"**bold** &amp; *soft*\" }, Text { text: \" \" }, Wiki { target: \"other\", fragment: \"intro\", label: \"Target\" }, Text { text: \" \" }, Cite { source: \"ref\" }, Note { id: \"n\" }] }, Footnote { id: \"n\", text: \"*Note* `code`\" }, Figure { src: \"asset:img/a.png\", alt: \"Still\", caption: \"Image\" }] }\n")?
+        std.sys.write_text(std.path.join(content, "other.bmark"),
+            "const DOCUMENT: Document = Document { id: \"other\", title: \"Other\", needs: [], body: [Heading { level: 1, id: \"intro\", text: \"Other\" }] }\n")?
+        std.sys.write_text(std.path.join(content, "img/a.png"), "PNG")?
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 0 && run.stdout.len() == 0
+        let err: str = std.text.from_utf8(run.stderr)?
+        assert err.contains("\"code\":\"WEXTERNAL\"")
+        assert err.contains("external URL \\\"mailto:ref@example.com\\\" is not checked")
+        assert err.contains("external URL \\\"https://example.test/\\\" is not checked")
+        bp_test_assert_tree(publication.clone(), [
+            "_assets/", "_assets/img/", "_assets/img/a.png",
+            "_bloodmark/", "_bloodmark/islands-v1.js", "_bloodmark/site-v1.css",
+            "home/", "home/index.html", "other/", "other/index.html",
+        ])?
+        let home: str = std.sys.Fs.read_text(std.path.join(publication.clone(), "home/index.html"))?
+        assert home.contains("<h1 id=\"home\">Home</h1>")
+        assert home.contains("<h2 id=\"intro-world\"><em>Intro</em>, world!</h2>")
+        assert home.contains("<del>gone</del>")
+        assert home.contains("<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>")
+        assert home.contains("See <a href=\"/other/#intro\">Other</a>, <img src=\"/_assets/img/a.png\" alt=\"Snow\" /> and <a href=\"https://example.test/\">https://example.test/</a>.")
+        assert home.contains("<p><em>plain</em> ~~kept~~</p>")
+        assert home.contains("<strong>bold</strong> &amp; <em>soft</em> <a href=\"/other/#intro\">Target</a>")
+        assert home.contains("<li id=\"fn-1\">Author. Title. <a href=\"mailto:ref@example.com\">mailto:ref@example.com</a>")
+        assert home.contains("<li id=\"fn-2\"><em>Note</em> <code>code</code>")
+        assert home.contains("<figure class=\"bloodmark-figure\"><img src=\"/_assets/img/a.png\" alt=\"Still\"><figcaption>Image</figcaption></figure>")
+        assert home.contains("<script src=\"/_bloodmark/islands-v1.js\" defer></script>")
+        let other: str = std.sys.Fs.read_text(std.path.join(publication.clone(), "other/index.html"))?
+        assert other.contains("<h1 id=\"intro\">Other</h1>")
+        let deps: str = std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))?
+        assert deps.contains("\"relation\":\"links\"") && deps.contains("\"relation\":\"cites\"") && deps.contains("\"relation\":\"uses_asset\"")
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "report.json"))? == "{\"asset_url\":\"/_assets/img/a.png\",\"page_url\":\"/home/\"}\n"
+    }
+}
+
 test "production publish follows only in-root asset symlinks and rejects source symlinks" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-symlinks")?
