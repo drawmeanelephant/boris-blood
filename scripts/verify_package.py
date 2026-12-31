@@ -2,6 +2,7 @@
 """Verify a transferred rehearsal archive on an independent host."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -99,7 +100,7 @@ def verify(archive, expected_digest, baseline, qualification_verdict=None, expec
     print('checksum verified; modified archive rejected', flush=True)
     with tempfile.TemporaryDirectory(prefix='boris-verify-') as tmp:
         root = Path(tmp)
-        with tarfile.open(archive, 'r:gz') as tar:
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
             members = tar.getmembers()
             names = [m.name for m in members]
             top = {n.split('/')[0] for n in names}
