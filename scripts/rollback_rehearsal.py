@@ -2,6 +2,7 @@
 """Run a bounded rollback rehearsal; never performs publication."""
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -41,9 +42,10 @@ def unpack(archive, platform, dest, expected_source_sha=None, expected_archive_s
         raise ValueError('expected_source_sha must be a 40-hex commit SHA')
     if not re.fullmatch(r'[0-9a-f]{64}', archive_sha):
         raise ValueError('expected_archive_sha256 must be a 64-hex SHA-256 digest')
-    if sha(archive) != archive_sha:
+    data = archive.read_bytes()
+    if hashlib.sha256(data).hexdigest() != archive_sha:
         raise ValueError('archive checksum mismatch')
-    with tarfile.open(archive, 'r:gz') as tar:
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
         members = tar.getmembers()
         names = [x.name for x in members]
         roots = {x.split('/')[0] for x in names}
