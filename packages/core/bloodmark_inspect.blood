@@ -70,7 +70,12 @@ pub fn bm_inspect(units: Vec<BmUnit>) -> BmInspection {
     }
     let lowered = bm_lower(units, expanded.blocks)
     if lowered.error is .Some(err) {
-        return bmi_reject(lowered.error_path, err, bmi_lower_message(units, expanded.blocks, lowered.error_path, err))
+        let message: str = if lowered.error_message.is_empty() {
+            bmi_lower_message(units, expanded.blocks, lowered.error_path, err)
+        } else {
+            lowered.error_message
+        }
+        return bmi_reject(lowered.error_path, err, message)
     }
     let origins = bm_origins(units, expanded.blocks, lowered.body)
     let nodes: Vec<BmGraphNode> = [BmGraphNode { kind: "page", id: lowered.body.page.clone() }]

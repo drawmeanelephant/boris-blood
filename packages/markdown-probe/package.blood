@@ -1,0 +1,7 @@
+Package {
+    name: "markmd"
+    src: "."
+    entry: "markmd.main"
+    deps: [Dep { name: "md", source: .Blood, caps: [] }]
+    caps: [.Env, .Stdio]
+}

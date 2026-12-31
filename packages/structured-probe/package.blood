@@ -1,0 +1,7 @@
+Package {
+    name: "markpage"
+    src: "."
+    entry: "markpage.main"
+    deps: [Dep { name: "boris.core" }]
+    caps: [.Fs, .Env, .Stdio]
+}

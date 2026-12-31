@@ -14,7 +14,7 @@ pub enum NodeKind {
     Document
     Quote
     List { ordered: bool, start: u64 }
-    Item
+    Item { checked: Option<bool> }
     Paragraph
     Heading { level: u64, id: Option<Vec<u8>>, class_name: Option<Vec<u8>> }
     DefList
@@ -136,8 +136,25 @@ struct PendingText {
     in_cell: bool
 }
 
+@derive(Copy)
+struct TaskMarker {
+    checked: bool
+    next: u64
+}
+
+fn list_task_marker(src: [u8], v: View) -> Option<TaskMarker> {
+    if v.start + 3 > v.end || src[v.start] != 91 || src[v.start + 2] != 93 { return .None }
+    let ch: u8 = src[v.start + 1]
+    if ch != 32 && ch != 120 && ch != 88 { return .None }
+    let after: u64 = v.start + 3
+    if after < v.end && src[after] != 32 && src[after] != 9 { return .None }
+    let next: u64 = if after < v.end { after + 1 } else { after }
+    .Some(TaskMarker { checked: ch != 32, next: next })
+}
+
 struct BlockParser {
     doc: Document
+    options: MarkdownOptions
     containers: Vec<Container>
     paragraph: Vec<TextLine>
     leaf: OpenLeaf
@@ -420,9 +437,9 @@ struct HeadingText {
 
 /// Splits a trailing `{#id .class}` list off a heading. Any token of another
 /// shape leaves the braces as literal heading text.
-fn heading_text(src: [u8], content: Span) -> HeadingText {
+fn heading_text(src: [u8], content: Span, enabled: bool) -> HeadingText {
     let plain: HeadingText = HeadingText { content: content, id: .None, class_name: .None }
-    if content.end - content.start < 3 || src[content.end - 1] != 125 { return plain }
+    if !enabled || content.end - content.start < 3 || src[content.end - 1] != 125 { return plain }
     let open: u64 = content.end - 1
     loop {
         if open == content.start { return plain }
@@ -655,7 +672,7 @@ fn BlockParser.close_paragraph(mut p: BlockParser, src: [u8], parent: u64, move 
     let first: u64 = 0
     while first < lines.len() {
         let rest: [TextLine] = lines.view_of()[first..lines.len()]
-        let used: u64 = p.take_footnote_definition(src, rest)
+        let used: u64 = if p.options.footnotes { p.take_footnote_definition(src, rest) } else { 0 }
         if used == 0 { used = p.take_link_definition(src, rest) }
         if used == 0 { break }
         first += used
@@ -871,7 +888,7 @@ fn BlockParser.take_setext_heading(mut p: BlockParser, src: [u8], level: u64) ->
     }
     let text: Vec<TextLine> = lines.view_of()[first..lines.len()].to_vec()
     let last: u64 = text.len() - 1
-    let heading: HeadingText = heading_text(src, Span { start: text[last].start, end: text[last].end })
+    let heading: HeadingText = heading_text(src, Span { start: text[last].start, end: text[last].end }, p.options.heading_attributes)
     text[last].end = heading.content.end
     let span: Span = Span { start: text[0].start, end: text[last].end }
     let parent: u64 = p.parent()
@@ -934,7 +951,7 @@ fn BlockParser.resolve_blank(mut p: BlockParser, src: [u8], v: View, matched: u6
     let quotes: u64 = p.containers[depth - 1].quotes_below
     for i in 0..std.num.min(matched, depth) {
         let list: Container = p.containers[i]
-        if list.kind != .List || i + 1 >= depth || p.containers[i + 1].kind != .Item ||
+        if list.kind != .List || i + 1 >= depth || !(p.containers[i + 1].kind is .Item { .. }) ||
             p.containers[i + 1].quotes_below != quotes {
             continue
         }
@@ -960,7 +977,7 @@ fn BlockParser.match_containers(mut p: BlockParser, src: [u8], mut v: View) -> u
                 .None => break,
             },
             .List => { if matched + 1 >= p.containers.len() { break } }
-            .Item => {
+            .Item { .. } => {
                 if c.inert { break }
                 let skipped: Skipped = skip_columns(src, v, c.content_indent)
                 if v.start >= blank_from {
@@ -1019,11 +1036,22 @@ fn BlockParser.open_containers(mut p: BlockParser, src: [u8], mut v: View) {
             list.marker = marker.marker
             p.push_container(list)
         }
-        let item: Container = container(.Item, p.doc.add(p.parent(), .Item, marker.rest.span()))
+        let rest_view: View = marker.rest
+        let checked: Option<bool> = .None
+        if p.options.task_list_items && !marker.blank_start {
+            match list_task_marker(src, rest_view) {
+                .Some(task) => {
+                    checked = .Some(task.checked)
+                    rest_view = rest_view.after(task.next, rest_view.col + (task.next - marker.rest.start))
+                }
+                .None => {}
+            }
+        }
+        let item: Container = container(.Item, p.doc.add(p.parent(), .Item { checked: checked }, marker.rest.span()))
         item.content_indent = marker.content_indent
         item.blank_start = marker.blank_start
         p.push_container(item)
-        v = marker.rest
+        v = rest_view
     }
 }
 
@@ -1057,7 +1085,7 @@ fn BlockParser.open_leaf_block(mut p: BlockParser, src: [u8], v: View) {
     match atx_heading(src, v) {
         .Some(found) => {
             p.close_text(src)
-            let heading: HeadingText = heading_text(src, found.1)
+            let heading: HeadingText = heading_text(src, found.1, p.options.heading_attributes)
             let content: Span = heading.content
             let HeadingText { id, class_name, .. } = move heading
             let node: u64 = p.doc.add(p.parent(),
@@ -1086,7 +1114,7 @@ fn BlockParser.open_leaf_block(mut p: BlockParser, src: [u8], v: View) {
         push_code_line(src, mut p.leaf_content, v, 4)
         return
     }
-    if p.open_table(src, v) {
+    if p.options.tables && p.open_table(src, v) {
         p.def_list = .None
         p.def_body = .None
         return
@@ -1106,7 +1134,7 @@ fn BlockParser.take_line(mut p: BlockParser, src: [u8], line: View) {
         if p.top_is_list() { p.containers.truncate(p.containers.len() - 1) }
         return
     }
-    if matched == p.containers.len() && p.continue_definition(src, v) { return }
+    if matched == p.containers.len() && p.options.definition_lists && p.continue_definition(src, v) { return }
 
     if matched < p.containers.len() {
         let sibling: bool = matched > 0 && p.containers[matched - 1].kind == .List &&
@@ -1135,9 +1163,10 @@ fn BlockParser.take_line(mut p: BlockParser, src: [u8], line: View) {
     p.open_leaf_block(src, v)
 }
 
-pub fn parse(src: [u8]) -> Document {
+pub fn parse_with(src: [u8], options: MarkdownOptions) -> Document {
     let p: BlockParser = BlockParser {
         doc: Document { nodes: [], footnotes: [] },
+        options: options,
         containers: [], paragraph: [],
         leaf: .None, leaf_node: 0, leaf_depth: 0, leaf_info: [], leaf_content: std.bytes.Bytes.new(),
         def_list: .None, def_body: .None, blank_seen: false,
@@ -1155,9 +1184,13 @@ pub fn parse(src: [u8]) -> Document {
     p.finish_leaf()
     p.close_at_blank(src)
 
-    let BlockParser { doc, defs, longest_label, pending, .. } = move p
+    let BlockParser { doc, options: parse_options, defs, longest_label, pending, .. } = move p
     for text in move pending {
-        parse_inlines(src, mut doc, text, defs, longest_label)
+        parse_inlines(src, mut doc, text, defs, longest_label, parse_options)
     }
     doc
+}
+
+pub fn parse(src: [u8]) -> Document {
+    parse_with(src, legacy_options())
 }
