@@ -508,3 +508,100 @@ python3 -B scripts/benchmark_gate.py \
    build records and gate validate rehearsal consistency only; they cannot
    cryptographically attest build inputs, host identity, or execution history,
    nor carry a qualified candidate SHA into release packaging.
+
+## Suite-mode rehearsal record (2026-12-30, macOS arm64, post-PR #171)
+
+A follow-up full 10-pair suite-mode rehearsal was executed on the same local
+Apple M4 rehearsal workstation on 2026-12-30 after PR #171 (wall-time fixes for
+#170 / #33) merged on `main`, using `benchmark_build.py`,
+`benchmark_pinned_fixture.py`, `benchmark_fixture.py`, `benchmark_release.py`
+(`--require-boris-proof`), and `benchmark_gate.py`. No qualification is claimed.
+
+### Rehearsal inputs and provenance
+
+- **Candidate (Blood)**: `035b35272004138b82ebb423ce9e7bea345e73ac`
+  - Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
+  - Build command: `blood build boris.main --release -o boris`
+  - Artifact SHA-256: `0ad13393bf6a3e51d55d0e294bdaec3b018245bb6a573abed81be1b40bf4147c`
+- **Oracle (Zig)**: `b19bccc3b3acb8be20692d6c7c32750affc982be` (clean local clone)
+  - Toolchain: `0.17.1`
+  - Build command: `zig build -Doptimize=ReleaseSafe`
+  - Artifact SHA-256: `370d91a8c575f61fdfb613c22f290020b9b6413b1380c87cab16df4a04892289`
+- **Fixture pins** (both matched `TRUSTED_FIXTURE_PINS` in `benchmark_gate.py`):
+  - `pinned`: `90caeb0aa842c07b4a009bf32522d845b7b1d336101426a19b8b96730c3a7194`
+  - `generated`: `c56b67fc75b22fe27b6d5de5962b7ef4a303716a8601e9bba14837c883ee1b32`
+- **Observed host** (`metadata.json` `observed_host`, identical across both archives):
+  - `Darwin` `27.4.0`, `arm64`, `Apple M4`, `17179869184` bytes RAM (16 GiB), `10` physical cores
+  - `build_filesystem`: `apfs`, `local: true`, `rotational: false`
+  - `power`: `power_source: "ac"`, `low_power_mode: false`, `cpu_governors: null`
+  - Pre-run load average (`uptime`): `3.20 2.64 2.43` (10 cores; alternating pairs)
+- **Parity and archive integrity**: Both `macos-pinned` (236 MiB) and
+  `macos-generated` (2.5 GiB) completed all warm-ups, ten alternating pairs,
+  clean rebuilds, post-build input checks, and `--require-boris-proof` checks
+  with 100% `dist/` and `dist/_boris/proof` byte parity, and passed
+  `benchmark_gate.py` suite validation with zero archive or parity errors.
+
+### Gate verdict and exit code
+
+```sh
+python3 -B scripts/benchmark_gate.py \
+  --candidate-sha 035b35272004138b82ebb423ce9e7bea345e73ac \
+  --macos-pinned /tmp/boris-rehearsal-33-pr171/archives/macos-pinned \
+  --macos-generated /tmp/boris-rehearsal-33-pr171/archives/macos-generated
+```
+
+- **Exit code**: `1` (fail-closed rehearsal gate)
+- **Top-level verdict**: `pending` (`qualification: "pending"`)
+- **`macos-arm64` platform verdict**: `pending` (`reason: "rehearsal cannot qualify"`)
+- **`linux-x86_64` platform verdict**: `pending` (`reason: "missing platform suite"`)
+
+### Per-fixture scenario results (`macos-arm64`)
+
+| Fixture | Scenario | Verdict | Blood wall median | Zig wall median | Wall ratio (<= 2.00) | Wall relMAD (<= 0.15) | Blood RSS median | Zig RSS median | RSS ratio (<= 2.00) | RSS relMAD (<= 0.15) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pinned` | `cold` | `pass` | `0.0341 s` | `0.0411 s` | `0.823x` | `0.0082` | `11.42 MiB` | `8.77 MiB` | `1.303x` | `0.0000` |
+| `pinned` | `leaf` | `pass` | `0.0323 s` | `0.0352 s` | `0.914x` | `0.0188` | `12.86 MiB` | `8.58 MiB` | `1.499x` | `0.0006` |
+| `pinned` | `shared` | `pass` | `0.0351 s` | `0.0391 s` | `0.903x` | `0.0046` | `12.48 MiB` | `8.42 MiB` | `1.482x` | `0.0000` |
+| `generated` | `cold` | `pass` | `0.3601 s` | `0.3268 s` | `1.099x` | `0.0100` | `28.47 MiB` | `30.25 MiB` | `0.941x` | `0.0000` |
+| `generated` | `leaf` | `pass` | `0.1579 s` | `0.2049 s` | `0.772x` | `0.0062` | `35.92 MiB` | `30.30 MiB` | `1.186x` | `0.0000` |
+| `generated` | `shared` | `pass` | `0.5934 s` | `0.5534 s` | `1.076x` | `0.0141` | `33.32 MiB` | `32.62 MiB` | `1.021x` | `0.0002` |
+
+### Recorded rejection, inconclusive, and pending reasons
+
+- **Rejections (`fail`)**:
+  - None. All six `macos-arm64` wall-time median ratios (`0.772x` to `1.099x`)
+    and all six RSS median ratios (`0.941x` to `1.499x`) passed the `<= 2.00x`
+    ceiling.
+- **Inconclusive (`inconclusive`)**:
+  - None. Every scenario had wall `relative_mad <= 0.0188` and RSS
+    `relative_mad <= 0.0006` (well below the `0.15` noise threshold), with zero
+    retry sets required.
+- **Pending / unverified (`pending` / `unverified`)**:
+  - `linux-x86_64`: `pending` — `"missing platform suite"`.
+  - `macos-arm64`: `reason: "rehearsal cannot qualify"`; `host_screen.status: "unverified"` (`reasons: []`), with unverified items:
+    - `specific approved host identity`
+    - `dedicated host and core allocation`
+    - `installed RAM where not observable`
+    - `filesystem and local SSD`
+    - `power settings and competing workload`
+  - Top-level `qualification: "pending"` and unconditional nonzero exit (`1`).
+
+### Unmet qualification prerequisites
+
+No qualification is claimed by this rehearsal. Remaining blockers before #33
+can qualify:
+
+1. **Paired same-hardware Linux `x86_64` suite**: Both approved fixtures on the
+   approved 4-physical-core Intel Xeon `x86_64` host (`ext4` local SSD, AC
+   power, `performance` CPU scaling governors).
+2. **Approved dedicated host isolation and clean no-Zig verification**: Physical
+   host identity, dedicated isolation, thermal/turbo stability, and clean no-Zig
+   runtime/packaging verification remain unverified.
+3. **Process-tree peak RSS and subprocess absence**: `/usr/bin/time -l` reports
+   single-process maximum RSS only, not simultaneous process-tree peak RSS, and
+   does not establish absence of renderer subprocesses on either platform.
+4. **Complete proof inventory**: Confirming whether additional proof outputs
+   outside `dist` are required for qualification.
+5. **Immutable provenance and qualification-capable release gate**: Attesting
+   build inputs, host identity, and execution history, and carrying the measured
+   candidate SHA into release packaging.
