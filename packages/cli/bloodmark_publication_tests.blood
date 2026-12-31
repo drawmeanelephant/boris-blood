@@ -1,0 +1,165 @@
+namespace boris
+
+struct BpTestRun {
+    pub code: u8
+    pub stdout: Vec<u8>
+    pub stderr: Vec<u8>
+}
+
+fn bp_test_run_publish(args: Vec<str>) -> BpTestRun needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } {
+    let result: (u8, Vec<u8>, Vec<u8>) = provide { std.sys.Stdio.Capture } {
+        let code: u8 = run_compiler(args.clone())
+        let out: Vec<u8> = std.sys.Stdio.Capture.stdout_bytes()
+        let err: Vec<u8> = std.sys.Stdio.Capture.stderr_bytes()
+        (code, out, err)
+    }
+    BpTestRun { code: result.0, stdout: result.1, stderr: result.2 }
+}
+
+fn bp_test_publish_args(content: str, publication: str, trace: str) -> Vec<str> {
+    [
+        "bloodmark", "publish", "--profile", "publication-v1",
+        "--content-root", content.clone(), "--publication-dir", publication.clone(),
+        "--recovery-mode", "build", "--fault-point", "none", "--trace-file", trace.clone(),
+    ]
+}
+
+fn bp_test_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn bp_test_tree_collect(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    for entry in std.sys.Fs.list(dir)?.view_of() {
+        let child: str = if rel.is_empty() { entry.name.clone() } else { "${rel}/${entry.name}" }
+        if entry.kind is .Dir {
+            out.push("${child}/")
+            bp_test_tree_collect(root, child, mut out)?
+        } else {
+            out.push(child)
+        }
+    }
+}
+
+fn bp_test_tree(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if bp_test_exists(root) { bp_test_tree_collect(root, "", mut out)? }
+    out.sort_by(|a: str, b: str| -> Ordering { boris.core.cmp_str(a, b) })
+    out
+}
+
+fn bp_test_assert_tree(root: str, expected: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert bp_test_tree(root)? == expected
+}
+
+fn bp_test_prune_absent(path: str) -> bool needs { std.sys.Fs } {
+    !bp_test_exists(path)
+}
+
+test "publication routes validate IDs and map pages and assets exactly" {
+    assert bm_route_page_id_valid("index")
+    assert bm_route_page_id_valid("journal/first")
+    assert bm_route_page_id_valid("a1/b-2")
+    assert !bm_route_page_id_valid("")
+    assert !bm_route_page_id_valid("Hello")
+    assert !bm_route_page_id_valid("a//b")
+    assert !bm_route_page_id_valid("a/")
+    assert !bm_route_page_id_valid("/a")
+    assert !bm_route_page_id_valid("-a")
+    assert !bm_route_page_id_valid("a--b")
+    assert !bm_route_page_id_valid("_assets/x")
+    assert bm_route_page_path("journal/first") == .Some("journal/first/index.html")
+    assert bm_route_page_path("index") == .Some("index/index.html")
+    assert bm_route_page_path("Bad") == .None
+    assert bm_route_page_url("journal/first") == "/journal/first/"
+    assert bm_route_page_url("index") == "/index/"
+    assert bm_route_page_url("Bad") == ""
+    assert bm_route_asset_path("img/a & 雪%20.png") == .Some("_assets/img/a & 雪%20.png")
+    assert bm_route_asset_path("../escape") == .None
+    assert bm_route_asset_path("/abs") == .None
+    assert bm_route_asset_url("img/a & 雪%20.png") == .Some("/_assets/img/a%20%26%20%E9%9B%AA%2520.png")
+    assert bm_route_asset_url("img/a-b._~Z9.png") == .Some("/_assets/img/a-b._~Z9.png")
+}
+
+test "publication shell, escaping, component script inclusion and pinned assets" {
+    let body: str = "<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n"
+    assert bm_publication_page_html("Hello", body.clone(), false) == "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Hello</title>\n<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">\n</head>\n<body>\n<main>\n<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n</main>\n</body>\n</html>\n"
+    let component_body: str = "<aside class=\"bloodmark-callout bloodmark-callout--warning\"><p class=\"bloodmark-callout__title\"><strong>Heat &amp; steam</strong></p><p>Keep &lt;clear&gt;.</p></aside>\n<figure class=\"bloodmark-figure\"><img src=\"/_assets/a.png\" alt=\"A &quot;pony&quot;\"><figcaption>Small &amp; bright</figcaption></figure>\n"
+    assert bm_publication_body_has_components(component_body.clone())
+    assert !bm_publication_body_has_components(body.clone())
+    assert bm_publication_body_has_components("<section class=\"bloodmark-slider\"></section>")
+    assert bm_publication_body_has_components("<section class=\"bloodmark-quiz\"></section>")
+    assert bm_publication_body_has_components("<figure class=\"bloodmark-comparison\"></figure>")
+    let page: str = bm_publication_page_html("A & <B>", component_body.clone(), true)
+    assert page.starts_with("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>A &amp; &lt;B&gt;</title>\n")
+    assert page.ends_with("</main>\n<script src=\"/_bloodmark/islands-v1.js\" defer></script>\n</body>\n</html>\n")
+    assert page.contains("<script src=\"/_bloodmark/islands-v1.js\" defer></script>")
+    let script_count: u64 = bm_publication_page_html("T", component_body, true).split("<script src=\"/_bloodmark/islands-v1.js\" defer></script>").len() - 1
+    assert script_count == 1
+    // candidate asset bytes pinned by sha256 in RENDER-CONTRACT.md
+    assert boris.core.sha256_hex(std.bytes.of_str(BM_SITE_CSS_TEXT).view_of()) == "680b44380a69c12d58acaf605af6a32596fba997dad94f23944454ba3c29e250"
+    assert boris.core.sha256_hex(std.bytes.of_str(BM_ISLAND_JS_TEXT).view_of()) == "bb4d745d4233834756f834703938d9c3a2f2089c53ae8a74e4446eb0adaef4c7"
+}
+
+test "production publish renders a complete site tree and leaves staging clean" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-publish")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let artifacts: str = std.path.join(root, "artifacts")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(content, "pages"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.Fs.make_dir_all(artifacts.clone())?
+        std.sys.write_text(std.path.join(content, "pages/hello.bmark"),
+            "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Hello\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n")?
+        let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
+        args.push("--output-dir".clone())
+        args.push(artifacts.clone())
+        let run: BpTestRun = bp_test_run_publish(args)
+        assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
+        bp_test_assert_tree(publication.clone(), ["_bloodmark/", "_bloodmark/site-v1.css", "hello/", "hello/index.html"])?
+        bp_test_assert_tree(artifacts.clone(), [])?
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+        let html: str = std.sys.Fs.read_text(std.path.join(publication.clone(), "hello/index.html"))?
+        assert html == "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Hello</title>\n<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">\n</head>\n<body>\n<main>\n<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n<footer class=\"pony\">🐎 This page has been checked by a very small horse.</footer>\n</main>\n</body>\n</html>\n"
+        assert std.sys.Fs.read_text(std.path.join(publication.clone(), "_bloodmark/site-v1.css"))? == BM_SITE_CSS_TEXT
+        assert !bp_test_exists(std.path.join(publication.clone(), "_bloodmark/islands-v1.js"))
+        assert std.sys.Fs.read_text(trace.clone())?.contains("{\"event\":\"operation-complete\",\"operation\":\"install-rename\",\"sequence\":11}")
+    }
+}
+
+test "publish rejects unknown profiles and keeps diagnostics on stderr" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("boris-bm-profile")?
+        defer tmp.close()?
+        let root: str = tmp.path()
+        let content: str = std.path.join(root, "content")
+        let publication: str = std.path.join(root, "output/site")
+        let trace: str = std.path.join(root, "trace.json")
+        std.sys.Fs.make_dir_all(std.path.join(content, "pages"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "output"))?
+        std.sys.write_text(std.path.join(content, "pages/hello.bmark"),
+            "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Other\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n")?
+        let bad_profile: BpTestRun = bp_test_run_publish([
+            "bloodmark", "publish", "--profile", "publication-v2",
+            "--content-root", content.clone(), "--publication-dir", publication.clone(), "--trace-file", trace.clone(),
+        ])
+        assert bad_profile.code == 2 && bad_profile.stdout.len() == 0
+        assert std.text.from_utf8(bad_profile.stderr)?.contains("unknown publication profile")
+        assert !bp_test_exists(publication.clone())
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+
+        let run: BpTestRun = bp_test_run_publish(bp_test_publish_args(content.clone(), publication.clone(), trace.clone()))
+        assert run.code == 1 && run.stdout.len() == 0
+        assert std.text.from_utf8(run.stderr)? == "[{\"code\":\"EHEADING\",\"path\":\"pages/hello.bmark\",\"start\":137,\"end\":144,\"message\":\"first heading text must equal the document title\"}]\n"
+        assert !bp_test_exists(publication.clone())
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-backup"))
+        assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-lock"))
+    }
+}

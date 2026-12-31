@@ -3481,6 +3481,9 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
 }
 
 fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    if args.len() >= 2 && args[0] == "bloodmark" && args[1] == "publish" {
+        return run_bloodmark_publish(args[2..args.len()].to_vec())
+    }
     let config: CliConfig = match parse_cli_action(args) {
         .Some(.Help) => { std.sys.Stdio.eprintln(ORACLE_HELP); return 0 }
         .Some(.Version) => { std.sys.Stdio.write_out("${COMPILER_ID}\n")?; return 0 }

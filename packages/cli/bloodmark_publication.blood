@@ -1,0 +1,554 @@
+namespace boris
+
+// Candidate publication profile v1 shell, routes and CLI adapter
+// (PUBLICATION-CONTRACT.md "Routes", RENDER-CONTRACT.md "Candidate publication shell").
+
+pub const BM_SITE_CSS_TEXT: str = """
+html { color-scheme: light; }
+body { max-width: 72ch; margin: 0 auto; padding: 1rem; font-family: sans-serif; line-height: 1.5; color: #111; background: #fff; }
+img { max-width: 100%; height: auto; }
+figure { margin: 1em 0; }
+.bloodmark-callout { border: 2px solid currentColor; padding: 0 1rem; }
+.bloodmark-slider__controls { display: flex; gap: 0.5rem; }
+a:focus-visible, button:focus-visible, summary:focus-visible, .bloodmark-slider li:focus { outline: 3px solid #005fcc; outline-offset: 3px; }
+
+"""
+
+pub const BM_ISLAND_JS_TEXT: str = """
+(function () {
+  "use strict";
+  document.querySelectorAll(".bloodmark-slider").forEach(function (slider) {
+    var list = slider.querySelector("ol");
+    var items = Array.prototype.slice.call(list.children);
+    var current = 0;
+    var controls = document.createElement("div");
+    controls.className = "bloodmark-slider__controls";
+    function button(label, delta) {
+      var element = document.createElement("button");
+      element.type = "button";
+      element.textContent = label;
+      element.addEventListener("click", function () {
+        current = (current + delta + items.length) % items.length;
+        items[current].focus();
+      });
+      return element;
+    }
+    items.forEach(function (item) { item.tabIndex = -1; });
+    controls.appendChild(button("Previous slide", -1));
+    controls.appendChild(button("Next slide", 1));
+    slider.insertBefore(controls, list);
+  });
+}());
+
+"""
+
+fn bm_publication_text(mut b: std.bytes.Bytes) -> str {
+    try { b.to_str()? } catch {
+        std.Malformed { .. } => { assert false; "" }
+    }
+}
+
+fn bm_route_segment_valid(segment: str) -> bool {
+    let bytes: [u8] = segment
+    if bytes.len() == 0 { return false }
+    let need_word: bool = true
+    for c in bytes {
+        let letter = (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+        if letter { need_word = false }
+        else if c == 45 {
+            if need_word { return false }
+            need_word = true
+        } else { return false }
+    }
+    !need_word
+}
+
+/// Page IDs are slash-separated lowercase ASCII segments matching
+/// `[a-z0-9]+(-[a-z0-9]+)*`.
+pub fn bm_route_page_id_valid(id: str) -> bool {
+    if id.len() == 0 || id.len() > 1024 { return false }
+    if id.starts_with("/") || id.ends_with("/") { return false }
+    let segments: Vec<str> = id.split("/")
+    if segments.is_empty() { return false }
+    for segment in segments.view_of() {
+        if !bm_route_segment_valid(segment) { return false }
+    }
+    let first: str = segments[0]
+    if first == "_assets" || first == "_bloodmark" { return false }
+    true
+}
+
+pub fn bm_route_page_path(id: str) -> Option<str> {
+    if !bm_route_page_id_valid(id) { return .None }
+    .Some("${id}/index.html")
+}
+
+fn bm_route_page_url(id: str) -> str {
+    if !bm_route_page_id_valid(id) { return "" }
+    "/${id}/"
+}
+
+fn bm_route_asset_path_valid(asset: str) -> bool {
+    if asset.is_empty() || asset.starts_with("/") || asset.contains("\\") || asset.contains("?") || asset.contains("#") { return false }
+    let bytes: [u8] = asset
+    for c in bytes {
+        if c == 0 || c < 32 || c == 127 { return false }
+    }
+    for segment in asset.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+fn bm_route_asset_path(asset: str) -> Option<str> {
+    if !bm_route_asset_path_valid(asset) { return .None }
+    .Some("_assets/${asset}")
+}
+
+fn bm_route_hex_upper(value: u8) -> u8 {
+    if value < 10 { 48 + value } else { 65 + (value - 10) }
+}
+
+fn bm_route_unreserved(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+        c == 45 || c == 46 || c == 95 || c == 126
+}
+
+/// Percent-encode each asset URL segment's UTF-8 bytes except ASCII letters,
+/// digits and `-._~`; never decode authored percent signs.
+fn bm_route_asset_url(asset: str) -> Option<str> {
+    if !bm_route_asset_path_valid(asset) { return .None }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("/_assets/")
+    let bytes: [u8] = asset
+    for c in bytes {
+        if c == 47 { b.push_byte(47) }
+        else if bm_route_unreserved(c) { b.push_byte(c) }
+        else {
+            b.push_byte(37)
+            b.push_byte(bm_route_hex_upper(c / 16))
+            b.push_byte(bm_route_hex_upper(c % 16))
+        }
+    }
+    .Some(bm_publication_text(mut b))
+}
+
+fn bm_publication_escape_into(mut b: std.bytes.Bytes, value: str, attribute: bool) {
+    let bytes: [u8] = value
+    for byte in bytes {
+        if byte == 38 { b.push_str("&amp;") }
+        else if byte == 60 { b.push_str("&lt;") }
+        else if byte == 62 { b.push_str("&gt;") }
+        else if attribute && byte == 34 { b.push_str("&quot;") }
+        else { b.push_byte(byte) }
+    }
+}
+
+pub fn bm_publication_escape(value: str, attribute: bool) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    bm_publication_escape_into(mut b, value, attribute)
+    bm_publication_text(mut b)
+}
+
+pub fn bm_publication_body_has_components(body: str) -> bool {
+    if body.contains("class=\"bloodmark-callout") { return true }
+    if body.contains("class=\"bloodmark-figure") { return true }
+    if body.contains("class=\"bloodmark-comparison") { return true }
+    if body.contains("class=\"bloodmark-slider") { return true }
+    if body.contains("class=\"bloodmark-quiz") { return true }
+    false
+}
+
+pub fn bm_publication_page_html(title: str, body: str, has_components: bool) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    bm_publication_escape_into(mut b, title, false)
+    b.push_str("</title>\n<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">\n</head>\n<body>\n<main>\n")
+    b.push_str(body)
+    b.push_str("</main>\n")
+    if has_components { b.push_str("<script src=\"/_bloodmark/islands-v1.js\" defer></script>\n") }
+    b.push_str("</body>\n</html>\n")
+    bm_publication_text(mut b)
+}
+
+pub struct BmRenderedBody {
+    pub html: str
+    pub has_components: bool
+}
+
+/// Renderer seam for component HTML: component rendering must happen in the
+/// body serializer (or a future implementation of this hook); the shell then
+/// includes the fixed island script once when any component class appears.
+pub fn bm_publication_component_hook(body: boris.core.BloodmarkBody) -> BmRenderedBody {
+    let html: str = boris.core.bm_body_html(body)
+    let components: bool = bm_publication_body_has_components(html)
+    BmRenderedBody { html: html.clone(), has_components: components }
+}
+
+struct BmPublishedPage {
+    id: str
+    title: str
+    body_html: str
+    has_components: bool
+}
+
+struct BmStagedFile {
+    path: str
+    text: str
+}
+
+struct BmContentCheck {
+    failed: bool
+    stderr: str
+    pages: Vec<BmPublishedPage>
+}
+
+struct BmScan {
+    rels: Vec<str>
+    symlink: bool
+    forbidden: str
+    error: bool
+}
+
+fn bm_forbidden_source(name: str) -> bool {
+    name.ends_with(".md") || name.ends_with(".mdx") || name.ends_with(".textile") || name.ends_with(".cook")
+}
+
+fn bm_scan_dir(root: str, rel: str, mut scan: BmScan) needs { std.sys.Fs } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => { scan.error = true; return }
+    }
+    let names: Vec<str> = []
+    for entry in entries.view_of() { names.push(entry.name.clone()) }
+    names.sort_by(|a: str, b: str| -> Ordering { boris.core.cmp_str(a, b) })
+    for name in names.view_of() {
+        let child_rel: str = if rel.is_empty() { name.clone() } else { "${rel}/${name}" }
+        let abs: str = std.path.join(root, child_rel)
+        let found: Option<std.sys.FileKind> = try {
+            .Some(std.sys.Fs.lstat(abs)?.kind)
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        match found {
+            .None => { scan.error = true; return }
+            .Some(kind) => {
+                if kind is .Dir {
+                    bm_scan_dir(root, child_rel, mut scan)
+                    if scan.error || scan.symlink || !scan.forbidden.is_empty() { return }
+                } else if kind is .File {
+                    if child_rel.ends_with(".bmark") {
+                        scan.rels.push(child_rel.clone())
+                    } else if bm_forbidden_source(name) {
+                        scan.forbidden = child_rel.clone()
+                        return
+                    }
+                } else {
+                    scan.symlink = true
+                    return
+                }
+            }
+        }
+    }
+}
+
+fn bm_pub_diagnostic(code: str, path: str, start: u64, end: u64, message: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("[{\"code\":")
+    bm_pub_quote(mut b, code)
+    b.push_str(",\"path\":")
+    bm_pub_quote(mut b, path)
+    b.push_str(",\"start\":")
+    b.push_u64(start)
+    b.push_str(",\"end\":")
+    b.push_u64(end)
+    b.push_str(",\"message\":")
+    bm_pub_quote(mut b, message)
+    b.push_str("}]\n")
+    bm_publication_text(mut b)
+}
+
+fn bm_content_failed(stderr: str) -> BmContentCheck {
+    BmContentCheck { failed: true, stderr: stderr.clone(), pages: [] }
+}
+
+fn bm_content_prepare(root: str) -> BmContentCheck needs { std.sys.Fs } {
+    let scan: BmScan = BmScan { rels: [], symlink: false, forbidden: "", error: false }
+    bm_scan_dir(root, "", mut scan)
+    if scan.error {
+        return bm_content_failed(bm_pub_diagnostic("EPATH", "", 0, 0, "content root is not readable"))
+    }
+    if scan.symlink {
+        return bm_content_failed(bm_pub_diagnostic("EPATH", "", 0, 0, "symlinks are not allowed in the publication snapshot"))
+    }
+    if !scan.forbidden.is_empty() {
+        return bm_content_failed(bm_pub_diagnostic("EPATH", scan.forbidden.clone(), 0, 0, "unsupported source format in publication profile"))
+    }
+    if scan.rels.is_empty() {
+        return bm_content_failed(bm_pub_diagnostic("EPATH", "", 0, 0, "missing document"))
+    }
+    scan.rels.sort_by(|a: str, b: str| -> Ordering { boris.core.cmp_str(a, b) })
+    let units: Vec<boris.core.BmUnit> = []
+    for rel in scan.rels.view_of() {
+        let abs: str = std.path.join(root, rel)
+        let bytes: Vec<u8> = try {
+            std.sys.Fs.read(abs)?
+        } catch {
+            std.sys.IoError { .. } => return bm_content_failed(bm_pub_diagnostic("EPATH", rel.clone(), 0, 0, "source file is not readable"))
+        }
+        let file: boris.core.BmParsedFile = boris.core.bm_parse(bytes.view_of())
+        units.push(boris.core.BmUnit { path: rel.clone(), file: file })
+    }
+    let pages_units: Vec<boris.core.BmUnit> = []
+    let fragments: Vec<boris.core.BmUnit> = []
+    for unit in units.view_of() {
+        if unit.path.starts_with("includes/") { fragments.push(unit.clone()) } else { pages_units.push(unit.clone()) }
+    }
+    if pages_units.is_empty() {
+        return bm_content_failed(bm_pub_diagnostic("EPATH", "", 0, 0, "no page .bmark found"))
+    }
+    let pages: Vec<BmPublishedPage> = []
+    let seen_ids: Vec<str> = []
+    for page in pages_units.view_of() {
+        let combined: Vec<boris.core.BmUnit> = []
+        combined.push(page.clone())
+        for fragment in fragments.view_of() { combined.push(fragment.clone()) }
+        let inspection: boris.core.BmInspection = boris.core.bm_inspect(combined)
+        if inspection.failed {
+            return bm_content_failed(inspection.output)
+        }
+        let id_index: u64 = boris.core.bm_field(page.file, 0, "id")
+        let id: str = page.file.tree.nodes[id_index].decoded.clone()
+        let title: str = page.file.tree.nodes[boris.core.bm_field(page.file, 0, "title")].decoded.clone()
+        if !bm_route_page_id_valid(id) {
+            let node = page.file.tree.nodes[id_index]
+            return bm_content_failed(bm_pub_diagnostic("EPATH", page.path.clone(), node.token.start, node.end, "invalid page ID"))
+        }
+        for previous in seen_ids.view_of() {
+            if previous == id {
+                let node = page.file.tree.nodes[id_index]
+                return bm_content_failed(bm_pub_diagnostic("EPATH", page.path.clone(), node.token.start, node.end, "duplicate page ID"))
+            }
+        }
+        seen_ids.push(id.clone())
+        let expanded = boris.core.bm_expand(combined)
+        if expanded.error is .Some(error) {
+            return bm_content_failed(bm_pub_diagnostic(error.code.clone(), expanded.error_path.clone(), error.start, error.end, "invalid fragment expansion"))
+        }
+        let lowered = boris.core.bm_lower(combined, expanded.blocks)
+        if lowered.error is .Some(error) {
+            return bm_content_failed(bm_pub_diagnostic(error.code.clone(), lowered.error_path.clone(), error.start, error.end, "invalid structured block"))
+        }
+        let rendered: BmRenderedBody = bm_publication_component_hook(lowered.body)
+        pages.push(BmPublishedPage {
+            id: id.clone(),
+            title: title.clone(),
+            body_html: rendered.html,
+            has_components: rendered.has_components,
+        })
+    }
+    BmContentCheck { failed: false, stderr: "", pages: pages }
+}
+
+fn bm_publication_render_files(pages: Vec<BmPublishedPage>) -> Vec<BmStagedFile> {
+    let files: Vec<BmStagedFile> = []
+    let any_components: bool = false
+    for page in pages.view_of() {
+        let path: str = match bm_route_page_path(page.id) {
+            .Some(value) => value,
+            .None => continue,
+        }
+        let html: str = bm_publication_page_html(page.title.clone(), page.body_html.clone(), page.has_components)
+        files.push(BmStagedFile { path: path.clone(), text: html })
+        if page.has_components { any_components = true }
+    }
+    files.push(BmStagedFile { path: "_bloodmark/site-v1.css", text: BM_SITE_CSS_TEXT.clone() })
+    if any_components {
+        files.push(BmStagedFile { path: "_bloodmark/islands-v1.js", text: BM_ISLAND_JS_TEXT.clone() })
+    }
+    files.sort_by(|a: BmStagedFile, b: BmStagedFile| -> Ordering { boris.core.cmp_str(a.path, b.path) })
+    files
+}
+
+fn bm_publication_stage_write(stage: str, files: Vec<BmStagedFile>) -> bool needs { std.sys.Fs } {
+    match bm_probe(stage) {
+        .Absent => {}
+        _ => return false,
+    }
+    try { std.sys.Fs.create_dir(stage)? } catch { std.sys.IoError { .. } => return false }
+    for file in files.view_of() {
+        let dest: str = std.path.join(stage, file.path)
+        let parent: str = std.path.parent(dest) ?? stage.clone()
+        try { std.sys.Fs.make_dir_all(parent)? } catch { std.sys.IoError { .. } => return false }
+        try { std.sys.write_text(dest, file.text)? } catch { std.sys.IoError { .. } => return false }
+    }
+    true
+}
+
+struct BmPublishConfig {
+    content_root: str
+    artifacts_dir: str
+    publication_dir: str
+    trace_file: str
+    mode: str
+    scenario_id: str
+    invocation_id: str
+    fault_point: str
+    profile: str
+    fixture_stage: str
+    fixture_partial: str
+}
+
+fn bm_publish_usage_error(message: str) -> Option<BmPublishConfig> needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: ${message}")
+    .None
+}
+
+fn bm_publish_flag_value(args: Vec<str>, index: u64, word: str, name: str) -> Option<str> {
+    let prefix: str = "--${name}="
+    if word.starts_with(prefix) { return .Some(word[prefix.len()..word.len()].clone()) }
+    if word != "--${name}" { return .None }
+    if index + 1 >= args.len() { return .None }
+    .Some(args[index + 1].clone())
+}
+
+fn bm_parse_publish_args(args: Vec<str>) -> Option<BmPublishConfig> needs { std.sys.Stdio } {
+    let config: BmPublishConfig = BmPublishConfig {
+        content_root: "",
+        artifacts_dir: "",
+        publication_dir: "",
+        trace_file: "",
+        mode: "build",
+        scenario_id: "",
+        invocation_id: "",
+        fault_point: "none",
+        profile: BM_PUBLICATION_PROFILE,
+        fixture_stage: "",
+        fixture_partial: "",
+    }
+    let seen: Map<str, bool> = Map.new()
+    let i: u64 = 0
+    while i < args.len() {
+        let word: str = args[i].clone()
+        if word == "--help" || word == "-h" {
+            std.sys.Stdio.eprintln("usage: boris bloodmark publish --profile publication-v1 --content-root DIR --publication-dir DIR [--output-dir DIR] [--recovery-mode build|recover] [--fault-point ID|none] [--trace-file FILE] [--fixture-stage O1] [--fixture-partial-stage s]")
+            return .None
+        }
+        if !word.starts_with("--") { return bm_publish_usage_error("unexpected argument: ${word}") }
+        let flag: str = word.split("=")[0].clone()
+        let known = flag == "--content-root" || flag == "--output-dir" || flag == "--publication-dir" ||
+            flag == "--recovery-mode" || flag == "--scenario-id" || flag == "--invocation-id" ||
+            flag == "--fault-point" || flag == "--trace-file" || flag == "--profile" ||
+            flag == "--fixture-stage" || flag == "--fixture-partial-stage"
+        if !known { return bm_publish_usage_error("unknown option: ${flag}") }
+        if seen.contains(flag) { return bm_publish_usage_error("duplicate option: ${flag}") }
+        seen.insert(flag.clone(), true)
+        let value: str = match bm_publish_flag_value(args, i, word, flag[2..flag.len()]) {
+            .Some(value) => value,
+            .None => return bm_publish_usage_error("missing value for ${flag}"),
+        }
+        if flag == "--content-root" { config.content_root = value.clone() }
+        else if flag == "--output-dir" { config.artifacts_dir = value.clone() }
+        else if flag == "--publication-dir" { config.publication_dir = value.clone() }
+        else if flag == "--recovery-mode" { config.mode = value.clone() }
+        else if flag == "--scenario-id" { config.scenario_id = value.clone() }
+        else if flag == "--invocation-id" { config.invocation_id = value.clone() }
+        else if flag == "--fault-point" { config.fault_point = value.clone() }
+        else if flag == "--trace-file" { config.trace_file = value.clone() }
+        else if flag == "--profile" { config.profile = value.clone() }
+        else if flag == "--fixture-stage" { config.fixture_stage = value.clone() }
+        else if flag == "--fixture-partial-stage" { config.fixture_partial = value.clone() }
+        if word == flag { i += 2 } else { i += 1 }
+    }
+    if config.publication_dir.is_empty() { return bm_publish_usage_error("missing required option: --publication-dir") }
+    if config.mode != "build" && config.mode != "recover" { return bm_publish_usage_error("invalid recovery mode: ${config.mode}") }
+    if !config.fixture_stage.is_empty() && config.fixture_stage != "O1" { return bm_publish_usage_error("unknown fixture stage: ${config.fixture_stage}") }
+    if !config.fixture_partial.is_empty() && config.fixture_partial != "s" { return bm_publish_usage_error("unknown partial fixture stage: ${config.fixture_partial}") }
+    .Some(config)
+}
+
+fn bm_publish_fixture_build(mut s: BmPubSession, config: BmPublishConfig) -> BmOutcome needs { std.sys.Fs } {
+    if config.fault_point == "validation" {
+        let check: BmContentCheck = bm_content_prepare(config.content_root.clone())
+        if check.failed { return bm_outcome_content(check.stderr) }
+        return bm_outcome_host("validation")
+    }
+    s.attempt("render")
+    if bm_fault_hits(config.fault_point, "render") { return bm_outcome_host("render") }
+    s.complete("render")
+    s.attempt("stage-write")
+    if config.fault_point == "stage-write" { return bm_outcome_host("stage-write") }
+    if config.fault_point == "stage-write-cleanup" {
+        let _: bool = bm_write_fixture_partial_s(s.stage.clone())
+        return bm_outcome_host("stage-write")
+    }
+    if !bm_write_fixture_o1(s.stage.clone()) { return bm_outcome_host("stage-write") }
+    s.complete("stage-write")
+    bm_outcome_success()
+}
+
+fn bm_publish_content_build(mut s: BmPubSession, config: BmPublishConfig) -> BmOutcome needs { std.sys.Fs } {
+    let check: BmContentCheck = bm_content_prepare(config.content_root.clone())
+    if check.failed { return bm_outcome_content(check.stderr) }
+    if config.fault_point == "validation" { return bm_outcome_host("validation") }
+    s.attempt("render")
+    if bm_fault_hits(config.fault_point, "render") { return bm_outcome_host("render") }
+    let files: Vec<BmStagedFile> = bm_publication_render_files(check.pages)
+    s.complete("render")
+    s.attempt("stage-write")
+    if bm_fault_hits(config.fault_point, "stage-write") || config.fault_point == "stage-write-cleanup" {
+        return bm_outcome_host("stage-write")
+    }
+    if !bm_publication_stage_write(s.stage.clone(), files) {
+        return bm_outcome_host("stage-write")
+    }
+    s.complete("stage-write")
+    bm_outcome_success()
+}
+
+fn bm_publish_run(mut s: BmPubSession, config: BmPublishConfig) -> BmOutcome needs { std.sys.Fs } {
+    let began: BmOutcome = s.begin()
+    if !(began.kind is .Success) { return began }
+    if config.mode == "recover" { return bm_outcome_success() }
+    s.build_started()
+    let built: BmOutcome = if config.fixture_stage.is_empty() {
+        bm_publish_content_build(mut s, config.clone())
+    } else {
+        bm_publish_fixture_build(mut s, config.clone())
+    }
+    if !(built.kind is .Success) {
+        return s.precommit_failure(built)
+    }
+    s.commit()
+}
+
+pub fn run_bloodmark_publish(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let config: BmPublishConfig = match bm_parse_publish_args(args) {
+        .Some(value) => value,
+        .None => return 2,
+    }
+    if config.profile != BM_PUBLICATION_PROFILE {
+        std.sys.Stdio.eprintln("error: unknown publication profile \"${config.profile}\"")
+        return 2
+    }
+    let session: BmPubSession = bm_pub_session(
+        config.publication_dir.clone(),
+        config.trace_file.clone(),
+        config.mode.clone(),
+        config.fault_point.clone(),
+    )
+    let outcome: BmOutcome = bm_publish_run(mut session, config)
+    session.finalize()
+    let exit: u8 = bm_outcome_exit(outcome)
+    if !outcome.stderr.is_empty() {
+        let _: bool = try {
+            std.sys.Stdio.write_err_bytes(outcome.stderr)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+    exit
+}
