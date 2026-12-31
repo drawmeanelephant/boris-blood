@@ -122,6 +122,10 @@ pub fn bm_outcome_content(stderr: str) -> BmOutcome {
     BmOutcome { kind: .ContentFailure, operation: "", stderr: stderr.clone() }
 }
 
+pub fn bm_outcome_success_stderr(stderr: str) -> BmOutcome {
+    BmOutcome { kind: .Success, operation: "", stderr: stderr.clone() }
+}
+
 pub fn bm_outcome_host(operation: str) -> BmOutcome {
     BmOutcome { kind: .HostError, operation: operation.clone(), stderr: bm_host_record("host-error", operation) }
 }
