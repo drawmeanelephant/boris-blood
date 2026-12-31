@@ -88,5 +88,5 @@ fn stage_watch_cache(stage: str, target: str, keys: Vec<str>, inventory: str) ne
     let digest = boris.core.sha256_hex(inventory)
     let data = "{\"target\":${name},\"inventory\":\"${digest}\",\"sources\":[${sources}]}\n"
     std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
-    std.sys.write_text(std.path.join(stage, WATCH_CACHE), data)?
+    write_staged_text(std.path.join(stage, WATCH_CACHE), data)?
 }

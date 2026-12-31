@@ -91,7 +91,7 @@ fn stage_projection(stage: str, path: str, kind: str, version: str, text: str, m
     let dest = std.path.join(stage, path)
     if std.sys.Fs.exists(dest)? || path.starts_with("_boris/proof/") || path.starts_with(".boris-cache/") { return false }
     std.sys.Fs.make_dir_all(std.path.parent(dest) ?? stage.clone())?
-    std.sys.write_text(dest, text)?
+    write_staged_text(dest, text)?
     records.push(boris.core.ArtifactRecord {
         path: path.clone(), kind: kind.clone(), producer: kind.clone(), bytes: text.len(),
         sha256: boris.core.sha256_hex(text), format_version: .Some(version.clone()), dims: .None, semantics: .None, advertised: .None,
@@ -116,7 +116,7 @@ fn stage_projections(config: CliConfig, stage: str, pages: Vec<boris.core.Page>,
         b.push_str("</urlset>\n")
         if !stage_projection(stage, map.path, "sitemap", "1", finish(mut b), mut records)? { return false }
         std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
-        std.sys.write_text(std.path.join(stage, ".boris-cache/sitemap-output-path"), "${map.path}\n")?
+        write_staged_text(std.path.join(stage, ".boris-cache/sitemap-output-path"), "${map.path}\n")?
     }
     records.sort_by(|a, b| boris.core.cmp_str(a.path, b.path))
     true

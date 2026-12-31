@@ -42,11 +42,12 @@ pub struct ProofOutcome {
     pub warnings: str
 }
 
-pub fn run_proof_checks(target_name: str, out_dir: str, records: Vec<boris.core.ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex, strict: bool) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn run_proof_checks(target_name: str, out_dir: str, live_dir: str, reused: Set<str>, records: Vec<boris.core.ArtifactRecord>, pages: Vec<HtmlPage>, artifacts_text: str, search: SearchIndex, strict: bool) -> ProofOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
     let findings: Vec<boris.core.ProofFinding> = []
     let missing_count: u64 = 0
     for r in records.view_of() {
-        let path: str = std.path.join(out_dir, r.path)
+        let base: str = if reused.contains(r.path) { live_dir } else { out_dir }
+        let path: str = std.path.join(base, r.path)
         let exists: bool = try { std.sys.Fs.exists(path)? } catch {
             std.sys.IoError { .. } => false,
         }
