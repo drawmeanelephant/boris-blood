@@ -67,14 +67,22 @@ fn walk_page_assets(root: str, relative: str, mut out: Vec<str>) -> Option<str> 
     .None
 }
 
-fn asset_root_state(content_root: str, asset_root: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn asset_root_state(content_root: str, asset_root: str, mut listed: Set<str>, mut kinds: Map<str, std.sys.FileKind>) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
     let slash: Option<u64> = find_last_slash(asset_root)
     let parent: str = match slash { .Some(at) => std.path.join(content_root, asset_root[0..at].clone()), .None => content_root.clone() }
-    let name: str = match slash { .Some(at) => asset_root[at + 1..asset_root.len()].clone(), .None => asset_root.clone() }
-    for entry in std.sys.Fs.list(parent)? {
-        if entry.name == name { return .Some(entry.kind) }
+    if !listed.contains(parent) {
+        listed.insert(parent.clone())
+        for entry in std.sys.Fs.list(parent)? {
+            if entry.name.ends_with(".assets") {
+                let rel: str = match slash {
+                    .Some(at) => "${asset_root[0..at]}/${entry.name}",
+                    .None => entry.name.clone(),
+                }
+                kinds.insert(rel, entry.kind)
+            }
+        }
     }
-    .None
+    kinds.lookup(asset_root)
 }
 
 fn unsafe_svg_diagnostic(content_root: str, page_source: str, asset: ContentAsset, description: str) -> boris.core.Diagnostic needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -88,9 +96,11 @@ fn unsafe_svg_diagnostic(content_root: str, page_source: str, asset: ContentAsse
 pub fn discover_content_assets(content_root: str, pages: Vec<boris.core.Page>) -> AssetDiscovery needs { std.sys.Fs } fails { std.sys.IoError } {
     let found: Vec<ContentAsset> = []
     let owners: Vec<str> = []
+    let listed: Set<str> = Set.new<str>()
+    let kinds: Map<str, std.sys.FileKind> = Map.new<str, std.sys.FileKind>()
     for page in pages.view_of() {
         let source_root: str = "${boris.core.strip_page_ext(page.source_path)}.assets"
-        match asset_root_state(content_root, source_root)? {
+        match asset_root_state(content_root, source_root, mut listed, mut kinds)? {
             .None => continue,
             .Some(kind) => match kind {
                 .Dir => {},

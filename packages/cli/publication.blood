@@ -1,26 +1,44 @@
 namespace boris
 
-/// No stage writes through a reused inode. Stage other assets before linking
-/// verified pages, then write proof files only in the reserved namespace.
-fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, changed_sources: Set<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+fn write_staged_bytes(dest: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Private staging files are unpublished until commit_tree. Avoid per-file
+    // durable flushes while retaining atomic replacement and close errors.
+    let file = std.sys.AtomicFile.create(dest, 384u32)?
+    try {
+        std.sys.AtomicFile.write_all(file, bytes)?
+    } catch {
+        err => {
+            std.sys.AtomicFile.abort(move file)
+            fail err
+        }
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+fn write_staged_text(dest: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_staged_bytes(dest, std.bytes.of_str(text))?
+}
+
+/// No stage writes through a reused inode. Unchanged live pages stay in place
+/// under `out` instead of being hardlinked into `stage` and renamed back.
+fn stage_publication_pages(config: CliConfig, pages: Vec<HtmlPage>, stage: str, out: str, existing_out: bool,
+    changed_sources: Set<str>, reusable_routes: Set<str>, mut reused: Set<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let written: u64 = 0
+    let created_dirs: Set<str> = Set.new<str>()
     for page in pages.view_of() {
-        let dest = std.path.join(stage, page.route)
-        std.sys.Fs.make_dir_all(route_parent(dest))?
-        let live = std.path.join(config.html_dir, page.route)
-        if config.incremental && !changed_sources.contains(page.source_path) && reuse_page(live, dest, page.html) { continue }
-        // The page is private until commit_tree. Avoid syncing each staged
-        // file and its parent while retaining atomic replacement and close errors.
-        let file = std.sys.AtomicFile.create(dest, 384u32)?
-        try {
-            std.sys.AtomicFile.write_all(file, std.bytes.of_str(page.html))?
-        } catch {
-            err => {
-                std.sys.AtomicFile.abort(move file)
-                fail err
+        if config.incremental && existing_out && !changed_sources.contains(page.source_path) {
+            if reusable_routes.contains(page.route) || page_output_reusable(std.path.join(out, page.route), page.html) {
+                reused.insert(page.route.clone())
+                continue
             }
         }
-        std.sys.AtomicFile.commit(move file)?
+        let dest = std.path.join(stage, page.route)
+        let dir = route_parent(dest)
+        if !created_dirs.contains(dir) {
+            std.sys.Fs.make_dir_all(dir)?
+            created_dirs.insert(dir)
+        }
+        write_staged_text(dest, page.html)?
         written += 1
     }
     written
@@ -32,14 +50,6 @@ pub fn page_output_reusable(live: str, html: str) -> bool needs { std.sys.Fs } {
         if !(meta.kind is .File) || meta.len != html.len() { return false }
         std.sys.Fs.read_text(live)? == html
     } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
-}
-
-fn reuse_page(live: str, dest: str, html: str) -> bool needs { std.sys.Fs } {
-    if !page_output_reusable(live, html) { return false }
-    try {
-        std.sys.Fs.link_os(std.path.OsPath.from_str(live), std.path.OsPath.from_str(dest))?
-        true
-    } catch { std.sys.IoError { .. } => false }
 }
 
 // A staged directory must never replace a non-directory output component.

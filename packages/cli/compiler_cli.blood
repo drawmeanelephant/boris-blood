@@ -2274,7 +2274,7 @@ fn stage_static_assets(config: CliConfig, static_root: str, stage: str, pages: V
             .None => {},
         }
         let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(static_root, rel))?
-        std.sys.Fs.write(dest, bytes)?
+        write_staged_bytes(dest, bytes.view_of())?
         assets.push(ThemeAsset { rel_path: rel.clone(), bytes: bytes })
     }
     0
@@ -2287,7 +2287,7 @@ fn stage_content_assets(assets: Vec<ContentAsset>, stage: str) needs { std.sys.F
             .Some(pos) => std.sys.Fs.make_dir_all(dest[0..pos])?,
             .None => {},
         }
-        std.sys.Fs.write(dest, asset.bytes)?
+        write_staged_bytes(dest, asset.bytes.view_of())?
     }
 }
 
@@ -2386,7 +2386,7 @@ fn build_search_index(pages: Vec<HtmlPage>) -> Result<SearchIndex, str> {
 fn stage_search_index(search_json: str, stage: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir: str = std.path.join(stage, "_boris/search")
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text(std.path.join(dir, "search-index.json"), search_json)?
+    write_staged_text(std.path.join(dir, "search-index.json"), search_json)?
 }
 
 /// Prints every link finding and reports whether the target may be published.
@@ -2629,7 +2629,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     for asset in theme_assets.view_of() {
         let dest = std.path.join(stage, asset.rel_path)
         std.sys.Fs.make_dir_all(route_parent(dest))?
-        std.sys.Fs.write(dest, asset.bytes)?
+        write_staged_bytes(dest, asset.bytes.view_of())?
     }
     let static_root: str = effective_static_dir(config)
     let static_assets: Vec<ThemeAsset> = []
@@ -2650,7 +2650,9 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     }
     tm_search = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
-    stats.pages_written = stage_publication_pages(config, pages, stage, stats.changed_sources)?
+    let existing_out: bool = std.sys.Fs.exists(out)? && (std.sys.Fs.lstat(out)?.kind is .Dir)
+    let reused: Set<str> = Set.new<str>()
+    stats.pages_written = stage_publication_pages(config, pages, stage, out, existing_out, stats.changed_sources, cache.reusable_routes, mut reused)?
     let tm_fingerprint: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
     let build_audit_ok: bool = audit_links(config, preflight, pages, mut stats)?
@@ -2675,11 +2677,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     tm_prev = std.sys.Clock.now()
     let proof_dir: str = std.path.join(stage, "_boris/proof")
     std.sys.Fs.make_dir_all(proof_dir)?
-    std.sys.write_text(std.path.join(proof_dir, "artifacts.json"), artifacts)?
+    write_staged_text(std.path.join(proof_dir, "artifacts.json"), artifacts)?
     let previous = prior_evidence(config, artifacts)
     let outcome: ProofOutcome = match previous {
         .Some(proof) => proof,
-        .None => run_proof_checks(config.target, stage, records, pages, artifacts, search, config.html4)?,
+        .None => run_proof_checks(config.target, stage, out, reused, records, pages, artifacts, search, config.html4)?,
     }
     if config.html4 && strict_document_error(outcome.index_html).is_some() {
         return target_failure("InvalidHtml4StrictPage")
@@ -2687,11 +2689,11 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
     let tm_checks: u64 = std.sys.Clock.now() - tm_prev
     tm_prev = std.sys.Clock.now()
     if previous.is_none() {
-        std.sys.write_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json)?
-        std.sys.write_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json)?
-        std.sys.write_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json)?
-        std.sys.write_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json)?
-        std.sys.write_text(std.path.join(proof_dir, "index.html"), outcome.index_html)?
+        write_staged_text(std.path.join(proof_dir, "checks.json"), outcome.checks_json)?
+        write_staged_text(std.path.join(proof_dir, "claims.json"), outcome.claims_json)?
+        write_staged_text(std.path.join(proof_dir, "touches.json"), outcome.touches_json)?
+        write_staged_text(std.path.join(proof_dir, "proof-pack.json"), outcome.proof_pack_json)?
+        write_staged_text(std.path.join(proof_dir, "index.html"), outcome.index_html)?
         if config.incremental {
             stage_evidence_state(stage, config.target, artifacts, outcome)?
             stage_doctor_cache(stage, config.target, pages, outcome.scans, records, search.documents)
@@ -2705,7 +2707,7 @@ fn run_build_target(config: CliConfig, mut stats: BuildStats) -> u8 needs { std.
         obsolete = stale_sitemap(out, marker, records)
         if config.sitemap.is_none() {
             std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
-            std.sys.write_text(std.path.join(stage, marker_path), "\n")?
+            write_staged_text(std.path.join(stage, marker_path), "\n")?
         }
     }
     let conflict: str = staged_output_conflict(stage, out)?

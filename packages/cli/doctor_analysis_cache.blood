@@ -110,7 +110,7 @@ fn stage_doctor_cache(stage: str, target: str, pages: Vec<HtmlPage>, scans: Vec<
         let dir = std.path.join(stage, ".boris-cache/doctor-analysis")
         try {
             std.sys.Fs.make_dir_all(dir)?
-            std.sys.Fs.write_atomic(std.path.join(dir, "${target}.bin"), bytes.view_of())?
+            write_staged_bytes(std.path.join(dir, "${target}.bin"), bytes.view_of())?
         } catch { std.sys.IoError { .. } => return }
     }
 }

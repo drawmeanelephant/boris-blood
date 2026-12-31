@@ -76,6 +76,7 @@ struct RenderCache {
     harvest: Vec<str> = []
     verified: Map<str, str> = Map.new<str, str>()
     dirty: Set<str> = Set.new<str>()
+    reusable_routes: Set<str> = Set.new<str>()
 }
 
 fn prior_manifest(root: str) -> Option<Map<str, PriorPage>> needs { std.sys.Fs } {
@@ -264,6 +265,11 @@ fn plan_cache(config: CliConfig, compiled: boris.core.Compiled, preflight: HtmlP
         stats.changed_sources.insert(page.source_path.clone())
     }
     expand_dirty(compiled.edges, preflight, mut cache)
+    for page in preflight.pages.view_of() {
+        if !cache.dirty.contains(page.id) && cache.verified.lookup(page.id).is_some() {
+            cache.reusable_routes.insert(html_route(page.id))
+        }
+    }
     true
 }
 
@@ -326,10 +332,10 @@ fn stage_manifest(stage: str, config: CliConfig, preflight: HtmlPreflight,
     let entries = if rows.is_empty() { "" } else { "\n${std.text.join(rows, ",\n")}\n  " }
     let json = "{\n  \"format_version\": \"${CACHE_VERSION}\",\n  \"entries\": [${entries}]\n}\n"
     std.sys.Fs.make_dir_all(std.path.join(stage, ".boris-cache"))?
-    std.sys.write_text(std.path.join(stage, ".boris-cache/manifest.json"), json)?
+    write_staged_text(std.path.join(stage, ".boris-cache/manifest.json"), json)?
     let records = if harvest.is_empty() { "" } else { "${std.text.join(harvest, ",\n")}\n" }
     let snapshot = "{\n  \"format\": \"boris-heading-harvest-v3\",\n  \"entries\": [\n${records}  ]\n}\n"
-    std.sys.write_text(std.path.join(stage, ".boris-cache/heading-harvest.json"), snapshot)?
+    write_staged_text(std.path.join(stage, ".boris-cache/heading-harvest.json"), snapshot)?
 }
 
 fn heading_cache_key(material: std.bytes.Bytes, doclinks: [u8]) -> str {
@@ -452,7 +458,7 @@ fn stage_evidence_state(stage: str, target: str, artifacts: str, proof: ProofOut
     let state = evidence_state(target, artifacts, proof)
     let dir = std.path.join(stage, ".boris-cache/evidence-state")
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text(std.path.join(dir, "${target}.json"), state)?
+    write_staged_text(std.path.join(dir, "${target}.json"), state)?
 }
 
 // Compare the canonical state against the current inventory and every live
