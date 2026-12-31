@@ -357,6 +357,29 @@ What this Linux diagnostic cannot prove:
   `setsid`) or are reparented cannot be guaranteed to be killed or reaped by
   this process.
 
+### Collector and gate integration (`--collect-proc-diagnostics`)
+
+`benchmark_release.py --collect-proc-diagnostics` compiles the host platform's
+diagnostic (`scripts/benchmark_darwin_proc.c` on macOS,
+`scripts/benchmark_linux_proc.c` on Linux) outside timed execution and runs one
+untimed diagnostic invocation per scenario (`cold`, `leaf`, `shared`) and
+engine (`zig`, `blood`) under the same sanitized runtime environment. Raw JSON
+records are archived under `process-diagnostics/<scenario>/<engine>.json` with
+their SHA-256 digests and the C source SHA-256 recorded in `metadata.json`.
+Any fork, vfork, new-process clone, exec, abnormal exit, or timeout retains the
+raw JSON record and fails collection.
+
+`benchmark_gate.py` validates archived process-event diagnostics fail-closed
+whenever `metadata.json` marks `process_diagnostics: true` (checking source
+and record SHA-256 digests, schema, `diagnostic == "observed-no-child"`,
+exact compiler command, host OS, exit status, and reaping). Passing
+`--require-proc-diagnostics` to `benchmark_gate.py` rejects archives that do
+not include validated process-event diagnostics; in suite mode, both fixtures
+must agree on `process_diagnostics` and `process_diagnostics_source_sha256`.
+Because these runs remain untimed diagnostics whose notification losslessness
+(Darwin) and untraced-run equivalence (Linux `ptrace`) are unverified,
+`qualification` remains `pending` and the gate still exits nonzero.
+
 ## Process-creation experiments
 
 `python3 scripts/benchmark_process_probe.py` runs untimed Darwin canaries under
