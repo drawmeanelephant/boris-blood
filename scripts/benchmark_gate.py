@@ -9,6 +9,7 @@ import sys
 
 from benchmark_budget import evaluate_attempts
 from benchmark_build import verify
+import benchmark_proc_diag
 from benchmark_release import RUNTIME_SETTINGS, build_command, digest, manifest, screen_host, trees_equal, validate_fixture_pin, verify_proof_inventory
 
 TRUSTED_FIXTURE_PINS = {
@@ -52,7 +53,7 @@ def validate_archived_edits(path, metadata):
     return edits
 
 
-def validate_archive(path, metadata, bound_proof=False):
+def validate_archive(path, metadata, bound_proof=False, require_proc_diagnostics=False):
     """Validate rehearsal evidence integrity, without asserting provenance."""
     if metadata['mode'] != 'rehearsal' or metadata['qualification'] != 'pending' or metadata['collection_status'] != 'complete':
         raise ValueError('unsupported archive mode')
@@ -83,6 +84,13 @@ def validate_archive(path, metadata, bound_proof=False):
         raise ValueError('invalid Boris proof path')
     if bound_proof and metadata.get('runtime_environment') != RUNTIME_SETTINGS:
         raise ValueError('missing or divergent runtime environment')
+    proc_diag = metadata.get('process_diagnostics')
+    if proc_diag is not None and type(proc_diag) is not bool:
+        raise ValueError('invalid process_diagnostics metadata')
+    if require_proc_diagnostics and proc_diag is not True:
+        raise ValueError('missing required process-event diagnostics')
+    if proc_diag is True:
+        benchmark_proc_diag.validate_archive_diagnostics(path, metadata, build_command)
     scenarios = {}
     for scenario in ('cold', 'leaf', 'shared'):
         directory = path / scenario
@@ -196,7 +204,7 @@ def suite_build_records(path, metadata):
     return records
 
 
-def validate_suite(archives, candidate_sha, platform_name):
+def validate_suite(archives, candidate_sha, platform_name, require_proc_diagnostics=False):
     """Check both approved fixture archives; this does not qualify a release."""
     if set(archives) != set(TRUSTED_FIXTURE_PINS) or any(archives[k] is None for k in TRUSTED_FIXTURE_PINS):
         raise ValueError('both approved fixture archives are required')
@@ -217,7 +225,9 @@ def validate_suite(archives, candidate_sha, platform_name):
         validate_platform(metadata, platform_name)
         builds[role] = suite_build_records(path, metadata)
         try:
-            fixtures[role] = validate_archive(path, metadata, bound_proof=True)
+            fixtures[role] = validate_archive(
+                path, metadata, bound_proof=True, require_proc_diagnostics=require_proc_diagnostics,
+            )
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
             raise ValueError(f'{role}: {archive_error(path, exc)}') from exc
         for scenario in ('cold', 'leaf', 'shared'):
@@ -251,7 +261,16 @@ def validate_suite(archives, candidate_sha, platform_name):
         fields = ('source_revision', 'source_tree', 'source_tar_sha256', 'argv', 'build_tool_sha256', 'tool_version', 'environment', 'artifact_path', 'artifact_sha256')
         if any(builds['pinned'][engine][key] != builds['generated'][engine][key] for key in fields):
             raise ValueError(f'{engine} fixture build records differ')
-    return {'fixtures': fixtures, 'host_screen': screen_host(first['observed_host'])}
+    if bool(first.get('process_diagnostics')) != bool(second.get('process_diagnostics')):
+        raise ValueError('fixture archives disagree on process_diagnostics')
+    if first.get('process_diagnostics') is True:
+        if first.get('process_diagnostics_source_sha256') != second.get('process_diagnostics_source_sha256'):
+            raise ValueError('fixture archives disagree on process_diagnostics_source_sha256')
+        proc_diag_summary = {'status': 'observed-no-child', 'qualification': 'pending'}
+    else:
+        proc_diag_summary = {'status': 'missing', 'qualification': 'pending'}
+    return {'fixtures': fixtures, 'host_screen': screen_host(first['observed_host']),
+            'process_diagnostics': proc_diag_summary}
 
 
 def aggregate(states):
@@ -262,7 +281,7 @@ def aggregate(states):
     return 'pending'
 
 
-def suite_verdict(archives, candidate_sha):
+def suite_verdict(archives, candidate_sha, require_proc_diagnostics=False):
     result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for platform_name in ('linux-x86_64', 'macos-arm64'):
         supplied = archives.get(platform_name)
@@ -270,19 +289,24 @@ def suite_verdict(archives, candidate_sha):
             result['platforms'][platform_name] = {'verdict': 'pending', 'reason': 'missing platform suite'}
             continue
         try:
-            suite = validate_suite(supplied, candidate_sha, platform_name)
+            suite = validate_suite(
+                supplied, candidate_sha, platform_name, require_proc_diagnostics=require_proc_diagnostics,
+            )
             fixtures = suite['fixtures']
             states = [row['verdict'] for fixture in fixtures.values() for row in fixture.values()]
             if suite['host_screen']['status'] == 'ineligible':
                 states.append('fail')
-            result['platforms'][platform_name] = {'verdict': aggregate(states), 'fixtures': fixtures, 'host_screen': suite['host_screen'], 'reason': 'rehearsal cannot qualify'}
+            platform_entry = {'verdict': aggregate(states), 'fixtures': fixtures, 'host_screen': suite['host_screen'], 'reason': 'rehearsal cannot qualify'}
+            if 'process_diagnostics' in suite:
+                platform_entry['process_diagnostics'] = suite['process_diagnostics']
+            result['platforms'][platform_name] = platform_entry
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
             result['platforms'][platform_name] = {'verdict': 'fail', 'reason': f'invalid or incomplete fixture suite: {exc}'}
     result['verdict'] = aggregate([p['verdict'] for p in result['platforms'].values()])
     return result
 
 
-def verdict(archives, candidate_sha):
+def verdict(archives, candidate_sha, require_proc_diagnostics=False):
     result = {'candidate_sha': candidate_sha, 'qualification': 'pending', 'platforms': {}}
     for name in ('linux-x86_64', 'macos-arm64'):
         path = archives.get(name)
@@ -295,7 +319,7 @@ def verdict(archives, candidate_sha):
                 result['platforms'][name] = {'verdict': 'fail', 'reason': 'candidate SHA mismatch'}
             else:
                 validate_platform(metadata, name)
-                scenarios = validate_archive(Path(path), metadata)
+                scenarios = validate_archive(Path(path), metadata, require_proc_diagnostics=require_proc_diagnostics)
                 # No current collector verifies all approved host, input,
                 # toolchain, child-RSS and proof requirements. Fail closed.
                 result['platforms'][name] = {'verdict': aggregate([v['verdict'] for v in scenarios.values()]), 'scenarios': scenarios, 'reason': 'rehearsal cannot qualify'}
@@ -311,6 +335,8 @@ def main():
     parser.add_argument('--candidate-sha', required=True)
     parser.add_argument('--linux', type=Path)
     parser.add_argument('--macos', type=Path)
+    parser.add_argument('--require-proc-diagnostics', action='store_true',
+                        help='require validated untimed process-event diagnostics in archives')
     for platform_name in ('linux', 'macos'):
         for fixture in ('pinned', 'generated'):
             parser.add_argument('--' + platform_name + '-' + fixture, type=Path)
@@ -320,9 +346,11 @@ def main():
         if args.linux or args.macos:
             parser.error('single-archive and suite modes cannot be combined')
         result = suite_verdict({'linux-x86_64': {'pinned': args.linux_pinned, 'generated': args.linux_generated},
-                                'macos-arm64': {'pinned': args.macos_pinned, 'generated': args.macos_generated}}, args.candidate_sha)
+                                'macos-arm64': {'pinned': args.macos_pinned, 'generated': args.macos_generated}},
+                               args.candidate_sha, require_proc_diagnostics=args.require_proc_diagnostics)
     else:
-        result = verdict({'linux-x86_64': args.linux, 'macos-arm64': args.macos}, args.candidate_sha)
+        result = verdict({'linux-x86_64': args.linux, 'macos-arm64': args.macos}, args.candidate_sha,
+                         require_proc_diagnostics=args.require_proc_diagnostics)
     print(json.dumps(result, indent=2))
     return 1  # No qualification-capable collection is implemented yet.
 

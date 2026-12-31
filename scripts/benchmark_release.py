@@ -21,6 +21,7 @@ import traceback
 from benchmark_budget import InvalidSample, evaluate_attempts
 import benchmark_filesystem
 import benchmark_power
+import benchmark_proc_diag
 
 SCENARIOS = ("cold", "leaf", "shared")
 RUNTIME_SETTINGS = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC',
@@ -300,6 +301,9 @@ def _collect(args):
         clean_revision(candidate_repo, args.candidate_sha)
         clean_revision(oracle_repo, args.oracle_revision)
     require_proof = getattr(args, 'require_boris_proof', False)
+    collect_proc_diag = bool(getattr(args, 'collect_proc_diagnostics', False))
+    if collect_proc_diag:
+        benchmark_proc_diag.source_for_system(platform.system())
     proof_path = getattr(args, 'proof_path', None)
     if require_proof:
         if proof_path and proof_path != 'dist/_boris/proof':
@@ -364,6 +368,9 @@ def _collect(args):
                 'fixture_manifest': source_manifest, 'edits': {s: {'path': p, 'sha256': hashlib.sha256(b).hexdigest()} for s, (p, b) in edits.items()},
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
                 'rss_method': '/usr/bin/time maximum resident set size; child-tree accounting unverified',
+                'process_diagnostics': collect_proc_diag,
+                'process_diagnostics_source_sha256': None,
+                'process_diagnostics_sha256': None,
                 'checkouts': {'candidate': str(candidate_repo.resolve()), 'oracle': str(oracle_repo.resolve())} if candidate_repo else None,
                 'proof_path': proof_path, 'require_boris_proof': require_proof, 'timeout_seconds': TIMEOUT, 'limits': {'wall_seconds_ratio': 2.0, 'peak_rss_bytes_ratio': 2.0}}
     (archive / 'metadata.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
@@ -455,6 +462,44 @@ def _collect(args):
                 if not retry_reason or not retry_reason.strip():
                     break
             verdicts[scenario] = result
+        if collect_proc_diag:
+            source_path = benchmark_proc_diag.source_for_system(observed_host['system'])
+            helper = benchmark_proc_diag.compile_diagnostic(observed_host['system'], tmp / 'benchmark-proc-diag')
+            diag_digests = {}
+            for scenario in SCENARIOS:
+                diag_digests[scenario] = {}
+                for engine in ('zig', 'blood'):
+                    write_collection_status(archive, 'incomplete', f'collection interrupted during process-diagnostic {scenario} {engine}')
+                    root = tmp / f'diag-{engine}'
+                    if root.exists():
+                        shutil.rmtree(root)
+                    prepare(source, root)
+                    if scenario != 'cold':
+                        prime_log = tmp / 'diag-prime-log'
+                        if prime_log.exists():
+                            shutil.rmtree(prime_log)
+                        primed = run(binaries[engine], root, True, prime_log, tmp / 'runtime')
+                        if not primed['success']:
+                            raise ValueError(f'process diagnostic {scenario} {engine}: prime failed')
+                        edit(root, *edits[scenario])
+                    expected_cmd = build_command(binaries[engine], scenario != 'cold')
+                    code, record = benchmark_proc_diag.run_diagnostic(
+                        helper, expected_cmd, root, tmp / 'runtime', RUNTIME_SETTINGS, timeout=TIMEOUT,
+                    )
+                    diag_path = archive / 'process-diagnostics' / scenario / f'{engine}.json'
+                    diag_path.parent.mkdir(parents=True, exist_ok=True)
+                    diag_path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+                    diag_digests[scenario][engine] = digest(diag_path)
+                    if code != 0:
+                        raise ValueError(f'process diagnostic {scenario} {engine}: {record.get("reason", "rejected")}')
+                    benchmark_proc_diag.validate_record(
+                        record,
+                        expected_system=observed_host['system'],
+                        expected_command=expected_cmd,
+                        timeout_seconds=TIMEOUT,
+                    )
+            metadata['process_diagnostics_source_sha256'] = digest(source_path)
+            metadata['process_diagnostics_sha256'] = diag_digests
     if (manifest(source) != source_manifest
             or (fixture_pin and digest(fixture_pin) != metadata['fixture_pin_sha256'])
             or any(digest(path) != metadata['binaries'][engine]['sha256'] for engine, path in binaries.items())):
@@ -543,6 +588,7 @@ def main():
     p.add_argument('--oracle-repo', type=Path)
     p.add_argument('--expected-input-manifest', type=Path, help='require an exact JSON input manifest')
     p.add_argument('--require-boris-proof', action='store_true', help='require six standard Boris proof files in dist')
+    p.add_argument('--collect-proc-diagnostics', action='store_true', help='run untimed Darwin/Linux process-event diagnostics per scenario and engine')
     p.add_argument('--proof-path', help='relative proof output directory to compare')
     p.add_argument('--interactive-retry', action='store_true', help='ask for load investigation before a noisy-set retry')
     args = p.parse_args()
