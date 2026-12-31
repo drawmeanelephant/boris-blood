@@ -21,10 +21,10 @@ def canonical_sha256(obj):
     return digest(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
 
 
-def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=None):
+def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=None, require_embedded=False):
     verdict_file = stage / 'qualification-verdict.json'
     has_embedded = 'qualification_verdict_sha256' in provenance or verdict_file.exists()
-    if expected_verdict is not None and not has_embedded:
+    if (expected_verdict is not None or require_embedded) and not has_embedded:
         raise RuntimeError('archive does not contain a qualification verdict')
     if not has_embedded:
         return
@@ -69,6 +69,15 @@ def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=No
         raise RuntimeError('qualification verdict blood_binary_sha256 mismatch against provenance')
 
 
+def verify_release_tag(provenance, expected_tag):
+    if expected_tag is None:
+        return
+    if provenance.get('release_tag') != expected_tag:
+        raise RuntimeError(f"release tag mismatch: expected {expected_tag!r}, got {provenance.get('release_tag')!r}")
+    if provenance.get('dirty_worktree') is not False:
+        raise RuntimeError('release-tag archive must come from a clean worktree')
+
+
 def inventory(root):
     return {str(p.relative_to(root)): digest(p.read_bytes()) for p in sorted(root.rglob('*')) if p.is_file()}
 
@@ -78,7 +87,7 @@ def run(binary, cwd, env, *args):
     subprocess.run([str(binary), *args], cwd=cwd, env=env, check=True)
 
 
-def verify(archive, expected_digest, baseline, qualification_verdict=None):
+def verify(archive, expected_digest, baseline, qualification_verdict=None, expected_tag=None):
     if shutil.which('zig'):
         raise RuntimeError('zig detected on native PATH')
     print('host:', platform.platform(), 'native PATH:', os.environ.get('PATH', ''), flush=True)
@@ -104,7 +113,13 @@ def verify(archive, expected_digest, baseline, qualification_verdict=None):
         expected_files = provenance['files_sha256']
         if inventory(stage) != {**expected_files, 'provenance.json': digest((stage / 'provenance.json').read_bytes())}:
             raise RuntimeError('packaged inventory mismatch')
-        verify_embedded_qualification_verdict(stage, provenance, expected_verdict=qualification_verdict)
+        verify_release_tag(provenance, expected_tag)
+        verify_embedded_qualification_verdict(
+            stage,
+            provenance,
+            expected_verdict=qualification_verdict,
+            require_embedded=(expected_tag is not None),
+        )
         env = os.environ.copy()
         env.pop('BORIS_ZIG_ROOT', None)
         env['PATH'] = '/usr/bin:/bin'
@@ -138,8 +153,16 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('--qualification-verdict', type=Path,
                         help='require and match a verifiable qualification verdict JSON inside the archive')
+    parser.add_argument('--expected-tag',
+                        help='require a clean release-tag archive matching this reviewed tag and carrying a verified qualification verdict')
     args = parser.parse_args()
-    verify(args.archive, args.digest, args.baseline, qualification_verdict=args.qualification_verdict)
+    verify(
+        args.archive,
+        args.digest,
+        args.baseline,
+        qualification_verdict=args.qualification_verdict,
+        expected_tag=args.expected_tag,
+    )
 
 
 if __name__ == '__main__':

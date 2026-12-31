@@ -45,15 +45,29 @@ lockfile SHA-256 was
 All 13 output files matched the oracle baseline and invalid validation exited 1.
 This was not a reviewed tag, a clean host, or a hosted macOS 15 run.
 
-As of 2026-12-30, [#26](https://github.com/drawmeanelephant/boris-blood/issues/26)
+As of 2026-12-31, [#26](https://github.com/drawmeanelephant/boris-blood/issues/26)
 maintainer sign-off is recorded and [#32](https://github.com/drawmeanelephant/boris-blood/issues/32)
 is closed (0 gaps in 145 CLI comparisons; see [cli-matrix.md](cli-matrix.md)).
 For [#33](https://github.com/drawmeanelephant/boris-blood/issues/33), thresholds are
-approved and the harness has since gained the standalone Darwin
-process-event diagnostic (#163), host power screening (#165), and
-suite-mode process-command validation (#166), but no qualifying paired
-Blood/Zig runs have been recorded yet. Before any release candidate can
-qualify, obtain a reviewed tag tied to the same revision as passing #33
-evidence. Run and retain logs and digests for both platforms on clean
+approved and the harness includes integrated Darwin/Linux untimed process-event
+diagnostics (`--collect-proc-diagnostics`), attestation drafting
+(`--draft-attestation`), and the qualification-mode release gate (`--qualify`,
+`--emit-verdict`), but dual-platform qualifying runs and operator attestation
+are still pending.
+
+Once a verifiable qualification verdict JSON is emitted by `benchmark_gate.py --qualify --emit-verdict`,
+tie a reviewed Git tag pointing to the measured `HEAD` into packaging and
+verification with:
+
+```sh
+python3 -B scripts/package_rehearsal.py /absolute/output/path \
+  --qualification-verdict VERDICT.json --require-binary-digest-match --release-tag vX.Y.Z
+python3 -B scripts/verify_package.py ARCHIVE BUILDER_SHA256 tests/packaging-docs-sha256.json \
+  --qualification-verdict VERDICT.json --expected-tag vX.Y.Z
+```
+
+`--release-tag` fails closed unless the worktree is clean, `--qualification-verdict`
+is valid for `HEAD` and the current host platform, and `refs/tags/<TAG>^{commit}`
+resolves to `HEAD`. Run and retain logs and digests for both platforms on clean
 hosts without Zig, verify after transfer, and supply the evidence to #35.
 Publication and release approval remain separate manual decisions.
