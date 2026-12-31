@@ -39,6 +39,54 @@ fresh oracle build identifies the deployed pair. The pin's `content/`,
 assets accompanying the deployed binary. The corpus manifest SHA-256 is
 `3ab20b85cdc884b719f68dccc939e778a05804bd877058cbb7fa88f187ebf2af`.
 
+### Previous deployed binary and asset search (2026-12-30: negative result)
+
+A read-only search on 2026-12-30 found **no** retained previous deployed Boris
+executable and matching asset pair for either Linux x86-64 or macOS arm64.
+What was searched:
+
+- **GitHub Releases**: All 13 published `drawmeanelephant/boris` releases
+  (`v2026.12.3` through `v0.5.2`) have zero attached assets (`assets: []`).
+  `drawmeanelephant/boris-blood` and `drawmeanelephant/boris.filed.fyi` have 0
+  releases.
+- **GitHub Deployments and Actions artifacts**: All 136
+  `drawmeanelephant/boris` deployments target `github-pages` only (newest:
+  deployment `8770346691`, run `51155580418`, source `b19bccc3`, built from
+  source on Ubuntu with Zig 0.17.0 via `zig build -Doptimize=ReleaseSafe`).
+  Across all 1,560 `drawmeanelephant/boris` Actions artifacts (110
+  `boris-github-pages-evidence-*` archives plus benchmark, editor, HTML-smoke
+  and standalone-tools summaries), no compiler binary or release archive is
+  retained. `drawmeanelephant/boris-blood` has 0 deployments and only Blood
+  packaging, parity and surrogate-rollback artifacts.
+- **Site deployment repositories**: Workflows in `boris.filed.fyi`,
+  `droids.filed.fyi`, `muse.filed.fyi` and `squirrel.filed.fyi` (`deploy.yml`,
+  `publish-atproto.yml`, `.github/actions/setup-boris/action.yml`) all build
+  Boris from source at pinned commits (`ef23e377` or `5ef49ae2`, Zig 0.16.0)
+  rather than fetching a released executable.
+- **GitHub Packages**: `users/drawmeanelephant/packages?package_type=container`
+  returned HTTP 403 (`read:packages` scope missing on the active `gh` token)
+  and remains unverified.
+- **Local paths and handoff kits**: Checked `~/.local/bin`, `~/.local/src`,
+  `/usr/local/bin`, `/opt/homebrew/bin`, `~/Downloads`, `~/dev/Downloads`,
+  `~/Desktop`, `~/t3` (absent; referenced by `~/.local/bin/boris-refresh`) and
+  `~/dev/boris*`. No Linux x86-64 binary was found anywhere; every local
+  candidate below is `Darwin-arm64` and none is proven to be a deployed binary
+  with matching deployed assets:
+
+| Candidate / origin | Platform | Version | Binary SHA-256 | Notes |
+| --- | --- | --- | --- | --- |
+| `~/dev/boris-agent-kit/boris-agent-kit/bin/boris` (kit `boris-agent-kit-26d4ef243f79.tar.gz`, archive SHA-256 `17091a6378fc10e721449842d5243cd6a40d443a2c4ab4d829e0f26e55d8b038`; commit `26d4ef243f79cea668657c3633efbb976232638b` / `v2026.12.2`, branch `t3/pack-agent-binaries`, Zig 0.17.1) | `Darwin-arm64` | `boris/2026.12.2` | `5ac61b6c38751206018077a40192e22e16ef48346d876728e50dd5e816ae0308` | Agent handoff kit; no bundled site/theme/static assets, no Linux pair, predates deployed `b19bccc3` |
+| `~/.local/bin/boris` (byte-identical to `~/.local/src/boris-0.9.0/zig-out/bin/boris`, commit `66efcfb586b4342fe69d5a51962cb6d201e4dfc2` / `v0.9.0`) | `Darwin-arm64` | `boris/0.9.0` | `e6e860e6c93328ce307350882a295355a9eec1115eb01975697e7e5f157755b8` | Local workstation install, not a deployed release |
+| `~/dev/boris/zig-out/bin/boris` (local checkout HEAD `13c1604c2c00d987b62480da7720e52a3adcbeec`) | `Darwin-arm64` | `boris/0.9.0` | `53346c62923e3c7e5afdb6fdd537e7cb8b4adedfe71daf27bde8b7189974bd9a` | Local working-tree build, not a deployed artifact |
+| `~/dev/boris-shithouse/zig-out/bin/boris` (local checkout HEAD `13c1604c2c00d987b62480da7720e52a3adcbeec`, branch `factory/shithouse-embed-projections`) | `Darwin-arm64` | `boris/0.9.0` | `4be93ecee2cd3afac86250a40eccf088e9989c8a5e1b061caf08e684df108fac` | Local working-tree build, not a deployed artifact |
+| `~/Desktop/puff-pieces/union/bin/boris` (agent kit, commit `c03052155588606b4b94b2482b97c24134c59819`, branch `t3code/binary-kit-custom-site-prompt`, Zig 0.16.0) | `Darwin-arm64` | `boris/0.8.2` | `aba412bd4207a4060f1a64ff80fc7c4c39ad981adf5c76c1033f2c360099c3d2` | Older handoff kit, not a deployed release |
+| `~/Desktop/puff-pieces/squirrel.filed.fyi/boris-agent-kit/bin/boris` (agent kit, commit `a8ef247eca407384081ac9d016981df5caa3087f`, branch `afterparty`, Zig 0.16.0) | `Darwin-arm64` | `boris/0.8.1` | `19a0a364a3e1854c0ba941fda203989f1ba6e2d1298667eb8a42e94bd5eeca45` | Older handoff kit, not a deployed release |
+| `~/Desktop/puff-pieces/*/boris` (7 identical standalone copies in `hy3`, `freebuff-dsflash0731`, `freebuff-mimo`, `freebuff-mimo/mimo-site`, `grok-boris-site`, `freebuff-dspro0813`, `opencode-dsflash0731`) | `Darwin-arm64` | `boris/0.8.1` | `e72b3265172e00595410153acd763fe1319e96b0f460119ef3e096db3843ce40` | Unprovenanced older local copies, not a deployed release |
+
+The #35 rollback gate therefore remains blocked until an operator supplies or
+establishes the actual previous deployed binary and matching asset set (or
+explicitly approves a source-built rollback policy for CI-compiled deployments).
+
 ## Partial macOS experiment
 
 On macOS 27.4 (26D5036l), arm64, Zig 0.17.1, a clean `git archive` of the
