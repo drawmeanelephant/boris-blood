@@ -171,8 +171,6 @@ jobs:
           grep -q '^BLOOD_WORKER_IR_VERIFIED ' "$report"
       - name: Measure local Worker CPU and memory
         shell: bash
-        env:
-          BORIS_ZIG_ROOT: ${{ github.workspace }}/oracle-src
         run: |
           set -eo pipefail
           if [[ "$RUNNER_OS" == "macOS" ]]; then
@@ -188,7 +186,9 @@ jobs:
           echo "$digest  $runtime/workerd.tgz" | shasum -a 256 -c -
           tar -xzf "$runtime/workerd.tgz" -C "$runtime" package/bin/workerd
           export WORKERD="$runtime/package/bin/workerd"
-          node scripts/worker_resources.mjs "$RUNNER_TEMP/boris.wasm" | tee "$RUNNER_TEMP/reports/worker-resources.txt"
+          node hosts/cloudflare-worker/stage.mjs "$RUNNER_TEMP/boris.wasm" "$runtime/worker"
+          cmp LICENSE "$runtime/worker/LICENSE"
+          node scripts/worker_resources.mjs "$runtime/worker/src/boris-embed-small.wasm" | tee "$RUNNER_TEMP/reports/worker-resources.txt"
       - name: Spike validate mismatch (required)
         shell: bash
         run: |

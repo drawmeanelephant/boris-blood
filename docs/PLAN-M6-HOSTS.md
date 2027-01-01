@@ -194,23 +194,28 @@ audit when evidence is enabled. The CLI also validates against harvested
 heading IDs before rendering. Missing wiki targets fail graph validation in
 both hosts. Run `blood test` for direct compiler cases.
 
-Run `node scripts/wasm_probe.mjs --blood [zig-control.wasm]` with the
-pinned host at `BORIS_ZIG_ROOT` (default `~/dev/boris`). The probe runs both modules through the unmodified pinned Worker and ABI
-adapter. It compares HTTP status, response JSON (excluding elapsed time),
-and R2 keys, metadata and bytes for every case. A third run exercises
-Blood through the same host staged with the bounded
-adapter in `hosts/cloudflare-worker/abi.mjs`. To assemble that Worker locally,
-run `node hosts/cloudflare-worker/stage.mjs "$BORIS_ZIG_ROOT" module.wasm new-directory`.
+Run `node scripts/wasm_probe.mjs --blood` to test the local Worker. To compare
+with Zig, append the control Wasm path and set `BORIS_ZIG_ROOT` to the
+pinned checkout. The probe compares the pinned host running both compilers
+with the local Blood Worker, including HTTP status, JSON except elapsed time,
+and R2 keys, metadata and bytes. Only the local host requires bearer
+authentication. The probe uses a disposable token. See the
+[Worker build instructions](../README.md#build-the-cloudflare-worker).
+The Worker calls `boris_compile_worker` for a JSON envelope with `manifest`
+and `evidence`. Blood derives the summary from the same checks that produce
+`claims.json`. The standard `boris_compile` manifest stays unchanged. For older
+modules, the handler reads the claims report instead.
+
 The adapter checks the artifact count and sums all lengths before copying
 the manifest or payloads. It frees the result on both success and rejection.
-Staging replaces the pinned handler's per-character base64 conversion with
-`hosts/cloudflare-worker/base64.mjs`. It uses native typed-array decoding
+The local handler imports `hosts/cloudflare-worker/base64.mjs` for
+native typed-array decoding
 where available and falls back to `atob` for older engines and malformed
-input. Staging fails if the upstream decoder expression changes.
+input.
 The probe builds a fresh freestanding Blood module, requires zero imports and
 exercises malformed requests, freed inputs, a valid IR build, two validation
-failures and recovery on the same instance. With a Zig control it also drives
-the Worker HTTP handler and compares diagnostics and R2 uploads, including
+failures and recovery on the same instance. The HTTP cases cover
+diagnostics and R2 uploads, including
 a nested custom layout with navigation, breadcrumbs, children and escaped
 titles. Invalid paths, missing layouts, unknown, unclosed and duplicate
 markers must yield the same errors and no uploads.
@@ -258,7 +263,7 @@ early rejection does not guarantee recovery from runtime heap exhaustion.
 **Local Worker resource tests**
 
 Run `node scripts/worker_resources.mjs [module.wasm]` from the repo with
-Node 22.24, Python 3 and the pinned Zig export in `BORIS_ZIG_ROOT`.
+Node 22.24 and Python 3.
 Set `WORKERD` to the absolute path of the standalone workerd executable
 or put it on PATH. Without a module argument the test builds Blood Wasm
 with the same toolchain as the ABI probe. CI pins workerd 1.20261223.1
@@ -347,7 +352,7 @@ New Blood (`.blood` under `packages/*/ `, enumerate for parity proveability):
 
 Host invoker (not `boris.core`, not on product build graph):
 
-- `hosts/cloudflare-worker/src/worker.mjs` (borrowed, if updating): limit checks + WASI-trap instantiation + base64↔memory bridge + R2 upload. Per [`hosts/cloudflare-worker/README.md:25-45`] limits table. Or re-use in place by pointing `copy-wasm.sh` at Blood `boris-embed-small.wasm`.
+- `hosts/cloudflare-worker/worker.mjs`: local HTTP entry point for the Blood Wasm compiler.
 - `editor/ui` (Svelte, borrowed verbatim) + thin Zig/Blood host shim that preserves launch-line contract (`editor/README.md:28-45`).
 
 CI probe / harness:

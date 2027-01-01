@@ -69,7 +69,7 @@ export async function instantiate(source) {
  * @param {{exports: WebAssembly.Exports, wasiCalls: string[]}} abi
  * @param {{html?: boolean, evidence?: boolean, layout_path?: string, files: Array<{path: string, bytes: Uint8Array}>}} request
  */
-export function compile(abi, request) {
+export function compile(abi, request, { worker = false } = {}) {
   // Per-call WASI canary. wasiCalls lives on the reused instance, so reset it:
   // a stub fired by an earlier request would otherwise poison every later one.
   abi.wasiCalls.length = 0;
@@ -106,7 +106,8 @@ export function compile(abi, request) {
     const reqPtr = alloc(reqJson.length);
     writeBytes(exp.memory, reqPtr, reqJson);
 
-    handle = exp.boris_compile(reqPtr, reqJson.length);
+    const workerCompile = worker && exp.boris_compile_worker;
+    handle = (workerCompile || exp.boris_compile)(reqPtr, reqJson.length);
     if (handle === 0) {
       const status = exp.boris_last_status();
       const err = new Error(`boris_compile failed status=${status}`);
@@ -120,7 +121,8 @@ export function compile(abi, request) {
     const manPtr = exp.boris_result_manifest_ptr(handle);
     const manLen = exp.boris_result_manifest_len(handle);
     const manifestBytes = readBytes(exp.memory, manPtr, manLen);
-    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+    const decoded = JSON.parse(new TextDecoder().decode(manifestBytes));
+    const manifest = workerCompile ? decoded.manifest : decoded;
 
     const artifacts = [];
     for (let i = 0; i < lengths.length; i++) {
@@ -144,6 +146,7 @@ export function compile(abi, request) {
       status,
       ok: status === 0,
       manifest,
+      ...(workerCompile && { evidence: decoded.evidence }),
       artifacts,
       version: new TextDecoder().decode(
         readBytes(exp.memory, exp.boris_version(), exp.boris_version_len()),

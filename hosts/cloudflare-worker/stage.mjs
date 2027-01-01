@@ -1,6 +1,5 @@
-// Assemble the Blood Worker from the pinned host and our bounded ABI adapter.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,30 +12,25 @@ export function buildWorkerWasm(out) {
   });
 }
 
-export function stageModules(oracle, dir) {
-  const src = join(oracle, "hosts/cloudflare-worker/src");
+export function stageModules(dir, legacyDir) {
+  // Older callers passed an oracle checkout before the destination.
+  const destination = legacyDir ?? dir;
   for (const name of modules) {
-    if (name === "handler.mjs") {
-      const handler = readFileSync(join(src, name), "utf8");
-      const decoder = "Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0))";
-      if (handler.split(decoder).length !== 2) throw new Error("Pinned Worker decoder changed");
-      writeFileSync(join(dir, name), 'import { decodeBase64 } from "./base64.mjs";\n' +
-        handler.replace(decoder, "decodeBase64(file.bytes)"));
-      continue;
-    }
-    const source = name === "abi.mjs" || name === "base64.mjs" ? new URL(name, import.meta.url) : join(src, name);
-    copyFileSync(source, join(dir, name));
+    copyFileSync(new URL(name, import.meta.url), join(destination, name));
   }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [oracle, wasm, destination] = process.argv.slice(2);
-  if (!destination) throw new Error("Usage: node stage.mjs ORACLE WASM NEW_DIRECTORY");
-  const dir = resolve(destination);
+  const args = process.argv.slice(2);
+  if (!args.length || args.length > 3) throw new Error("Usage: node stage.mjs [WASM] NEW_DIRECTORY");
+  const dir = resolve(args.at(-1));
+  const src = join(dir, "src");
   mkdirSync(dir);
-  mkdirSync(join(dir, "src"));
-  stageModules(oracle, join(dir, "src"));
-  copyFileSync(wasm, join(dir, "src/boris-embed-small.wasm"));
-  copyFileSync(join(oracle, "hosts/cloudflare-worker/wrangler.toml"), join(dir, "wrangler.toml"));
-  copyFileSync(join(oracle, "LICENSE"), join(dir, "LICENSE"));
+  mkdirSync(src);
+  const target = join(src, "boris-embed-small.wasm");
+  if (args.length === 1) buildWorkerWasm(target);
+  else copyFileSync(args.at(-2), target);
+  stageModules(src);
+  copyFileSync(new URL("wrangler.toml", import.meta.url), join(dir, "wrangler.toml"));
+  copyFileSync(new URL("../../LICENSE", import.meta.url), join(dir, "LICENSE"));
 }

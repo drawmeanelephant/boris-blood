@@ -606,6 +606,10 @@ pub fn limitation_ids_for(claim_id: str) -> Vec<str> {
     ids
 }
 
+fn evidence_claim_ids() -> [str; 3] {
+    ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+}
+
 fn claims_json(target_name: str, records: Vec<ArtifactRecord>, inventory: ReportDigest, checks: ReportDigest, lines: Vec<CheckLine>, finding_count: u64) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     w_lit(mut b, "{\n  \"format\": \"boris-publication-claims\",\n  \"schema_version\": 1,\n  \"target\": \"${target_name}\",\n  \"artifact_inventory\": {\n    \"path\": \"_boris/proof/artifacts.json\",\n    \"bytes\": ")
@@ -621,7 +625,7 @@ fn claims_json(target_name: str, records: Vec<ArtifactRecord>, inventory: Report
     w_lit(mut b, ",\n    \"format\": \"boris-publication-checks\",\n    \"schema_version\": 1,\n    \"target\": \"${target_name}\",\n    \"check_count\": 3,\n    \"finding_count\": ")
     b.push_u64(finding_count)
     w_lit(mut b, "\n  },\n  \"claims\": [")
-    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    let claim_ids = evidence_claim_ids()
     let statements: [str; 3] = [
         "Every committed artifact record selected by the artifact-integrity check was inspected and matched its declared byte count and SHA-256 digest.",
         "Every committed HTML page selected by the rendered-html check completed the declared structural, route, fragment, and duplicate-ID audit within that check's scope.",
@@ -758,7 +762,7 @@ fn touches_json(target_name: str, records: Vec<ArtifactRecord>, inventory: Repor
         w_json_str_p(mut b, r.kind)
         w_lit(mut b, ",\n        \"status\": \"committed\",\n        \"required\": true\n      }\n    }")
     }
-    let claim_ids: [str; 3] = ["committed-artifacts-match-inventory", "rendered-html-passed-declared-audit", "rendered-search-matches-selected-html"]
+    let claim_ids = evidence_claim_ids()
     for i in 0..lines.len() {
         let line: CheckLine = lines[i]
         w_lit(mut b, ",\n    {\n      \"kind\": \"check\",\n      \"id\": ")

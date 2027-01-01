@@ -74,6 +74,76 @@ Rendering uses the Boris-owned Markdown parser and serializer
 verification, and GitHub Pages plans are implemented as offline artifacts;
 no live publication is performed.
 
+## Build the Cloudflare Worker
+
+Run these commands from the repository root with Node 22, Blood, a
+Wasm-capable Clang and `wasm-ld`. Set `BLOOD_CC` and `BLOOD_WASM_LD` if
+the tools are not on PATH.
+
+```sh
+blood pkg fetch
+node hosts/cloudflare-worker/stage.mjs ../worker-preview
+```
+
+Choose a new output directory. To stage an existing module instead, pass
+its path before the directory. The bundle includes `wrangler.toml`, the
+Worker modules, the Boris compiler built with Blood and both MIT notices. Neither
+staging nor local tests need Zig or its checkout.
+
+Run `node scripts/wasm_probe.mjs --blood` to test the HTTP handler with
+in-memory storage. For a local isolate, install Python 3 and set `WORKERD`
+to the path of `workerd`. Then run:
+
+```sh
+node scripts/worker_resources.mjs ../worker-preview/src/boris-embed-small.wasm
+```
+
+### Authenticate builds and verify storage
+
+Use the Worker only for trusted authors. Set `BORIS_COMPILE_TOKEN` as a
+Worker secret with a random, high-entropy value. Never put it in
+`wrangler.toml`, browser code, or the source bundle. Send
+`Authorization: Bearer <token>` over HTTPS with `POST /compile`.
+Without a configured token the Worker returns 503. Missing or incorrect
+credentials return 401 before the Worker reads the body. `GET /health`
+requires no token.
+
+The staged config binds `ARTIFACTS` to `boris-embed-artifacts`. Choose a
+dedicated R2 bucket before deployment. A caller can set `r2_prefix` and
+overwrite objects under that prefix. Successful responses list each
+artifact's `r2_key`. Staging does not provision a bucket or deploy the Worker.
+
+To check local R2 persistence, make Miniflare 5 available to Node as a
+test tool, then run:
+
+```sh
+node scripts/worker_r2.mjs ../worker-preview
+```
+
+The test uses a temporary token and local storage. It checks rejected
+requests, restarts the Worker, and verifies stored keys, content types,
+and file digests without contacting a live bucket.
+
+### Live Cloudflare smoke test, 2027-01-01
+
+The `boris-blood-preview` Worker compiled the [sample site](hosts/cloudflare-worker/fixtures/valid)
+on Cloudflare using Blood WebAssembly, without Zig. Worker version
+`ce20b586-4b9e-4c42-96fa-db7ee1f57c9a` used the separate private R2 bucket
+`boris-blood-preview-artifacts`.
+
+| Request | Observed result |
+|---|---|
+| [GET /health](https://boris-blood-preview.drawmeanelephant.workers.dev/health) | 200 without authentication |
+| POST /compile with a missing or incorrect token | 401 in both cases |
+| Authenticated compile with a missing parent | 422 and no R2 keys in the response |
+| Authenticated compile with HTML and evidence enabled | 200 and nine R2 objects |
+
+All nine objects downloaded from `smoke/first/` matched a fresh local Blood
+compile byte for byte: one HTML page, four compiler JSON files, and four
+proof reports. Each object also matched the size and SHA-256 in the response.
+This test covered one site. It did not change production routes or switch
+the publisher from Zig.
+
 ## Contributing
 
 Pick a milestone task, reproduce the expected behavior and add a focused

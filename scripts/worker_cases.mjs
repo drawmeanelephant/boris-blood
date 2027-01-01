@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { LIMITS } from "../hosts/cloudflare-worker/limits.mjs";
 
-export function workerCases(oracle, LIMITS) {
+export function workerCases() {
   const file = (path, text) => ({ path, bytes: Buffer.from(text).toString("base64") });
   const custom = layout => ({
     html: true, layout_path: "custom.html", r2_prefix: "test",
@@ -24,9 +24,9 @@ export function workerCases(oracle, LIMITS) {
   for (let i = 0; i < LIMITS.maxOutputBytes / LIMITS.maxFileBytes; i++) {
     oversized.files.push(file(`page-${i}.md`, "---\nparent: index\n---\n# Page\n"));
   }
-  const fixture = resolve(oracle, "hosts/cloudflare-worker/fixtures/valid");
+  const fixture = new URL("../hosts/cloudflare-worker/fixtures/valid/", import.meta.url);
   const full = { html: true, evidence: true, files: ["index.md", "layouts/main.html"].map(path => ({
-    path, bytes: readFileSync(join(fixture, path)).toString("base64"),
+    path, bytes: readFileSync(new URL(path, fixture)).toString("base64"),
   })), r2_prefix: "test" };
   const pages = { ...full, files: [...full.files] };
   for (let i = 0; i < LIMITS.maxFiles - full.files.length; i++) {

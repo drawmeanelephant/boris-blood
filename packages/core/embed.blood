@@ -27,7 +27,10 @@ fn json_artifact(path: str, move json: str) -> EmbedArtifact {
     EmbedArtifact { path: path.clone(), media_type: "application/json", bytes: std.text.into_bytes(move json) }
 }
 
+pub struct EmbedClaim { pub id: str, pub status: str }
+
 pub struct EmbedResult {
+    pub claims: Vec<EmbedClaim> = []
     pub ok: bool
     pub diagnostics: Vec<Diagnostic>
     pub artifacts: Vec<EmbedArtifact>
@@ -148,6 +151,7 @@ pub fn compile_bytes(files: Vec<BundleFile>, config: EmbedConfig) -> EmbedResult
     let ok = compiled.diagnostics.is_empty()
     let manifest: str = if ok { manifest_json(compiled.pages, "") } else { "" }
     let artifacts: Vec<EmbedArtifact> = []
+    let claims: Vec<EmbedClaim> = []
     if ok {
         artifacts.push(json_artifact("manifest.json", manifest.clone()))
         artifacts.push(json_artifact("graph.json", graph_json(compiled.pages, compiled.edges)))
@@ -187,10 +191,10 @@ pub fn compile_bytes(files: Vec<BundleFile>, config: EmbedConfig) -> EmbedResult
                 artifacts.push(EmbedArtifact { path: canon.clone(), media_type: mt.clone(), bytes: files[i].bytes.clone() })
             }
         }
-        if config.evidence { emit_evidence(mut artifacts) }
+        if config.evidence { claims = emit_evidence(mut artifacts) }
     }
     EmbedResult {
-        ok: ok, diagnostics: diagnostic_records(compiled), artifacts: artifacts, manifest_json: manifest,
+        ok: ok, diagnostics: diagnostic_records(compiled), claims, artifacts: artifacts, manifest_json: manifest,
         compiler_id: compiler_id(compiled.pages), schema_version: schema_version(compiled.pages),
     }
 }
