@@ -60,6 +60,23 @@ fn bm_test_assert_file(path: str, expected: str) needs { std.sys.Fs } fails { st
     assert std.sys.Fs.read(path)? == std.bytes.of_str(expected)
 }
 
+/// Old output `O0` reused by recovery and failure packs.
+fn bm_write_fixture_o0(target: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(target, "empty-old")) { return false }
+    if !bm_make_dir(std.path.join(target, "nested")) { return false }
+    if !bm_write_bytes_file(std.path.join(target, "nested/old.bin"), [0, 255, 10]) { return false }
+    if !bm_write_text_file(std.path.join(target, "old.txt"), "old output\n") { return false }
+    true
+}
+
+/// Complete uncommitted stage `S1`.
+fn bm_write_fixture_s1(target: str) -> bool needs { std.sys.Fs } {
+    if !bm_make_dir(std.path.join(target, "empty-stage")) { return false }
+    if !bm_write_text_file(std.path.join(target, "new.txt"), "new stage\n") { return false }
+    if !bm_write_bytes_file(std.path.join(target, "partial.bin"), [0, 255]) { return false }
+    true
+}
+
 fn bm_test_seed_o0(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_o0(target) }
 fn bm_test_seed_s1(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_s1(target) }
 fn bm_test_seed_o1(target: str) -> bool needs { std.sys.Fs } { bm_write_fixture_o1(target) }
@@ -690,7 +707,7 @@ test "lock contention and path preflight mutations are rejected before any mutat
         // regular file and symlink variants at each top-level path
         let kinds: Vec<str> = ["regular", "symlink", "dangling"]
         for kind in kinds.view_of() {
-            let slot_names: Vec<str> = ["publication".clone(), "stage".clone(), "backup".clone()]
+            let slot_names: Vec<str> = ["publication", "stage", "backup"]
             for slot in slot_names.view_of() {
                 let base: str = std.path.join(root, "${kind}-${slot}")
                 let pub: str = std.path.join(base.clone(), "site")

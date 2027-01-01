@@ -56,31 +56,6 @@ fn bp_test_prune_absent(path: str) -> bool needs { std.sys.Fs } {
     !bp_test_exists(path)
 }
 
-test "publication routes validate IDs and map pages and assets exactly" {
-    assert bm_route_page_id_valid("index")
-    assert bm_route_page_id_valid("journal/first")
-    assert bm_route_page_id_valid("a1/b-2")
-    assert !bm_route_page_id_valid("")
-    assert !bm_route_page_id_valid("Hello")
-    assert !bm_route_page_id_valid("a//b")
-    assert !bm_route_page_id_valid("a/")
-    assert !bm_route_page_id_valid("/a")
-    assert !bm_route_page_id_valid("-a")
-    assert !bm_route_page_id_valid("a--b")
-    assert !bm_route_page_id_valid("_assets/x")
-    assert bm_route_page_path("journal/first") == .Some("journal/first/index.html")
-    assert bm_route_page_path("index") == .Some("index/index.html")
-    assert bm_route_page_path("Bad") == .None
-    assert bm_route_page_url("journal/first") == "/journal/first/"
-    assert bm_route_page_url("index") == "/index/"
-    assert bm_route_page_url("Bad") == ""
-    assert bm_route_asset_path("img/a & 雪%20.png") == .Some("_assets/img/a & 雪%20.png")
-    assert bm_route_asset_path("../escape") == .None
-    assert bm_route_asset_path("/abs") == .None
-    assert bm_route_asset_url("img/a & 雪%20.png") == .Some("/_assets/img/a%20%26%20%E9%9B%AA%2520.png")
-    assert bm_route_asset_url("img/a-b._~Z9.png") == .Some("/_assets/img/a-b._~Z9.png")
-}
-
 test "publication shell, escaping, component script inclusion and pinned assets" {
     let body: str = "<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n"
     assert bm_publication_page_html("Hello", body.clone(), false) == "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Hello</title>\n<link rel=\"stylesheet\" href=\"/_bloodmark/site-v1.css\">\n</head>\n<body>\n<main>\n<h1 id=\"hello\">Hello</h1>\n<p>Welcome.</p>\n</main>\n</body>\n</html>\n"
@@ -116,7 +91,7 @@ test "production publish renders a complete site tree and leaves staging clean" 
         std.sys.write_text(std.path.join(content, "pages/hello.bmark"),
             "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Hello\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n")?
         let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
-        args.push("--output-dir".clone())
+        args.push("--output-dir")
         args.push(artifacts.clone())
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
@@ -184,7 +159,7 @@ test "production publish stages route fixture pages, asset bytes, CSS, island an
         let asset_bytes: [u8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8, 0u8, 0u8, 0u8, 13u8, 73u8, 72u8, 68u8, 82u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 8u8, 2u8, 0u8, 0u8, 0u8, 144u8, 119u8, 83u8, 222u8, 0u8, 0u8, 0u8, 12u8, 73u8, 68u8, 65u8, 84u8, 120u8, 156u8, 99u8, 248u8, 255u8, 255u8, 63u8, 0u8, 5u8, 254u8, 2u8, 254u8, 13u8, 239u8, 70u8, 184u8, 0u8, 0u8, 0u8, 0u8, 73u8, 69u8, 78u8, 68u8, 174u8, 66u8, 96u8, 130u8]
         assert bm_write_bytes_file(std.path.join(content, "img/a & 雪%20.png"), asset_bytes)
         let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
-        args.push("--output-dir".clone())
+        args.push("--output-dir")
         args.push(artifacts.clone())
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
@@ -198,7 +173,7 @@ test "production publish stages route fixture pages, asset bytes, CSS, island an
         assert std.sys.Fs.read_text(std.path.join(publication.clone(), "_bloodmark/site-v1.css"))? == BM_SITE_CSS_TEXT
         assert std.sys.Fs.read_text(std.path.join(publication.clone(), "_bloodmark/islands-v1.js"))? == BM_ISLAND_JS_TEXT
         bp_test_assert_tree(artifacts.clone(), ["dependencies.json", "report.json", "sources.json"])?
-        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))? == "{\"edges\":[{\"at\":{\"end\":209,\"path\":\"source.bmark\",\"start\":183},\"from\":{\"id\":\"journal/first\",\"kind\":\"page\"},\"include_chain\":[],\"relation\":\"uses_asset\",\"to\":{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"}}],\"format\":\"bloodmark-dependencies/1\",\"nodes\":[{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"},{\"id\":\"journal/first\",\"kind\":\"page\"}]}\n"
+        assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "dependencies.json"))? == "{\"edges\":[{\"at\":{\"end\":242,\"path\":\"source.bmark\",\"start\":169},\"from\":{\"id\":\"journal/first\",\"kind\":\"page\"},\"include_chain\":[],\"relation\":\"uses_asset\",\"to\":{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"}}],\"format\":\"bloodmark-dependencies/1\",\"nodes\":[{\"id\":\"img/a & 雪%20.png\",\"kind\":\"asset_file\"},{\"id\":\"journal/first\",\"kind\":\"page\"}]}\n"
         assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "sources.json"))? == "{\"format\":\"bloodmark-sources/1\",\"sources\":[]}\n"
         assert std.sys.Fs.read_text(std.path.join(artifacts.clone(), "report.json"))? == "{\"asset_url\":\"/_assets/img/a%20%26%20%E9%9B%AA%2520.png\",\"page_url\":\"/journal/first/\"}\n"
         assert !bp_test_exists(bm_sibling_path(publication.clone(), ".bloodmark-stage"))
@@ -223,7 +198,7 @@ test "production publish preserves existing publication and emits no artifacts o
             "const DOCUMENT: Document = Document {\n  id: \"hello\",\n  title: \"Hello\",\n  needs: [],\n  body: [\n    Heading { level: 1, id: \"hello\", text: \"Other\" },\n    Paragraph { content: [Text { text: \"Welcome.\" }] },\n    Pony {},\n  ],\n}\n")?
         assert bm_write_fixture_o0(publication.clone())
         let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
-        args.push("--output-dir".clone())
+        args.push("--output-dir")
         args.push(artifacts.clone())
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 1 && run.stdout.len() == 0
@@ -253,13 +228,13 @@ test "production publish renders resolved wiki and citation pages with shell and
         std.sys.write_text(std.path.join(content, "target.bmark"),
             "const DOCUMENT: Document = Document { id: \"target\", title: \"Target\", needs: [], body: [Heading { level: 1, id: \"intro\", text: \"Target\" }] }\n")?
         let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
-        args.push("--output-dir".clone())
+        args.push("--output-dir")
         args.push(artifacts.clone())
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 0 && run.stdout.len() == 0
         let err: str = std.text.from_utf8(run.stderr)?
         assert err.starts_with("[{\"code\":\"WEXTERNAL\",\"path\":\"home.bmark\"")
-        assert err.contains("external URL \\\"mailto:ref@example.com\\\" is not checked")
+        assert err.contains("external URL is unverified")
         bp_test_assert_tree(publication.clone(), [
             "_bloodmark/", "_bloodmark/site-v1.css",
             "home/", "home/index.html", "target/", "target/index.html",
@@ -299,7 +274,7 @@ test "production publish follows only in-root asset symlinks and rejects source 
         assert bm_write_bytes_file(std.path.join(content, "real.png"), [1, 2, 3])
         std.sys.Fs.symlink("real.png", std.path.join(content, "alias.png"))?
         let args: Vec<str> = bp_test_publish_args(content.clone(), publication.clone(), trace.clone())
-        args.push("--output-dir".clone())
+        args.push("--output-dir")
         args.push(artifacts.clone())
         let run: BpTestRun = bp_test_run_publish(args)
         assert run.code == 0 && run.stdout.len() == 0 && run.stderr.len() == 0
@@ -322,7 +297,7 @@ test "production publish follows only in-root asset symlinks and rejects source 
             "const DOCUMENT: Document = Document { id: \"t\", title: \"T\", needs: [], body: [Heading { level: 1, id: \"t\", text: \"T\" }] }\n")?
         std.sys.Fs.symlink("target.bmark", std.path.join(bad_content, "alias.bmark"))?
         let bad_args: Vec<str> = bp_test_publish_args(bad_content.clone(), bad_publication.clone(), bad_trace.clone())
-        bad_args.push("--output-dir".clone())
+        bad_args.push("--output-dir")
         bad_args.push(bad_artifacts.clone())
         let bad: BpTestRun = bp_test_run_publish(bad_args)
         assert bad.code == 1 && bad.stdout.len() == 0

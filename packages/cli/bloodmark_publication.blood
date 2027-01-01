@@ -48,91 +48,6 @@ fn bm_publication_text(mut b: std.bytes.Bytes) -> str {
     }
 }
 
-fn bm_route_segment_valid(segment: str) -> bool {
-    let bytes: [u8] = segment
-    if bytes.len() == 0 { return false }
-    let need_word: bool = true
-    for c in bytes {
-        let letter = (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
-        if letter { need_word = false }
-        else if c == 45 {
-            if need_word { return false }
-            need_word = true
-        } else { return false }
-    }
-    !need_word
-}
-
-/// Page IDs are slash-separated lowercase ASCII segments matching
-/// `[a-z0-9]+(-[a-z0-9]+)*`.
-pub fn bm_route_page_id_valid(id: str) -> bool {
-    if id.len() == 0 || id.len() > 1024 { return false }
-    if id.starts_with("/") || id.ends_with("/") { return false }
-    let segments: Vec<str> = id.split("/")
-    if segments.is_empty() { return false }
-    for segment in segments.view_of() {
-        if !bm_route_segment_valid(segment) { return false }
-    }
-    let first: str = segments[0]
-    if first == "_assets" || first == "_bloodmark" { return false }
-    true
-}
-
-pub fn bm_route_page_path(id: str) -> Option<str> {
-    if !bm_route_page_id_valid(id) { return .None }
-    .Some("${id}/index.html")
-}
-
-fn bm_route_page_url(id: str) -> str {
-    if !bm_route_page_id_valid(id) { return "" }
-    "/${id}/"
-}
-
-fn bm_route_asset_path_valid(asset: str) -> bool {
-    if asset.is_empty() || asset.starts_with("/") || asset.contains("\\") || asset.contains("?") || asset.contains("#") { return false }
-    let bytes: [u8] = asset
-    for c in bytes {
-        if c == 0 || c < 32 || c == 127 { return false }
-    }
-    for segment in asset.split("/") {
-        if segment.is_empty() || segment == "." || segment == ".." { return false }
-    }
-    true
-}
-
-fn bm_route_asset_path(asset: str) -> Option<str> {
-    if !bm_route_asset_path_valid(asset) { return .None }
-    .Some("_assets/${asset}")
-}
-
-fn bm_route_hex_upper(value: u8) -> u8 {
-    if value < 10 { 48 + value } else { 65 + (value - 10) }
-}
-
-fn bm_route_unreserved(c: u8) -> bool {
-    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
-        c == 45 || c == 46 || c == 95 || c == 126
-}
-
-/// Percent-encode each asset URL segment's UTF-8 bytes except ASCII letters,
-/// digits and `-._~`; never decode authored percent signs.
-fn bm_route_asset_url(asset: str) -> Option<str> {
-    if !bm_route_asset_path_valid(asset) { return .None }
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    b.push_str("/_assets/")
-    let bytes: [u8] = asset
-    for c in bytes {
-        if c == 47 { b.push_byte(47) }
-        else if bm_route_unreserved(c) { b.push_byte(c) }
-        else {
-            b.push_byte(37)
-            b.push_byte(bm_route_hex_upper(c / 16))
-            b.push_byte(bm_route_hex_upper(c % 16))
-        }
-    }
-    .Some(bm_publication_text(mut b))
-}
-
 fn bm_publication_escape_into(mut b: std.bytes.Bytes, value: str, attribute: bool) {
     let bytes: [u8] = value
     for byte in bytes {
@@ -570,7 +485,7 @@ fn bm_publish_content_build(mut s: BmPubSession, config: BmPublishConfig) -> BmC
     }
     s.complete("stage-write")
     BmContentBuild {
-        outcome: bm_outcome_success_stderr(warnings.clone()),
+        outcome: bm_outcome_success_stderr(warnings),
         artifacts: artifacts,
     }
 }
