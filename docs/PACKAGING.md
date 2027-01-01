@@ -92,7 +92,10 @@ untagged rehearsal.
 
 For the manual workflows, select the measured ref and supply the same
 `qualification_verdict_base64` to **Packaging rehearsal** and **Surrogate
-rollback rehearsal**. Generate the single-line value from the approved file:
+rollback rehearsal**. The rollback dispatch requires the measured source SHA,
+both platform archive SHA-256 values, and all four Actions artifact ID/ZIP
+SHA-256 inputs from the verified packages; none has an embedded default.
+Generate the single-line verdict value from the approved file:
 
 ```sh
 python3 -c 'import base64, pathlib; print(base64.b64encode(pathlib.Path("VERDICT.json").read_bytes()).decode())'

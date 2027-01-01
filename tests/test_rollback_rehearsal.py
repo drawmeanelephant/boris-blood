@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -212,6 +213,56 @@ class RollbackRehearsalTests(unittest.TestCase):
             subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True, env=env)
             with self.assertRaisesRegex(ValueError, 'oracle revision mismatch'):
                 rb.verify_oracle_revision(repo)
+
+
+class RollbackWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = (ROOT / '.github/workflows/rollback-rehearsal.yml').read_text()
+
+    def input_block(self, name):
+        match = re.search(
+            rf'(?ms)^      {re.escape(name)}:\n(.*?)(?=^      \S|\Z)',
+            self.workflow,
+        )
+        self.assertIsNotNone(match, name)
+        return match.group(1)
+
+    def test_candidate_and_artifact_inputs_are_required_without_defaults(self):
+        for name in (
+            'linux_artifact_id', 'linux_artifact_sha256',
+            'macos_artifact_id', 'macos_artifact_sha256',
+            'expected_source_sha', 'linux_archive_sha256', 'macos_archive_sha256',
+        ):
+            with self.subTest(input=name):
+                block = self.input_block(name)
+                self.assertIn('        required: true\n', block)
+                self.assertNotIn('        default:', block)
+
+    def test_artifact_shell_has_no_embedded_fallbacks(self):
+        self.assertNotRegex(self.workflow, r'ARTIFACT_(ID|SHA)="\$\{[A-Z_]+:-')
+        for assignment in (
+            'ARTIFACT_ID="$LINUX_ARTIFACT_ID"',
+            'ARTIFACT_SHA="$LINUX_ARTIFACT_SHA256"',
+            'ARTIFACT_ID="$MACOS_ARTIFACT_ID"',
+            'ARTIFACT_SHA="$MACOS_ARTIFACT_SHA256"',
+        ):
+            self.assertIn(assignment, self.workflow)
+
+    def test_rehearsal_cli_requires_candidate_binding(self):
+        result = subprocess.run(
+            ['python3', str(ROOT / 'scripts/rollback_rehearsal.py')],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('--expected-source-sha', result.stderr)
+        self.assertIn('--expected-archive-sha256', result.stderr)
+
+    def test_unpack_requires_explicit_candidate_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(TypeError):
+                rb.unpack(Path(tmp) / 'missing.tar.gz', 'macos', Path(tmp))
 
 
 if __name__ == '__main__':
