@@ -30,8 +30,14 @@ building the candidate. Use the same account, CPU allocation and `TMPDIR`
 as the collector. The command checks the actual temporary filesystem and
 reports power, CPU and memory observations without running a benchmark.
 Exit `1` means an observed condition blocks qualification. Exit `0` means
-`unverified`, not approved. Review unknowns and verify dedicated allocation
-and isolation separately. The collector repeats the screen at run time.
+`unverified`, not approved. The collector repeats the screen at run time.
+
+Use one host per platform for both engines and both fixtures. Record the
+actual CPU, memory, storage and power observations. The release comparison
+does not prescribe a CPU model, core count, RAM size, filesystem or disk
+type. This supersedes the hardware prerequisites in historical rehearsals
+below. Review competing workloads and confirm the host used for each suite;
+matching metadata alone cannot identify a machine.
 
 Collectors take a nonblocking advisory lock in the current account's private
 home-directory lock folder before touching an archive. It is shared across
@@ -118,8 +124,8 @@ Without it, a noisy result remains inconclusive. Any exceeded median is a failur
 
 ## Outstanding before qualification
 
-- Verify dedicated host identity, isolation, power, storage and build
-  provenance against the approved requirements on both platforms.
+- Verify both engines ran on the same host across both fixtures per platform.
+  Check the build provenance and recorded conditions before accepting the run.
 - Verify fixture provenance and approved edit coverage in qualifying runs;
   the pinned export and deterministic fixture have rehearsal pins and local
   untimed oracle smoke comparisons, not qualifying measurements.
@@ -187,19 +193,17 @@ directory, outside measured runs. It records filesystem type and, when
 observable, network/local and rotational properties without storing the mount
 path or disk identifier. Linux uses the longest matching mountinfo entry and
 sysfs rotational information; macOS uses `df` and `diskutil` information.
-Unknown or ambiguous values remain unverified. The suite recomputes its host
-screen from observations and rejects non-APFS macOS, non-ext4 Linux, known
-network storage and known rotational storage. Matching observations do not
-establish approved host identity, local SSD, isolation or qualification.
+The gate compares the full observed host record and host description across
+both fixtures. Different observations invalidate the suite, even if both
+hosts would pass preflight separately.
 The collector also observes host power settings before and after collection,
 outside measured runs, without storing battery percentages or device
 identifiers: macOS reads `pmset -g batt` (AC vs. battery) and `pmset -g`
 (`lowpowermode`); Linux reads `/sys/class/power_supply` and allocated CPU
 `cpufreq/scaling_governor` values. A change between start and end fails
-collection. The suite recomputes its host screen and rejects battery power,
-macOS Low Power Mode, mixed frequency governors, and non-`performance` Linux
-governors; unobservable values remain unverified. Matching power observations
-do not establish thermal stability, turbo state, isolation or qualification.
+collection. The screen rejects battery power, Low Power Mode, mixed
+governors and malformed observations. Unknown power settings remain
+unverified. A uniform Linux governor need not be named `performance`.
 For each suite archive, collect with `--require-boris-proof`; this selects
 `dist/_boris/proof` and requires all six standard proof files. The suite checks
 the retained proof bytes against the corresponding output subtree for every
@@ -728,9 +732,10 @@ verdict file written) unless all of the following hold:
   `process-tree-rss` because the collector does not measure it.
 - The attestation JSON binds to the exact `candidate_sha`, `PINNED_ORACLE`,
   and each platform's `suite_sha256`, `observed_host_sha256`, `blood_binary_sha256`, and
-  `zig_binary_sha256`, with explicit `true` verifications for host identity,
-  dedicated isolation, local SSD, power/thermal stability, clean no-Zig
-  runtime, complete proof inventory, and approved RSS protocol.
+  `zig_binary_sha256`. For each platform, record the host ID, confirm
+  `same_host_verified` for both engines and fixtures and confirm
+  `clean_no_zig_verified` on a separate clean installation. Regenerate old
+  drafts. Complete proof inventory and RSS method approval remain mandatory.
 
 On pass (exit code `0`), `--emit-verdict` writes a self-verifying
 `boris-benchmark-qualification-verdict` JSON artifact carrying `candidate_sha`,

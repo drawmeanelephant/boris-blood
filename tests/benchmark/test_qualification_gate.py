@@ -115,10 +115,7 @@ def make_attestation():
         'platforms': {
             'linux-x86_64': {
                 'host_id': 'xeon-4c-dedicated-01',
-                'host_identity_verified': True,
-                'dedicated_isolation_verified': True,
-                'local_ssd_verified': True,
-                'power_thermal_verified': True,
+                'same_host_verified': True,
                 'clean_no_zig_verified': True,
                 'blood_binary_sha256': LINUX_BLOOD_SHA,
                 'zig_binary_sha256': LINUX_ZIG_SHA,
@@ -127,10 +124,7 @@ def make_attestation():
             },
             'macos-arm64': {
                 'host_id': 'm4-16g-dedicated-01',
-                'host_identity_verified': True,
-                'dedicated_isolation_verified': True,
-                'local_ssd_verified': True,
-                'power_thermal_verified': True,
+                'same_host_verified': True,
                 'clean_no_zig_verified': True,
                 'blood_binary_sha256': MACOS_BLOOD_SHA,
                 'zig_binary_sha256': MACOS_ZIG_SHA,
@@ -299,7 +293,7 @@ class QualificationGateTests(unittest.TestCase):
             ('different_run', lambda a: a['platforms']['macos-arm64'].__setitem__('suite_sha256', '9' * 64)),
             ('missing_suite', lambda a: a['platforms']['linux-x86_64'].pop('suite_sha256')),
             ('incomplete_proof', lambda a: a['proof_inventory'].__setitem__('complete', False)),
-            ('unverified_isolation', lambda a: a['platforms']['linux-x86_64'].__setitem__('dedicated_isolation_verified', False)),
+            ('unverified_same_host', lambda a: a['platforms']['linux-x86_64'].__setitem__('same_host_verified', False)),
             ('unverified_no_zig', lambda a: a['platforms']['macos-arm64'].__setitem__('clean_no_zig_verified', False)),
             ('mismatched_host_sha', lambda a: a['platforms']['macos-arm64'].__setitem__('observed_host_sha256', '9' * 64)),
             ('mismatched_binary_sha', lambda a: a['platforms']['linux-x86_64'].__setitem__('blood_binary_sha256', '9' * 64)),
@@ -376,7 +370,7 @@ class QualificationGateTests(unittest.TestCase):
             self.assertEqual(draft['platforms']['macos-arm64']['blood_binary_sha256'], MACOS_BLOOD_SHA)
             self.assertFalse(draft['proof_inventory']['complete'])
             self.assertFalse(draft['rss_protocol']['approved'])
-            self.assertFalse(draft['platforms']['macos-arm64']['dedicated_isolation_verified'])
+            self.assertFalse(draft['platforms']['macos-arm64']['same_host_verified'])
 
             # Unmodified draft must fail --qualify closed.
             suites = [make_suite('linux-x86_64'), make_suite('macos-arm64')]
@@ -399,10 +393,7 @@ class QualificationGateTests(unittest.TestCase):
             for pname, hid in (('linux-x86_64', 'xeon-host-01'), ('macos-arm64', 'm4-host-01')):
                 draft['platforms'][pname]['host_id'] = hid
                 for flag in (
-                    'host_identity_verified',
-                    'dedicated_isolation_verified',
-                    'local_ssd_verified',
-                    'power_thermal_verified',
+                    'same_host_verified',
                     'clean_no_zig_verified',
                 ):
                     draft['platforms'][pname][flag] = True

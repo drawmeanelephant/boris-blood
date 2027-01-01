@@ -103,13 +103,15 @@ class ProvenanceTests(unittest.TestCase):
         m2 = {'system': 'Darwin', 'machine': 'arm64', 'cpu': 'Apple M2', 'ram_bytes': 16 * 1024 ** 3}
         self.assertEqual(benchmark_release.screen_host(m2)['status'], 'unverified')
         self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4'})['status'], 'unverified')
-        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M3'})['status'], 'ineligible')
-        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4', 'ram_bytes': 8 * 1024 ** 3})['status'], 'ineligible')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M3'})['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'cpu': 'Apple M4', 'ram_bytes': 8 * 1024 ** 3})['status'], 'unverified')
         linux = {'system': 'Linux', 'machine': 'x86_64', 'cpu': 'Intel Xeon', 'ram_bytes': None}
         self.assertEqual(benchmark_release.screen_host(linux)['status'], 'unverified')
-        self.assertEqual(benchmark_release.screen_host({**linux, 'cpu': 'AMD Ryzen'})['status'], 'ineligible')
-        self.assertEqual(benchmark_release.screen_host({**linux, 'physical_cores_allocated': 3})['status'], 'ineligible')
+        self.assertEqual(benchmark_release.screen_host({**linux, 'cpu': 'AMD Ryzen'})['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**linux, 'physical_cores_allocated': 3})['status'], 'unverified')
         self.assertEqual(benchmark_release.screen_host({**linux, 'physical_cores_allocated': 4})['status'], 'unverified')
+        self.assertEqual(benchmark_release.screen_host({**linux, 'machine': 'arm64'})['status'], 'ineligible')
+        self.assertEqual(benchmark_release.screen_host({**m2, 'machine': 'x86_64'})['status'], 'ineligible')
 
     def test_build_record_binds_source_command_and_binary(self):
         with tempfile.TemporaryDirectory() as tmp:

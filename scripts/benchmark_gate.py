@@ -319,10 +319,7 @@ def validate_attestation(attestation, candidate_sha, platform_provenance):
     if not isinstance(platforms, dict) or set(platforms) != set(REQUIRED_PLATFORMS):
         raise ValueError('attestation must cover both linux-x86_64 and macos-arm64')
     verified_flags = (
-        'host_identity_verified',
-        'dedicated_isolation_verified',
-        'local_ssd_verified',
-        'power_thermal_verified',
+        'same_host_verified',
         'clean_no_zig_verified',
     )
     for platform_name in REQUIRED_PLATFORMS:
@@ -562,10 +559,7 @@ def draft_attestation(archives, candidate_sha):
         'platforms': {
             platform_name: {
                 'host_id': '',
-                'host_identity_verified': False,
-                'dedicated_isolation_verified': False,
-                'local_ssd_verified': False,
-                'power_thermal_verified': False,
+                'same_host_verified': False,
                 'clean_no_zig_verified': False,
                 'observed_host_sha256': platform_provenance[platform_name]['observed_host_sha256'],
                 'suite_sha256': platform_provenance[platform_name]['suite_sha256'],

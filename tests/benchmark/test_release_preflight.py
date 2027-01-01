@@ -22,18 +22,18 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(report['host_screen']['status'], 'ineligible' if expected_exit else 'unverified')
         return report
 
-    def test_linux_reports_unsuitable_allocation_and_disk_together(self):
+    def test_linux_reports_allocation_and_disk_without_imposing_a_model(self):
         host = {'system': 'Linux', 'machine': 'x86_64', 'cpu': 'Intel Xeon',
                 'physical_cores_allocated': 2}
         disk = {'filesystem': 'ext4', 'rotational': True}
         with patch.object(benchmark_release, 'host_observation', return_value=host), \
                 patch.object(benchmark_filesystem, 'observe', return_value=disk):
-            report = self.report('benchmark', 1)
+            report = self.report('benchmark', 0)
         self.assertEqual(report['observed_host']['build_filesystem'], disk)
-        self.assertCountEqual(report['host_screen']['reasons'],
-                              ['Linux allocation is not four physical cores', 'build storage is rotational'])
+        self.assertEqual(report['observed_host']['physical_cores_allocated'], 2)
+        self.assertEqual(report['host_screen']['reasons'], [])
 
-    def test_ac_power_removes_blocker_but_does_not_verify_isolation(self):
+    def test_ac_power_removes_blocker_but_does_not_verify_same_host(self):
         for source, code in [('battery', 1), ('ac', 0), (None, 0)]:
             host = {'system': 'Darwin', 'machine': 'arm64', 'cpu': 'Apple M4',
                     'ram_bytes': 16 * 1024 ** 3, 'power': {'power_source': source}}

@@ -114,11 +114,11 @@ class PowerTests(unittest.TestCase):
         )
         self.assertEqual(
             release.screen_host({'system': 'Linux', 'power': {'power_source': 'ac', 'low_power_mode': None, 'cpu_governors': ['powersave']}})['status'],
-            'ineligible',
+            'unverified',
         )
         self.assertEqual(
             release.screen_host({'system': 'Linux', 'power': {'power_source': 'ac', 'low_power_mode': None, 'cpu_governors': ['schedutil']}})['status'],
-            'ineligible',
+            'unverified',
         )
 
     def test_suite_screen_rejects_battery_power(self):

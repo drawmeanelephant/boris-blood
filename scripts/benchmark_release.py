@@ -198,7 +198,7 @@ def edit(root, relative, replacement):
 
 
 def host_observation():
-    """Record observable host facts; they do not prove approved isolation."""
+    """Record observable host facts for comparison across fixtures."""
     info = {'system': platform.system(), 'machine': platform.machine(),
             'kernel': platform.release(), 'cpu': None, 'ram_bytes': None,
             'logical_cpu_ids': None, 'physical_cores_allocated': None}
@@ -229,31 +229,18 @@ def host_observation():
 
 
 def screen_host(info):
-    """Reject observable contradictions; a match never proves eligibility."""
-    system, machine, cpu, ram = (info.get(k) for k in ('system', 'machine', 'cpu', 'ram_bytes'))
+    """Check platform and run conditions, not the hardware model."""
+    system, machine = info.get('system'), info.get('machine')
     reasons = []
     if system == 'Darwin':
         if machine and machine != 'arm64': reasons.append('macOS architecture is not arm64')
-        if cpu and cpu not in ('Apple M2', 'Apple M4'): reasons.append('macOS CPU is neither Apple M2 nor the approved M4 model')
-        if ram and ram != 16 * 1024 ** 3: reasons.append('macOS RAM is not 16 GiB')
     elif system == 'Linux':
         if machine and machine not in ('x86_64', 'amd64'): reasons.append('Linux architecture is not x86-64')
-        if cpu and ('intel' not in cpu.lower() or 'xeon' not in cpu.lower()):
-            reasons.append('Linux CPU is not Intel Xeon')
-        cores = info.get('physical_cores_allocated')
-        if cores is not None and cores != 4: reasons.append('Linux allocation is not four physical cores')
-        # MemTotal excludes reserved memory; it cannot establish installed RAM.
     else:
         reasons.append('unsupported operating system')
-    storage = info.get('build_filesystem') or {}
-    if not isinstance(storage, dict):
+    storage = info.get('build_filesystem')
+    if storage is not None and not isinstance(storage, dict):
         reasons.append('invalid build filesystem observation')
-        storage = {}
-    filesystem = storage.get('filesystem')
-    if filesystem and system == 'Darwin' and filesystem != 'apfs': reasons.append('macOS build filesystem is not APFS')
-    if filesystem and system == 'Linux' and filesystem != 'ext4': reasons.append('Linux build filesystem is not ext4')
-    if storage.get('local') is False: reasons.append('build filesystem is network-backed')
-    if storage.get('rotational') is True: reasons.append('build storage is rotational')
     power = info.get('power')
     if power is not None:
         if not isinstance(power, dict):
@@ -273,14 +260,10 @@ def screen_host(info):
             if governors is not None:
                 if not isinstance(governors, list) or not governors or not all(isinstance(g, str) and g for g in governors):
                     reasons.append('invalid CPU governor observation')
-                else:
-                    if len(set(governors)) > 1:
-                        reasons.append('allocated CPUs have mixed frequency governors')
-                    if system == 'Linux' and any(g != 'performance' for g in governors):
-                        reasons.append('Linux CPU scaling governor is not performance')
+                elif len(set(governors)) > 1:
+                    reasons.append('allocated CPUs have mixed frequency governors')
     return {'status': 'ineligible' if reasons else 'unverified', 'reasons': reasons,
-            'unverified': ['specific approved host identity', 'dedicated host and core allocation', 'installed RAM where not observable',
-                           'filesystem and local SSD', 'power settings and competing workload']}
+            'unverified': ['same host for both engines and fixtures', 'competing workload']}
 
 
 def validate_fixture_pin(pin, input_manifest, edits):

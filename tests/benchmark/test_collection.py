@@ -260,12 +260,14 @@ class CollectionTests(unittest.TestCase):
                 for p, raw in zip(meta_files, saved_metadata):
                     altered = json.loads(raw)
                     altered['observed_host']['build_filesystem'] = {'filesystem': None, 'local': None, 'rotational': True}
+                    altered['observed_host']['power'] = {'power_source': 'ac', 'low_power_mode': False, 'cpu_governors': None}
                     altered['host_screen'] = {'status': 'unverified', 'reasons': []}
                     p.write_text(json.dumps(altered))
-                with mock.patch.object(benchmark_gate, 'validate_platform'):
-                    report = benchmark_gate.suite_verdict({PLATFORM: suite, OTHER_PLATFORM: suite}, 'candidate')
-                self.assertEqual(report['verdict'], 'fail')
-                self.assertEqual(report['platforms'][PLATFORM]['host_screen']['status'], 'ineligible')
+                self.assertEqual(benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)['host_screen']['status'], 'unverified')
+                altered['observed_host']['build_filesystem']['rotational'] = False
+                metadata_file.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(ValueError, 'fixture archives disagree on observed_host'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
                 for p, raw in zip(meta_files, saved_metadata):
                     altered = json.loads(raw)
                     altered['observed_host']['power'] = {'power_source': 'battery', 'low_power_mode': False, 'cpu_governors': None}

@@ -61,16 +61,16 @@ class FilesystemTests(unittest.TestCase):
             with mock.patch.object(fs.subprocess, 'check_output', side_effect=['h\n/dev/disk 100 10 90 10% /\n', plistlib.dumps(info)]):
                 self.assertEqual(fs.observe('/path', 'Darwin')['rotational'], expected)
 
-    def test_screen_contradictions_and_unknown(self):
+    def test_storage_is_descriptive_but_malformed_observations_fail(self):
         for system, name in [('Darwin', 'hfs'), ('Linux', 'xfs')]:
             for storage in ({'filesystem': name}, {'local': False}, {'rotational': True}):
-                self.assertEqual(release.screen_host({'system': system, 'build_filesystem': storage})['status'], 'ineligible')
+                self.assertEqual(release.screen_host({'system': system, 'build_filesystem': storage})['status'], 'unverified')
             self.assertEqual(release.screen_host({'system': system, 'build_filesystem': {}})['status'], 'unverified')
             self.assertEqual(release.screen_host({'system': system, 'build_filesystem': 'invalid'})['status'], 'ineligible')
             self.assertEqual(release.screen_host({'system': system, 'build_filesystem': {'filesystem': 'apfs' if system == 'Darwin' else 'ext4', 'local': True, 'rotational': False}})['status'], 'unverified')
 
     def test_suite_screen_is_recomputed(self):
-        data = {'fixtures': {'pinned': {'cold': {'verdict': 'pass'}}}, 'host_screen': {'status': 'ineligible', 'reasons': ['rotational']}}
+        data = {'fixtures': {'pinned': {'cold': {'verdict': 'pass'}}}, 'host_screen': {'status': 'ineligible', 'reasons': ['invalid build filesystem observation']}}
         with mock.patch.object(gate, 'validate_suite', return_value=data):
             result = gate.suite_verdict({'linux-x86_64': {'pinned': 'a', 'generated': 'b'}}, 'sha')
         self.assertEqual(result['verdict'], 'fail')
