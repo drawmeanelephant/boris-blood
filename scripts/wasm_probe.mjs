@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { buildWorkerWasm, stageModules } from "../hosts/cloudflare-worker/stage.mjs";
+import { buildWorkerWasm } from "../hosts/cloudflare-worker/stage.mjs";
+import { instantiate, compile } from "../hosts/cloudflare-worker/abi.mjs";
+import { handleRequest, enforceOutputLimits } from "../hosts/cloudflare-worker/handler.mjs";
+import { LIMITS, WORKER_CAPS } from "../hosts/cloudflare-worker/limits.mjs";
 import { workerCases } from "./worker_cases.mjs";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -26,16 +29,10 @@ if (!artifact) {
   console.log("SKIPPED No Wasm module supplied. Pass a .wasm path to exercise the Worker adapter.");
 } else {
   const bytes = readFileSync(artifact);
+  const compare = blood && process.argv[3];
   const oracle = process.env.BORIS_ZIG_ROOT ?? join(homedir(), "dev/boris");
-  const staged = mkdtempSync(join(tmpdir(), "boris-worker-"));
-  process.on("exit", () => rmSync(staged, { recursive: true, force: true }));
-  stageModules(oracle, staged);
-  const adapter = join(staged, "abi.mjs");
-  const { instantiate, compile } = await import(pathToFileURL(adapter));
-  const { handleRequest } = await import(pathToFileURL(join(staged, "handler.mjs")));
-  const upstream = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/abi.mjs")));
-  const upstreamHandler = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/handler.mjs")));
-  const { LIMITS, WORKER_CAPS } = await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/limits.mjs")));
+  const upstream = compare && await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/abi.mjs")));
+  const upstreamHandler = compare && await import(pathToFileURL(resolve(oracle, "hosts/cloudflare-worker/src/handler.mjs")));
   // Fail even when GC masks a copy of a rejected package in the resource samples.
   for (const sizes of [
     Array(LIMITS.maxOutputFiles + 1).fill(LIMITS.maxOutputBytes),
@@ -58,17 +55,18 @@ if (!artifact) {
     };
     const metadata = sizes.map(length => ({ bytes: { length } }));
     assert.throws(() => compile({ exports: fake, wasiCalls: [] }, { files: [] }), error => {
-      assert.throws(() => upstreamHandler.enforceOutputLimits(metadata),
+      assert.throws(() => (compare ? upstreamHandler.enforceOutputLimits : enforceOutputLimits)(metadata),
         { code: error.code, message: error.message });
       return true;
     });
     assert.deepEqual(freed, [1, 64]);
   }
   const abi = await instantiate(bytes);
-  const control = blood && process.argv[3] ? await upstream.instantiate(readFileSync(process.argv[3])) : null;
+  const control = compare ? await upstream.instantiate(readFileSync(process.argv[3])) : null;
   if (blood) {
     assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), []);
     const e = abi.exports;
+    assert.equal(typeof e.boris_compile_worker, "function");
     const invalid = new TextEncoder().encode('{"files":[{"path":"index.md","ptr":0,"len":1}]}');
     const ptr = e.boris_alloc(invalid.length);
     assert.ok(ptr);
@@ -121,21 +119,52 @@ if (!artifact) {
   check("parentEntry: missing\n", "EFRONTMATTER");
   check("parent: missing\n", "EPARENTMISSING");
   check("");
-  if (control) {
-    const originalHost = await upstream.instantiate(bytes);
+  if (blood) {
+    const originalHost = control && await upstream.instantiate(bytes);
+    const token = crypto.randomUUID();
+    const authorization = `Bearer ${token}`;
+    const unused = { instantiateFrom: () => assert.fail("unexpected compile") };
+    const health = await handleRequest(new Request("http://worker/health"), {}, unused);
+    assert.equal(health.status, 200);
+    for (const [secret, header, status] of [
+      [undefined, authorization, 503], ["", authorization, 503], ["  ", authorization, 503],
+      [token, null, 401], [token, `Basic ${token}`, 401], [token, `Bearer ${crypto.randomUUID()}`, 401],
+      [token, authorization, 400],
+    ]) {
+      const req = new Request("http://worker/compile", {
+        method: "POST", body: "not json", headers: header ? { authorization: header } : {},
+      });
+      const response = await handleRequest(req, { BORIS_COMPILE_TOKEN: secret }, unused);
+      assert.equal(response.status, status);
+      assert.equal(req.bodyUsed, status === 400);
+      if (status === 401) assert.equal(response.headers.get("www-authenticate"), "Bearer");
+      assert.ok(!(await response.text()).includes(token));
+    }
     async function request(instance, body) {
       const stored = new Map();
-      const env = { ARTIFACTS: { async put(key, value, options) {
+      const env = { BORIS_COMPILE_TOKEN: token, ARTIFACTS: { async put(key, value, options) {
         stored.set(key, { bytes: Buffer.from(value), options });
       } } };
       const handler = instance === abi ? handleRequest : upstreamHandler.handleRequest;
       const response = await handler(new Request("http://worker/compile", {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST", headers: { "content-type": "application/json", authorization },
         body: typeof body === "string" ? body : JSON.stringify(body),
       }), env, { instantiateFrom: async () => instance });
-      return { status: response.status, body: await response.json(), stored };
+      const result = await response.json();
+      if ("elapsed_ms" in result) {
+        assert.ok(Number.isFinite(result.elapsed_ms) && result.elapsed_ms >= 0);
+        delete result.elapsed_ms;
+      }
+      return { status: response.status, body: result, stored };
     }
-    const { file, custom, boundary, oversized, full, pages } = workerCases(oracle, LIMITS);
+    const { file, custom, boundary, oversized, full, pages } = workerCases();
+    const input = { ...full, files: full.files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes, "base64") })) };
+    const ordinary = compile(abi, input);
+    const worker = compile(abi, input, { worker: true });
+    assert.deepEqual(worker.manifest, ordinary.manifest);
+    assert.deepEqual(worker.artifacts, ordinary.artifacts);
+    assert.equal(worker.evidence.claims, true);
+    assert.deepEqual(worker.evidence, (await request(abi, full)).body.evidence);
     const nested = custom("{{nav}}{{breadcrumb}}{{title}}{{children}}{{content}}");
     nested.files.push(file("guides/intro.md", "---\ntitle: Intro\nparent: index\n---\n# Intro\n"));
     const assets = { ...custom("{{content}}"), evidence: true };
@@ -215,17 +244,14 @@ if (!artifact) {
     ];
     for (const item of cases) {
       const actual = await request(abi, item.body);
-      const expected = await request(control, item.body);
-      const original = await request(originalHost, item.body);
-      for (const { body } of [original, expected]) {
-        if ("elapsed_ms" in body) {
-          assert.ok(Number.isFinite(body.elapsed_ms) && body.elapsed_ms >= 0);
-          delete body.elapsed_ms;
-        }
+      if (control) {
+        const expected = await request(control, item.body);
+        const original = await request(originalHost, item.body);
+        assert.deepEqual(original, expected, "pinned Worker with Blood vs Zig");
+        assert.deepEqual([...actual.stored.keys()], [...expected.stored.keys()]);
+        assert.deepEqual(actual, expected, "local Blood Worker vs pinned Zig Worker");
       }
-      assert.deepEqual(original, expected, "pinned Worker with Blood vs Zig");
       assert.equal(actual.status, item.status, JSON.stringify(actual.body.diagnostics ?? actual.body.error));
-      assert.equal(expected.status, item.status);
       if (item.body === boundary || item.body === oversized) {
         const used = abi.exports.memory.buffer.byteLength;
         console.log("Wasm linear memory after", item.error ?? "maximum input", used, "bytes");
@@ -237,25 +263,22 @@ if (!artifact) {
         for (const report of ["artifacts", "checks", "claims", "touches"]) {
           assert.ok(actual.stored.has(`test/_boris/proof/${report}.json`), report);
         }
-      }
-      assert.deepEqual([...actual.stored.keys()], [...expected.stored.keys()]);
-      for (const [path, payload] of expected.stored) {
-        const uploaded = actual.stored.get(path);
-        assert.deepEqual(uploaded.options, payload.options, path);
-        assert.deepEqual(uploaded.bytes, payload.bytes, path);
+        const claims = JSON.parse(actual.stored.get("test/_boris/proof/claims.json").bytes).claims;
+        assert.deepEqual(actual.body.evidence.claim_statuses, claims.map(({ id, status }) => ({ id, status })));
+        assert.equal(actual.body.evidence.successful_claims, claims.filter(c => c.status === "verified").length);
+      } else if (actual.body.evidence) {
+        assert.equal(actual.body.evidence.claim_statuses, null);
+        assert.equal(actual.body.evidence.successful_claims, 0);
       }
       if (item.status !== 200) assert.equal(actual.stored.size, 0);
       if (item.status === 200 || item.status === 422) {
         assert.equal(actual.body.profile, "embed-ir+html+evidence");
         assert.ok(actual.body.features.includes("evidence"));
-        for (const field of ["ok", "status", "profile", "version", "features", "unsupported", "compiler_id", "diagnostics", "evidence", "artifacts", "r2", "limits", "worker_caps"]) {
-          assert.deepEqual(actual.body[field], expected.body[field], field);
-        }
-      } else {
-        assert.deepEqual(actual.body, expected.body);
       }
     }
-    console.log("Matched", cases.length, "requests through the unmodified pinned Worker with Blood and Zig");
+    console.log("Verified", cases.length, "local Worker requests");
+  }
+  if (control) {
     const packages = join(oracle, "zig-pkg");
     const matches = readdirSync(packages).filter(name => name.startsWith("oliver-"));
     assert.equal(matches.length, 1, "expected the pinned Oliver package from the Zig build");

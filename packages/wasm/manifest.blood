@@ -39,7 +39,43 @@ struct Manifest {
     artifacts: Vec<Artifact>
 }
 
-fn manifest(r: boris.core.EmbedResult) -> str {
+@derive(std.Json)
+struct ClaimStatus { id: str, status: str }
+
+@derive(std.Json)
+struct EvidenceSummary {
+    artifacts: bool
+    checks: bool
+    claims: bool
+    touches: bool
+    proof_pack: bool = false
+    claim_statuses: Option<Vec<ClaimStatus>>
+    successful_claims: u64
+}
+
+@derive(std.Json)
+struct WorkerResult {
+    manifest: Manifest
+    evidence: EvidenceSummary
+}
+
+fn evidence_summary(r: boris.core.EmbedResult) -> EvidenceSummary {
+    let statuses: Vec<ClaimStatus> = []
+    let verified: u64 = 0
+    for claim in r.claims.view_of() {
+        statuses.push(ClaimStatus { id: claim.id.clone(), status: claim.status.clone() })
+        if claim.status == "verified" { verified += 1 }
+    }
+    // The embed profile emits inventory, checks, claims and touches together.
+    let emitted = !statuses.is_empty()
+    EvidenceSummary {
+        artifacts: emitted, checks: emitted, claims: emitted, touches: emitted,
+        claim_statuses: if emitted { .Some(statuses) } else { .None },
+        successful_claims: if r.ok { verified } else { 0 },
+    }
+}
+
+fn manifest(r: boris.core.EmbedResult, worker: bool) -> str {
     let diagnostics: Vec<Message> = []
     for d in r.diagnostics.view_of() {
         diagnostics.push(Message {
@@ -56,10 +92,12 @@ fn manifest(r: boris.core.EmbedResult) -> str {
         let index = artifacts.len()
         artifacts.push(Artifact { path: a.path.clone(), media_type: a.media_type.clone(), index })
     }
-    std.json.encode(Manifest {
+    let result = Manifest {
         ok: r.ok, compiler_id: r.compiler_id.clone(), schema_version: r.schema_version.clone(),
         profile: PROFILE, features: ["markdown", "closed-frontmatter", "graph", "includes", "wiki", "html", "ir", "evidence"],
         unsupported: ["threads", "watch", "jobs", "live-deploy", "textile", "cooklang", "untrusted-multi-tenant", "proof-pack", "wasi-filesystem"],
         diagnostics, artifacts
-    })
+    }
+    if worker { return std.json.encode(WorkerResult { manifest: result, evidence: evidence_summary(r) }) }
+    std.json.encode(result)
 }

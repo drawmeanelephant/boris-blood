@@ -8,7 +8,7 @@ struct PayloadDigests {
 
 /// Only published payloads enter the inventory. IR and proof reports are
 /// separate outputs, and an HTML file inside an asset tree is still an asset.
-fn emit_evidence(mut artifacts: Vec<EmbedArtifact>) {
+fn emit_evidence(mut artifacts: Vec<EmbedArtifact>) -> Vec<EmbedClaim> {
     let records: Vec<ArtifactRecord> = []
     let pages: Vec<AuditPage> = []
     let findings: Vec<ProofFinding> = []
@@ -53,4 +53,11 @@ fn emit_evidence(mut artifacts: Vec<EmbedArtifact>) {
     artifacts.push(json_artifact("_boris/proof/checks.json", evidence.checks))
     artifacts.push(json_artifact("_boris/proof/claims.json", evidence.claims))
     artifacts.push(json_artifact("_boris/proof/touches.json", evidence.touches))
+    let claims: Vec<EmbedClaim> = []
+    let ids = evidence_claim_ids()
+    for i in 0..evidence.lines.len() {
+        let (status, _, _) = claim_for(evidence.lines[i])
+        claims.push(EmbedClaim { id: ids[i].clone(), status })
+    }
+    claims
 }

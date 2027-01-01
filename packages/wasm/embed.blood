@@ -93,6 +93,16 @@ pub fn last_status() -> i32 needs { Slot } {
 
 @export("boris_compile")
 pub fn compile(ptr: u32, n: u32) -> u32 needs { Slot } {
+    compile_request(ptr, n, false)
+}
+
+// Keep the ordinary embed manifest byte-compatible for non-Worker consumers.
+@export("boris_compile_worker")
+pub fn compile_worker(ptr: u32, n: u32) -> u32 needs { Slot } {
+    compile_request(ptr, n, true)
+}
+
+fn compile_request(ptr: u32, n: u32, worker: bool) -> u32 needs { Slot } {
     let h = state()
     let s = std.hot.box_take<State>(h)
     defer { std.hot.box_put<State>(h, move s) }
@@ -115,7 +125,7 @@ pub fn compile(ptr: u32, n: u32) -> u32 needs { Slot } {
         return 0
     }
     s.status = if result.ok { 0 } else { 1 }
-    s.outputs.push(std.text.into_bytes(manifest(result)))
+    s.outputs.push(std.text.into_bytes(manifest(result, worker)))
     for a in result.artifacts.view_of() { s.outputs.push(a.bytes.clone()) }
     1
 }

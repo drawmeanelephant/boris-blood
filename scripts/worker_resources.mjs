@@ -3,22 +3,21 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { buildWorkerWasm, modules, stageModules } from "../hosts/cloudflare-worker/stage.mjs";
 import { workerCases } from "./worker_cases.mjs";
+import { LIMITS, WORKER_CAPS } from "../hosts/cloudflare-worker/limits.mjs";
 
-const oracle = resolve(process.env.BORIS_ZIG_ROOT ?? join(homedir(), "dev/boris"));
-const src = join(oracle, "hosts/cloudflare-worker/src");
-const { LIMITS, WORKER_CAPS } = await import(pathToFileURL(join(src, "limits.mjs")));
-const { full, boundary, oversized, pages } = workerCases(oracle, LIMITS);
+const { full, boundary, oversized, pages } = workerCases();
 const workerd = process.env.WORKERD ? resolve(process.env.WORKERD) : "workerd";
 const MiB = 1024 ** 2;
 const ticks = process.platform === "linux" ? Number(execFileSync("getconf", ["CLK_TCK"])) : null;
 // Reference from the pinned Worker README. The enforced CPU hint comes from limits.mjs.
 const freeReferenceMs = 10;
+const token = crypto.randomUUID();
 
 // One process, one Worker. Account for all workerd threads, excluding the HTTP client.
 async function cpuMs(pid, server, events) {
@@ -40,24 +39,24 @@ function stage(dir) {
   const wasm = "boris-embed-small.wasm";
   if (process.argv[2]) copyFileSync(process.argv[2], join(dir, wasm));
   else buildWorkerWasm(join(dir, wasm));
-  stageModules(oracle, dir);
-  // Expose only a byte count from the disposable copy of the pinned entry.
+  stageModules(dir);
+  // Expose only a byte count from the disposable copy of the Worker entry.
   appendFileSync(join(dir, "worker.mjs"), "\nexport const linearBytes = () => boris.exports.memory.buffer.byteLength;\n");
   writeFileSync(join(dir, "main.mjs"), `
     import worker, { linearBytes } from "./worker.mjs";
     export default { async fetch(request) {
       let puts = 0;
-      const response = await worker.fetch(request, { ARTIFACTS: { async put() { puts++; } } });
+      const response = await worker.fetch(request, { BORIS_COMPILE_TOKEN: "${token}", ARTIFACTS: { async put() { puts++; } } });
       response.headers.set("x-wasm-bytes", String(linearBytes()));
       response.headers.set("x-puts", String(puts));
       return response;
     }};
   `);
-  const date = readFileSync(join(src, "../wrangler.toml"), "utf8").match(/compatibility_date = "([\d-]+)"/)[1];
+  const date = readFileSync(new URL("../hosts/cloudflare-worker/wrangler.toml", import.meta.url), "utf8").match(/compatibility_date = "([\d-]+)"/)[1];
   writeFileSync(join(dir, "config.capnp"), `
     using Workerd = import "/workerd/workerd.capnp";
     const config :Workerd.Config = (
-      services = [(name = "boris", worker = (compatibilityDate = "${date}", modules = [
+      services = [(name = "boris", worker = (compatibilityDate = "${date}", compatibilityFlags = ["nodejs_compat"], modules = [
         ${["main.mjs", ...modules].map(name => `(name = "${name}", esModule = embed "${name}")`).join(",\n")},
         (name = "${wasm}", wasm = embed "${wasm}")
       ]))],
@@ -96,7 +95,8 @@ async function measure(pid, http, ws, server, events) {
     const payload = JSON.stringify(body);
     async function run() {
       const response = await fetch(http + "/compile", { method: "POST", body: payload,
-        headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(LIMITS.cpuMsHint + 5000) });
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(LIMITS.cpuMsHint + 5000) });
       const result = await response.json();
       const wasm = Number(response.headers.get("x-wasm-bytes"));
       const puts = Number(response.headers.get("x-puts"));

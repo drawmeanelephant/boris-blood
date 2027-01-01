@@ -320,6 +320,9 @@ test "memory evidence links the emitted HTML and each preceding report by digest
         EmbedSource { path: "layouts/main.html", text: "{{content}}" },
     ], EmbedConfig { html: true, evidence: true })
     assert result.ok
+    assert result.claims.len() == 3
+    assert result.claims[0].status == "verified"
+    assert result.claims[2].status == "not-verified"
     assert result.artifacts.len() == 9
     let inventory = artifact_text(result.artifacts[5])
     let checks = artifact_text(result.artifacts[6])
@@ -341,6 +344,8 @@ test "HTML findings propagate to memory claims and touches" {
         EmbedSource { path: "layouts/main.html", text: "<a href=\"#missing\">jump</a>{{content}}" },
     ], EmbedConfig { html: true, evidence: true })
     assert result.ok
+    assert result.claims[1].id == "rendered-html-passed-declared-audit"
+    assert result.claims[1].status == "failed"
     assert artifact_text(result.artifacts[6]).contains("HTML_FRAGMENT_MISSING")
     assert artifact_text(result.artifacts[7]).contains("\"reason\": \"check-failed\"")
     assert artifact_text(result.artifacts[8]).contains("finding:rendered-html:0")

@@ -1,0 +1,8 @@
+name = "boris-embed-worker"
+main = "src/worker.mjs"
+compatibility_date = "2026-08-16"
+compatibility_flags = ["nodejs_compat"]
+
+[[r2_buckets]]
+binding = "ARTIFACTS"
+bucket_name = "boris-embed-artifacts"
