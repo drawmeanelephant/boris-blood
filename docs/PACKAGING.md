@@ -18,6 +18,13 @@ binary and materialize when `init` runs. The output directory also contains
 an archive SHA-256 file and a copy of provenance. Archive checksums detect
 changes only if obtained through a trusted channel; they are not signatures.
 
+Before transferring an archive, run `python3 -B scripts/release_preflight.py package`
+on the clean verification host with its original PATH. Copy `release_preflight.py`
+alongside the three verifier scripts listed below if there is no checkout.
+Exit `1` means the platform is unsupported or Zig was found. Exit `0` means
+`unverified`: neither PATH check proves that Zig is absent elsewhere.
+Benchmark hardware requirements do not apply to this separate host.
+
 Separate fresh matching runner jobs download the builder artifacts without a
 source checkout or toolchain installation. The builder passes the archive digest
 as a job output; verification checks it before extraction, rejects a modified
