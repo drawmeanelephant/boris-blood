@@ -54,6 +54,23 @@ class PackageVerificationTests(unittest.TestCase):
                 else:
                     self.assertFalse(output.exists())
 
+    def test_archive_includes_boris_and_blood_licenses_in_provenance(self):
+        with patch.object(sys, 'argv', ['package_rehearsal.py', str(self.root)]), \
+                patch.object(pkg, 'run'), \
+                patch.object(pkg, 'subprocess') as commands:
+            commands.check_output.side_effect = ['a' * 40, b'', 'blood 0.0.28']
+            pkg.main()
+        with tarfile.open(next(self.root.glob('*.tar.gz'))) as tar:
+            top = tar.getnames()[0]
+            notices = tar.extractfile(f'{top}/LICENSE').read()
+            provenance = json.load(tar.extractfile(f'{top}/provenance.json'))
+        self.assertEqual(provenance['files_sha256']['LICENSE'], v.digest(notices))
+        self.assertIn(b'Copyright (c) 2026 draw me an elephant', notices)
+        # Match the complete upstream LICENSE at the Blood revision in package.lock.
+        self.assertIn(b'Copyright (c) 2026 Anomaly', notices)
+        self.assertEqual(v.digest(notices[notices.rindex(b'MIT License'):]),
+                         'b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021')
+
     def test_tagged_packaging_requires_measured_binary_without_opt_in(self):
         gate = Mock()
         gate.verify_qualification_verdict.return_value = {

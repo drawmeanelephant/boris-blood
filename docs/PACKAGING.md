@@ -12,8 +12,11 @@ workflow and provenance label do not grant publication approval.
 Run locally with `python3 scripts/package_rehearsal.py /absolute/output/path`.
 Use an output directory outside the checkout. The version includes the source
 SHA and a dirty marker where applicable. Each archive contains `boris`,
-`LICENSE`, `package.lock`, and `provenance.json`; the latter records file
-hashes, toolchain, host and source, including an inventory of generated files for all six embedded starters. Starter assets are compiled into the
+`LICENSE`, `package.lock`, and `provenance.json`. The packaged `LICENSE`
+includes the Boris and [Blood MIT notices](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/LICENSE).
+When updating Blood, check the notice against the new pin. Provenance records
+file hashes, toolchain, host and source, including an inventory of generated
+files for all six embedded starters. Starter assets are compiled into the
 binary and materialize when `init` runs. The output directory also contains
 an archive SHA-256 file and a copy of provenance. Archive checksums detect
 changes only if obtained through a trusted channel; they are not signatures.
