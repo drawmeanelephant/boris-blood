@@ -73,11 +73,6 @@ Rendering uses the Boris-owned Markdown parser and serializer
 (`packages/core/markdown_*.blood`). Publication profiles, proof
 verification, and GitHub Pages plans are implemented as offline artifacts;
 no live publication is performed.
-Bloodmark is Boris's structured page format that *is* Blood syntax: `.bmark` files declare typed `const DOCUMENT: Document = Document { ... }` / `const FRAGMENT: Fragment = Fragment { ... }` values (Heading/Paragraph/Include/Pony/etc.).
-It is available as `boris bloodmark inspect PAGE [FRAGMENT...]` or `--input DIR` (five-line canonical output), `boris bloodmark syntax FILE` (syntax tree with spans), and `boris bloodmark build --input DIR --out DIR` (per-page `body.json`/`provenance.json`/`dependencies.json`/`sources.json`/`body.html`).
-Paths fed to Bloodmark must be content-root-relative (`hello.bmark`, `includes/note.bmark`); absolute paths fail the spec's location check.
-Bloodmark and the spike routes are Blood-only and outside Zig parity
-([docs/CLI.md](docs/CLI.md)).
 
 ## Contributing
 

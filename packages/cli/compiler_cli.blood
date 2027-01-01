@@ -12,10 +12,6 @@ usage: boris [--input=DIR] [--html-dir=DIR] [--html-layout=FILE] [--quiet]
        boris plan --profile=FILE [--input=DIR] [--html-dir=DIR] [--quiet]
        boris proof verify [--html-dir=DIR] [--max-errors=N] [--max-warnings=N] [--block-code=CODE] [--quiet]
        boris build [--html-dir=DIR] [--html-layout=FILE] [--input=DIR] [--quiet] [--jobs=N] [--incremental]
-       boris bloodmark inspect PAGE [FRAGMENT...]
-       boris bloodmark inspect --input DIR
-       boris bloodmark syntax FILE
-       boris bloodmark build --input DIR --out DIR
        boris --out=DIR [--input=DIR] [--no-rag] [--quiet]
        boris --version
        boris [--flavor=plain|commonmark|gfm] [FILE...]
@@ -92,15 +88,11 @@ struct CliConfig {
     target: str = "default"
     targets: Vec<TargetSpec> = []
     multi_target: bool = false
-    bloodmark_subcommand: str
-    bloodmark_args: Vec<str>
-    bloodmark_input: str
-    bloodmark_out: str
 }
 
 pub fn compiler_requested(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
-    if args[0] == "bloodmark" || args[0] == "recipe-scale" { return true }
+    if args[0] == "recipe-scale" { return true }
     if args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "scan" { return true }
     for word in args.view_of() {
         if word == "--layout-rule" || word.starts_with("--layout-rule=") { return true }
@@ -169,7 +161,7 @@ fn diagnostic_arg(args: Vec<str>) -> str {
 fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio } {
     let command: str = "ir"
     let start: u64 = 0
-    if !args.is_empty() && (args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "bloodmark" || args[0] == "recipe-scale") {
+    if !args.is_empty() && (args[0] == "watch" || args[0] == "validate" || args[0] == "check" || args[0] == "build" || args[0] == "graph" || args[0] == "impact" || args[0] == "plan" || args[0] == "proof" || args[0] == "recipe-scale") {
         command = args[0].clone()
         start = 1
     }
@@ -179,79 +171,6 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
             return .None
         }
         start += 1
-    }
-    if command == "bloodmark" {
-        if args.contains("--help") || args.contains("-h") { return .Some(.Help) }
-        if start >= args.len() {
-            oracle_usage_error("missing bloodmark subcommand (available: inspect, syntax, build)")
-            return .None
-        }
-        let sub: str = args[start].clone()
-        if sub != "inspect" && sub != "syntax" && sub != "build" {
-            oracle_usage_error("unknown bloodmark subcommand (available: inspect, syntax, build)")
-            return .None
-        }
-        if sub == "build" {
-            let b_in: str = ""
-            let b_out: str = ""
-            let seen_in: bool = false
-            let seen_out: bool = false
-            let k: u64 = start + 1
-            while k < args.len() {
-                let word: str = args[k].clone()
-                if word == "--input" || word.starts_with("--input=") || word == "--out" || word.starts_with("--out=") {
-                    let is_in: bool = word == "--input" || word.starts_with("--input=")
-                    if is_in && seen_in { oracle_usage_error("duplicate option: bloodmark"); return .None }
-                    if !is_in && seen_out { oracle_usage_error("duplicate option: bloodmark"); return .None }
-                    let value: str = if word == "--input" || word == "--out" {
-                        if k + 1 >= args.len() { oracle_usage_error("missing value for bloodmark"); return .None }
-                        args[k + 1].clone()
-                    } else if is_in { word[8..word.len()].clone() } else { word[6..word.len()].clone() }
-                    if value.is_empty() { oracle_usage_error("empty value for bloodmark"); return .None }
-                    if is_in { b_in = value; seen_in = true; k += if word == "--input" { 2 } else { 1 } } else { b_out = value; seen_out = true; k += if word == "--out" { 2 } else { 1 } }
-                } else if word.starts_with("-") {
-                    oracle_usage_error("unknown option: bloodmark (try --help)"); return .None
-                } else {
-                    oracle_usage_error("unexpected argument: bloodmark (try --help)"); return .None
-                }
-            }
-            if !seen_in || !seen_out { oracle_usage_error("missing value for bloodmark"); return .None }
-            return .Some(.Run(CliConfig {
-                command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: [], bloodmark_input: b_in, bloodmark_out: b_out,
-            }))
-        }
-        // inspect / syntax: support optional --input DIR and explicit argv list (mutually exclusive)
-        let b_in: str = ""
-        let seen_in: bool = false
-        let bargs: Vec<str> = []
-        let k: u64 = start + 1
-        while k < args.len() {
-            let word: str = args[k].clone()
-            if word == "--input" || word.starts_with("--input=") {
-                if seen_in { oracle_usage_error("duplicate option: bloodmark"); return .None }
-                if !bargs.is_empty() { oracle_usage_error("unexpected argument: bloodmark (try --help)"); return .None }
-                let value: str = if word == "--input" {
-                    if k + 1 >= args.len() { oracle_usage_error("missing value for bloodmark"); return .None }
-                    args[k + 1].clone()
-                } else { word[8..word.len()].clone() }
-                if value.is_empty() { oracle_usage_error("empty value for bloodmark"); return .None }
-                b_in = value; seen_in = true; k += if word == "--input" { 2 } else { 1 }
-            } else if word.starts_with("-") {
-                oracle_usage_error("unknown option: bloodmark (try --help)"); return .None
-            } else {
-                if seen_in { oracle_usage_error("unexpected argument: bloodmark (try --help)"); return .None }
-                bargs.push(word.clone()); k += 1
-            }
-        }
-        if sub == "inspect" && bargs.is_empty() && !seen_in { oracle_usage_error("missing value for bloodmark"); return .None }
-        if sub == "inspect" && seen_in && !bargs.is_empty() { oracle_usage_error("unexpected argument: bloodmark (try --help)"); return .None }
-        if sub == "syntax" && (seen_in || bargs.len() != 1) {
-            if bargs.is_empty() && !seen_in { oracle_usage_error("missing value for bloodmark"); } else { oracle_usage_error("unexpected argument: bloodmark (try --help)"); }
-            return .None
-        }
-        return .Some(.Run(CliConfig {
-            command: "bloodmark", input: "content", out_dir: "", html_dir: "", html_layout: "", static_dir: "", jobs: 1, incremental: false, quiet: false, no_search: false, graph_format: "mermaid", impact_target: "", impact_format: "human", check_format: "human", check_as_of_days: .None, check_max_age: .None, plan_profile: "", proof_html_dir: "dist", proof_max_errors: 0, proof_max_warnings: .None, proof_block_code: .None, plan_input_override: .None, plan_html_dir_override: .None, policy: boris.core.CheckPolicy {}, bloodmark_subcommand: sub, bloodmark_args: bargs, bloodmark_input: b_in, bloodmark_out: "",
-        }))
     }
 
     let input_format: boris.core.InputFormat = .Markdown
@@ -1457,10 +1376,6 @@ fn parse_cli_action(args: Vec<str>) -> Option<CliAction> needs { std.sys.Stdio }
         target: target.clone(),
         targets: targets,
         multi_target: targets.len() > 1,
-        bloodmark_subcommand: "",
-        bloodmark_args: [],
-        bloodmark_input: "",
-        bloodmark_out: "",
         pages_base_url: pages_base_url,
         pages_origin: pages_origin,
         pages_base_path: pages_base_path,
@@ -2476,10 +2391,6 @@ fn target_config(base: CliConfig, t: TargetSpec) -> CliConfig {
         target: t.name.clone(),
         targets: [],
         multi_target: base.multi_target,
-        bloodmark_subcommand: base.bloodmark_subcommand.clone(),
-        bloodmark_args: base.bloodmark_args.clone(),
-        bloodmark_input: base.bloodmark_input.clone(),
-        bloodmark_out: base.bloodmark_out.clone(),
     }
 }
 
@@ -2870,205 +2781,6 @@ fn graph_write_kind_name(kind: std.sys.IoKind) -> str {
     }
 }
 
-fn bloodmark_read_unit(path: str) -> Result<boris.core.BmUnit, u8> needs { std.sys.Fs, std.sys.Stdio } {
-    let bytes: Vec<u8> = try {
-        std.sys.Fs.read(path)?
-    } catch {
-        std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("error: unable to read \"${path}\": ${graph_write_kind_name(kind)}")
-            return .Err(3)
-        }
-    }
-    let file: boris.core.BmParsedFile = boris.core.bm_parse(bytes.view_of())
-    .Ok(boris.core.BmUnit { path: path.clone(), file })
-}
-
-fn bloodmark_walk_dir(root: str, rel: str, mut out: Vec<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
-    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
-    entries.sort_by(|a, b| boris.core.cmp_str(a.name, b.name))
-    for entry in entries.view_of() {
-        let child_rel: str = if rel.is_empty() { entry.name.clone() } else { "${rel}/${entry.name}" }
-        match entry.kind {
-            .File => {
-                if child_rel.ends_with(".bmark") { out.push(child_rel.clone()) }
-            }
-            .Dir => { if bloodmark_walk_dir(root, child_rel, mut out)? { return true } }
-            .Symlink => { return true }
-            .Other => {}
-        }
-    }
-    false
-}
-
-fn bloodmark_discover(root: str) -> Result<Vec<boris.core.BmUnit>, u8> needs { std.sys.Fs, std.sys.Stdio } {
-    let rels: Vec<str> = []
-    let sym: bool = try {
-        bloodmark_walk_dir(root, "", mut rels)?
-    } catch {
-        std.sys.IoError { kind, .. } => {
-            if kind is .NotFound {
-                std.sys.Stdio.eprintln("error: content root \"${root}\" not found or not a directory")
-                return .Err(3)
-            }
-            std.sys.Stdio.eprintln("error: I/O or system failure: ${graph_write_kind_name(kind)}")
-            return .Err(3)
-        }
-    }
-    if sym {
-        std.sys.Stdio.eprintln("error: I/O or system failure: SymlinkRejected")
-        return .Err(3)
-    }
-    rels.sort_by(|a, b| boris.core.cmp_str(a, b))
-    let units: Vec<boris.core.BmUnit> = []
-    for rel in rels.view_of() {
-        let abs: str = std.path.join(root, rel)
-        let unit: boris.core.BmUnit = match bloodmark_read_unit(abs) {
-            .Ok(u) => u,
-            .Err(code) => return .Err(code),
-        }
-        // re-key to content-root-relative path as spec expects (provenance uses it)
-        units.push(boris.core.BmUnit { path: rel.clone(), file: unit.file })
-    }
-    .Ok(units)
-}
-
-fn run_bloodmark(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    if config.bloodmark_subcommand == "syntax" {
-        let path: str = config.bloodmark_args[0].clone()
-        let unit: boris.core.BmUnit = match bloodmark_read_unit(path) {
-            .Ok(u) => u,
-            .Err(code) => return code,
-        }
-        let syntax: str = boris.core.bm_syntax_json(unit.file.source, unit.file.tree)
-        try { std.sys.Stdio.write_out(syntax)? } catch { std.sys.IoError { .. } => { return 3 } }
-        return 0
-    }
-    if config.bloodmark_subcommand == "build" {
-        let units: Vec<boris.core.BmUnit> = match bloodmark_discover(config.bloodmark_input) {
-            .Ok(u) => u,
-            .Err(code) => return code,
-        }
-        if units.is_empty() {
-            std.sys.Stdio.eprintln("error: no .bmark documents found under \"${config.bloodmark_input}\"")
-            return 3
-        }
-        // Separate page (first non-includes/) from fragments by provenance rules already enforced
-        let pages: Vec<boris.core.BmUnit> = []
-        let frags: Vec<boris.core.BmUnit> = []
-        for unit in units.view_of() {
-            if unit.path.starts_with("includes/") { frags.push(unit.clone()) } else { pages.push(unit.clone()) }
-        }
-        if pages.is_empty() {
-            std.sys.Stdio.eprintln("error: no page .bmark (non-includes/) under \"${config.bloodmark_input}\"")
-            return 3
-        }
-        // Clean + recreate out dir via atomic stage swap
-        let stage: str = "${config.bloodmark_out}.boris-stage"
-        try {
-            if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
-            std.sys.Fs.make_dir_all(stage)?
-        } catch {
-            std.sys.IoError { kind, .. } => {
-                std.sys.Stdio.eprintln("error: unable to prepare output \"${stage}\": ${graph_write_kind_name(kind)}")
-                return 3
-            }
-        }
-        let failures: u64 = 0
-        for page in pages.view_of() {
-            let all: Vec<boris.core.BmUnit> = []
-            all.push(page.clone())
-            for frag in frags.view_of() { all.push(frag.clone()) }
-            let inspection: boris.core.BmInspection = boris.core.bm_inspect(all)
-            if inspection.failed {
-                try { std.sys.Stdio.write_err_bytes(inspection.output)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: unable to write diagnostics") } }
-                failures += 1
-                continue
-            }
-            // Split 5-line output into per-page staged files
-            let lines: Vec<str> = inspection.output.split("\n")
-            let body: str = if lines.len() > 0 { "${lines[0]}\n" } else { "" }
-            let provenance: str = if lines.len() > 1 { "${lines[1]}\n" } else { "" }
-            let dependencies: str = if lines.len() > 2 { "${lines[2]}\n" } else { "" }
-            let sources: str = if lines.len() > 3 { "${lines[3]}\n" } else { "" }
-            let _html_quoted: str = if lines.len() > 4 { lines[4].clone() } else { "" }
-            let page_id: str = page.file.tree.nodes[boris.core.bm_field(page.file, 0, "id")].decoded.clone()
-            let dir: str = std.path.join(stage, page_id)
-            // Derive HTML by re-running inspection to get raw string rather than de-quoting JSON escapes manually
-            let html_raw: str = boris.core.bm_body_html(boris.core.bm_lower(all, boris.core.bm_expand(all).blocks).body)
-            try {
-                std.sys.Fs.make_dir_all(dir)?
-                std.sys.write_text(std.path.join(dir, "body.json"), body)?
-                std.sys.write_text(std.path.join(dir, "provenance.json"), provenance)?
-                std.sys.write_text(std.path.join(dir, "dependencies.json"), dependencies)?
-                std.sys.write_text(std.path.join(dir, "sources.json"), sources)?
-                std.sys.write_text(std.path.join(dir, "body.html"), html_raw)?
-            } catch {
-                std.sys.IoError { kind, .. } => {
-                    std.sys.Stdio.eprintln("error: write failed for \"${page_id}\": ${graph_write_kind_name(kind)}")
-                    failures += 1
-                }
-            }
-        }
-        if failures > 0 {
-            try { std.sys.Fs.remove_tree(stage)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: unable to clean staged output") } }
-            return 1
-        }
-        try {
-            if std.sys.Fs.exists(config.bloodmark_out)? { std.sys.Fs.remove_tree(config.bloodmark_out)? }
-            std.sys.Fs.rename(stage, config.bloodmark_out)?
-        } catch {
-            std.sys.IoError { kind, .. } => {
-                std.sys.Stdio.eprintln("error: unable to publish \"${config.bloodmark_out}\": ${graph_write_kind_name(kind)}")
-                return 3
-            }
-        }
-        return 0
-    }
-    // inspect: PAGE [FRAGMENT...] or --input DIR (choose first non-includes page)
-    if !config.bloodmark_input.is_empty() {
-        let discovered: Vec<boris.core.BmUnit> = match bloodmark_discover(config.bloodmark_input) {
-            .Ok(u) => u,
-            .Err(code) => return code,
-        }
-        if discovered.is_empty() {
-            std.sys.Stdio.eprintln("error: no .bmark documents found under \"${config.bloodmark_input}\"")
-            return 3
-        }
-        let first_page: Option<boris.core.BmUnit> = .None
-        let frags: Vec<boris.core.BmUnit> = []
-        for unit in discovered.view_of() {
-            if unit.path.starts_with("includes/") { frags.push(unit.clone()) } else if first_page is .None { first_page = .Some(unit.clone()) }
-        }
-        let page: boris.core.BmUnit = match first_page {
-            .Some(p) => p,
-            .None => {
-                std.sys.Stdio.eprintln("error: no page .bmark (non-includes/) under \"${config.bloodmark_input}\"")
-                return 3
-            },
-        }
-        let units: Vec<boris.core.BmUnit> = []
-        units.push(page.clone())
-        for frag in frags.view_of() { units.push(frag.clone()) }
-        let inspection: boris.core.BmInspection = boris.core.bm_inspect(units)
-        try { std.sys.Stdio.write_out(inspection.output)? } catch { std.sys.IoError { .. } => { return 3 } }
-        if inspection.failed { return 1 }
-        return 0
-    }
-    let units: Vec<boris.core.BmUnit> = []
-    for path in config.bloodmark_args.view_of() {
-        let unit: boris.core.BmUnit = match bloodmark_read_unit(path) {
-            .Ok(u) => u,
-            .Err(code) => return code,
-        }
-        units.push(unit)
-    }
-    let inspection: boris.core.BmInspection = boris.core.bm_inspect(units)
-    try { std.sys.Stdio.write_out(inspection.output)? } catch { std.sys.IoError { .. } => { return 3 } }
-    if inspection.failed { return 1 }
-    0
-}
-
 // Explicit HTML selection leaves the profile as a metadata request. Never
 // silently publish the profile's theme or output in place of the CLI selection.
 fn profile_rules_match(config: CliConfig, target: boris.core.PlanTarget, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -3323,7 +3035,6 @@ fn layout_target_error(config: CliConfig, t: TargetSpec) -> str needs { std.sys.
 }
 
 fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
-    if config.command == "bloodmark" { return run_bloodmark(config) }
     if config.command == "scan" { return run_scan(config)? }
     if config.command == "proof" { return run_proof_verify(config.proof_html_dir, config.proof_max_errors, config.proof_max_warnings, config.proof_block_code, config.quiet) }
     if config.command == "build" || config.command == "validate" {
