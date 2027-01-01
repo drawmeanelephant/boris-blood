@@ -19,14 +19,15 @@ import time
 import traceback
 
 from benchmark_budget import InvalidSample, evaluate_attempts
+from benchmark_verdict import PROOF_FILES
 import benchmark_filesystem
 import benchmark_power
 import benchmark_proc_diag
 
 SCENARIOS = ("cold", "leaf", "shared")
+RSS_METHOD = '/usr/bin/time maximum resident set size; child-tree accounting unverified'
 RUNTIME_SETTINGS = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC',
                     'HOME': '<private>/home', 'TMPDIR': '<private>/tmp'}
-PROOF_FILES = frozenset(("artifacts.json", "checks.json", "claims.json", "touches.json", "proof-pack.json", "index.html"))
 TIMEOUT = 120
 
 
@@ -367,7 +368,7 @@ def _collect(args):
                 'fixture_pin_sha256': digest(fixture_pin) if fixture_pin else None,
                 'fixture_manifest': source_manifest, 'edits': {s: {'path': p, 'sha256': hashlib.sha256(b).hexdigest()} for s, (p, b) in edits.items()},
                 'binaries': {k: {'path': str(v), 'sha256': digest(v)} for k, v in binaries.items()},
-                'rss_method': '/usr/bin/time maximum resident set size; child-tree accounting unverified',
+                'rss_method': RSS_METHOD,
                 'process_diagnostics': collect_proc_diag,
                 'process_diagnostics_source_sha256': None,
                 'process_diagnostics_sha256': None,

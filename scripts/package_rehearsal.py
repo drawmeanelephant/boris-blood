@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Create a non-release Boris archive on the current host."""
+"""Build a rehearsal archive or a tagged candidate for manual review."""
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import platform
 import re
@@ -57,13 +56,13 @@ def main():
     args = parser.parse_args()
     if args.require_binary_digest_match and not args.qualification_verdict:
         parser.error('--require-binary-digest-match requires --qualification-verdict')
-    if args.release_tag and not args.qualification_verdict:
+    if args.release_tag is not None and not args.qualification_verdict:
         parser.error('--release-tag requires --qualification-verdict')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
-    if args.release_tag:
+    if args.release_tag is not None:
         if dirty:
             raise SystemExit('release-tag packaging requires a clean worktree')
         try:
@@ -81,18 +80,16 @@ def main():
     if platform_key is None:
         raise SystemExit(f'unsupported host: {system} {machine}')
     verdict_data = None
-    verdict_path = None
     if args.qualification_verdict is not None:
         if dirty:
             raise SystemExit('qualification packaging requires a clean worktree')
-        verdict_path = args.qualification_verdict.resolve()
+        verdict_path = args.qualification_verdict
         if verdict_path.is_symlink() or not verdict_path.is_file():
             raise SystemExit('qualification verdict must be a regular file')
-        import sys
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import benchmark_gate
-        verdict_data = benchmark_gate.verify_qualification_verdict(
-            json.loads(verdict_path.read_text()),
+        from benchmark_verdict import verify_qualification_verdict
+        verdict_bytes = verdict_path.read_bytes()
+        verdict_data = verify_qualification_verdict(
+            json.loads(verdict_bytes),
             expected_candidate_sha=sha,
             expected_platform=platform_key,
         )
@@ -106,11 +103,11 @@ def main():
         run(['blood', 'build', 'boris.main', '--release', '-o', str(stage / 'boris')], cwd=ROOT)
         shutil.copy2(ROOT / 'LICENSE', stage / 'LICENSE')
         shutil.copy2(ROOT / 'package.lock', stage / 'package.lock')
-        if verdict_path is not None and verdict_data is not None:
+        if verdict_data is not None:
             measured_digest = verdict_data['platforms'][platform_key]['blood_binary_sha256']
-            if args.require_binary_digest_match and digest(stage / 'boris') != measured_digest:
+            if (release_tag is not None or args.require_binary_digest_match) and digest(stage / 'boris') != measured_digest:
                 raise SystemExit('built boris binary digest does not match qualification verdict')
-            shutil.copy2(verdict_path, stage / 'qualification-verdict.json')
+            (stage / 'qualification-verdict.json').write_bytes(verdict_bytes)
         starter_inventories = {}
         for kind in ('docs', 'garden', 'cookbook', 'blog', 'textile', 'photo-gallery'):
             starter_parent = root / ('inventory-' + kind)
@@ -131,7 +128,7 @@ def main():
                       'files_sha256': inventory(stage)}
         if release_tag is not None:
             provenance['release_tag'] = release_tag
-        if verdict_path is not None and verdict_data is not None:
+        if verdict_data is not None:
             provenance['qualification_verdict_sha256'] = digest(stage / 'qualification-verdict.json')
             provenance['qualification_payload_sha256'] = verdict_data['payload_sha256']
             provenance['qualified_blood_binary_sha256'] = verdict_data['platforms'][platform_key]['blood_binary_sha256']

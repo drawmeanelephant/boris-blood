@@ -1,15 +1,18 @@
+import base64
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
 spec = importlib.util.spec_from_file_location('verify_package', ROOT / 'scripts/verify_package.py')
 v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
@@ -29,6 +32,48 @@ class PackageVerificationTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_workflow_verdict_transfer(self):
+        raw = b'{ "candidate_sha": "example" }\n'
+        output = self.root / 'staged.json'
+        cmd = [sys.executable, str(ROOT / 'scripts/stage_verdict.py'), str(output)]
+        self.baseline.write_bytes(raw)
+        encoded = base64.b64encode(raw).decode()
+        for path, data, valid in [
+            ('', encoded, True), ('baseline.json', '', True),
+            ('baseline.json', encoded, False), ('', encoded + '!', False),
+            (str(self.baseline), '', False),
+        ]:
+            with self.subTest(path=path, data=data):
+                env = dict(os.environ, QUALIFICATION_VERDICT_BASE64=data, QUALIFICATION_VERDICT_PATH=path)
+                result = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                if valid:
+                    self.assertEqual(output.read_bytes(), raw)
+                    output.unlink()
+                else:
+                    self.assertFalse(output.exists())
+
+    def test_tagged_packaging_requires_measured_binary_without_opt_in(self):
+        gate = Mock()
+        gate.verify_qualification_verdict.return_value = {
+            'platforms': {'macos-arm64': {'blood_binary_sha256': v.digest(b'measured')}},
+        }
+
+        def build(args, **kwargs):
+            if args[:2] == ['blood', 'build']:
+                Path(args[-1]).write_bytes(b'unmeasured')
+
+        args = ['package_rehearsal.py', str(self.root), '--release-tag', 'v1',
+                '--qualification-verdict', str(self.baseline)]
+        with patch.object(sys, 'argv', args), patch.dict(sys.modules, benchmark_verdict=gate), \
+                patch.object(pkg, 'run', side_effect=build), \
+                patch.object(pkg.platform, 'system', return_value='Darwin'), \
+                patch.object(pkg.platform, 'machine', return_value='arm64'), \
+                patch.object(pkg.subprocess, 'check_output', side_effect=['a' * 40, b'', 'a' * 40]):
+            with self.assertRaisesRegex(SystemExit, 'binary digest'):
+                pkg.main()
+        self.assertFalse(list(self.root.glob('*.tar.gz')))
 
     def tar(self, name, content):
         with tarfile.open(self.archive, 'w:gz') as tar:

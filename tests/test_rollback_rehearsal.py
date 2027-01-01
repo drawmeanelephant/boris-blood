@@ -21,11 +21,28 @@ vp = importlib.util.module_from_spec(v_spec)
 v_spec.loader.exec_module(vp)
 
 CANDIDATE_SHA = 'a' * 40
-LINUX_BLOOD_SHA = '1' * 64
-MACOS_BLOOD_SHA = '2' * 64
+BINARY = b'#!/bin/sh\necho boris\n'
 
 
 def make_verdict(candidate_sha=CANDIDATE_SHA):
+    import benchmark_gate as gate
+
+    def platform_result(suite_sha):
+        return {
+            'verdict': 'pass', 'host_id': 'test-host', 'suite_sha256': suite_sha,
+            'blood_binary_sha256': vp.digest(BINARY), 'zig_binary_sha256': '3' * 64,
+            'blood_toolchain': 'blood 0.0.28', 'zig_toolchain': '0.17.1',
+            'observed_host_sha256': '4' * 64, 'process_diagnostics_source_sha256': '5' * 64,
+            'fixture_pins': gate.TRUSTED_FIXTURE_PINS,
+            'scenarios': {
+                fixture: {
+                    scenario: {'verdict': 'pass', 'wall_median_ratio': 1, 'rss_median_ratio': 1,
+                               'wall_relative_mad': 0, 'rss_relative_mad': 0}
+                    for scenario in ('cold', 'leaf', 'shared')
+                } for fixture in ('pinned', 'generated')
+            },
+        }
+
     body = {
         'format': 'boris-benchmark-qualification-verdict',
         'schema_version': 1,
@@ -33,18 +50,23 @@ def make_verdict(candidate_sha=CANDIDATE_SHA):
         'verdict': 'pass',
         'candidate_sha': candidate_sha,
         'oracle_revision': rb.PINNED_ORACLE,
+        'rss_protocol': 'single-process-rss-with-proc-diagnostics',
+        'approver': 'test-operator', 'approved_at': '2026-12-31T00:00:00Z',
+        'attestation_sha256': '6' * 64,
+        'limits': {'wall_seconds_ratio': 2, 'peak_rss_bytes_ratio': 2, 'max_relative_mad': 0.15},
+        'proof_inventory': {'proof_path': 'dist/_boris/proof', 'files': sorted(gate.PROOF_FILES)},
         'platforms': {
-            'linux-x86_64': {'verdict': 'pass', 'blood_binary_sha256': LINUX_BLOOD_SHA},
-            'macos-arm64': {'verdict': 'pass', 'blood_binary_sha256': MACOS_BLOOD_SHA},
+            'linux-x86_64': platform_result('1' * 64),
+            'macos-arm64': platform_result('2' * 64),
         },
     }
     body['payload_sha256'] = vp.canonical_sha256(body)
     return body
 
 
-def build_archive(archive_path, candidate_sha=CANDIDATE_SHA, release_tag=None, verdict_obj=None, dirty=False):
+def build_archive(archive_path, candidate_sha=CANDIDATE_SHA, release_tag=None, verdict_obj=None, dirty=False,
+                  binary_bytes=BINARY):
     stage_name = f'boris-{release_tag or "rehearsal"}'
-    binary_bytes = b'#!/bin/sh\necho boris\n'
     files = {'boris': binary_bytes}
     provenance = {
         'source_sha': candidate_sha,
@@ -72,6 +94,38 @@ def build_archive(archive_path, candidate_sha=CANDIDATE_SHA, release_tag=None, v
 
 
 class RollbackRehearsalTests(unittest.TestCase):
+    def test_rejects_rehashed_verdict_without_supported_measurement_evidence(self):
+        for field in ('suite_sha256', 'rss_protocol', 'wall_median_ratio', 'attestation_sha256'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                archive = root / 'candidate.tar.gz'
+                verdict = make_verdict()
+                del verdict['payload_sha256']
+                if field == 'suite_sha256':
+                    del verdict['platforms']['linux-x86_64'][field]
+                elif field == 'rss_protocol':
+                    verdict[field] = 'process-tree-rss'
+                elif field == 'wall_median_ratio':
+                    verdict['platforms']['macos-arm64']['scenarios']['generated']['shared'][field] = 2.01
+                else:
+                    del verdict[field]
+                verdict['payload_sha256'] = vp.canonical_sha256(verdict)
+                digest = build_archive(archive, release_tag='v1', verdict_obj=verdict)
+                with self.assertRaisesRegex(RuntimeError, field):
+                    rb.unpack(archive, 'macos', root, CANDIDATE_SHA, digest, expected_tag='v1')
+
+    @patch.object(vp.shutil, 'which', return_value=None)
+    def test_repackaged_unmeasured_binary_rejected_before_execution(self, _):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / 'candidate.tar.gz'
+            digest = build_archive(archive, release_tag='v1', verdict_obj=make_verdict(),
+                                   binary_bytes=b'different build')
+            with self.assertRaisesRegex(RuntimeError, 'binary digest'):
+                vp.verify(archive, digest, root / 'baseline.json', expected_tag='v1')
+            with self.assertRaisesRegex(RuntimeError, 'binary digest'):
+                rb.unpack(archive, 'macos', root, CANDIDATE_SHA, digest)
+
     def test_unpack_qualified_release_tag_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
