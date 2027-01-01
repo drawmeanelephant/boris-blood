@@ -108,13 +108,13 @@ def main():
             root,
             expected_source_sha=a.expected_source_sha,
             expected_archive_sha256=a.expected_archive_sha256,
-            qualification_verdict=a.qualification_verdict.resolve() if a.qualification_verdict else None,
+            qualification_verdict=a.qualification_verdict,
             expected_tag=a.expected_tag,
         )
         binary = oracle / 'zig-out/bin/boris'
         inputs = {
             'candidate_source': provenance['source_sha'],
-            'archive_sha256': sha(a.archive),
+            'archive_sha256': a.expected_archive_sha256 or DIGESTS[a.platform],
             'oracle_revision': PINNED_ORACLE,
             'surrogate_sha256': sha(binary),
             'status': 'surrogate; not actual deployed rollback',

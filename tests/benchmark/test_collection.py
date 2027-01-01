@@ -177,8 +177,21 @@ class CollectionTests(unittest.TestCase):
             suite = {'pinned': args.archive, 'generated': second}
             build = {engine: {key: 'same' for key in ('source_revision', 'source_tree', 'source_tar_sha256', 'argv', 'build_tool_sha256', 'tool_version', 'environment', 'artifact_path', 'artifact_sha256')} for engine in ('zig', 'blood')}
             with mock.patch.object(benchmark_gate, 'TRUSTED_FIXTURE_PINS', trusted), mock.patch.object(benchmark_gate, 'PINNED_ORACLE', 'oracle'), mock.patch.object(benchmark_gate, 'suite_build_records', return_value=build):
-                benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                def suite_digest():
+                    return benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)['provenance']['suite_sha256']
+
+                original_digest = suite_digest()
+                log = second / 'cold/set-01/pair-01/blood/measured/stdout'
+                original_log = log.read_bytes()
+                log.write_bytes(original_log + b'changed')
+                self.assertNotEqual(suite_digest(), original_digest)
+                log.write_bytes(original_log)
+                self.assertEqual(suite_digest(), original_digest)
                 original_env_meta = metadata_file.read_text()
+                metadata_file.write_text(json.dumps(dict(metadata, rss_method='process-tree-rss')))
+                with self.assertRaisesRegex(ValueError, 'RSS method'):
+                    benchmark_gate.validate_suite(suite, 'candidate', PLATFORM)
+                metadata_file.write_text(original_env_meta)
                 for env in (None, {'LC_ALL': 'not-C'}):
                     altered = json.loads(original_env_meta)
                     if env is None: altered.pop('runtime_environment')

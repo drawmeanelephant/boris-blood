@@ -662,7 +662,8 @@ Once dual-platform suites (`linux-x86_64` and `macos-arm64`), both approved
 fixtures (`pinned` and `generated`), and validated untimed process-event
 diagnostics (`--collect-proc-diagnostics`) are available, an operator can
 generate an unsigned attestation template pre-populated with the verified
-`candidate_sha`, `oracle_revision`, `observed_host_sha256`, and binary digests:
+`candidate_sha`, `oracle_revision`, `observed_host_sha256`, binary digests,
+and a `suite_sha256` for each platform:
 
 ```sh
 python3 -B scripts/benchmark_gate.py \
@@ -671,6 +672,14 @@ python3 -B scripts/benchmark_gate.py \
   --macos-pinned MACOS_PINNED --macos-generated MACOS_GENERATED \
   --draft-attestation ATTESTATION-DRAFT.json
 ```
+
+Keep drafts, attestations, verdicts and redirected logs outside the four
+fixture archives. The gate hashes each archive's regular-file manifest
+(relative paths, byte counts and SHA-256 digests), then hashes the map from
+`pinned` and `generated` to those manifest digests using canonical JSON.
+Moving an archive preserves `suite_sha256`. Changing even one captured log
+requires a new draft and review. Regenerate drafts that lack `suite_sha256`.
+These hashes bind the reviewed files, not the identity of the approver.
 
 All operator sign-off fields in the draft default to `false` or `""`, so an
 unreviewed draft fails `--qualify` closed until the operator explicitly
@@ -693,15 +702,19 @@ verdict file written) unless all of the following hold:
   `relMAD <= 0.15` and zero `ineligible` host-screen reasons.
 - Process-event diagnostics (`process_diagnostics: true`) are validated on
   every archive (`require_proc_diagnostics=True`).
+- The collector records single-process RSS from `/usr/bin/time`. Only
+  `single-process-rss-with-proc-diagnostics` can match this evidence, and
+  it still requires explicit operator approval. The gate rejects
+  `process-tree-rss` because the collector does not measure it.
 - The attestation JSON binds to the exact `candidate_sha`, `PINNED_ORACLE`,
-  and each platform's `observed_host_sha256`, `blood_binary_sha256`, and
+  and each platform's `suite_sha256`, `observed_host_sha256`, `blood_binary_sha256`, and
   `zig_binary_sha256`, with explicit `true` verifications for host identity,
   dedicated isolation, local SSD, power/thermal stability, clean no-Zig
   runtime, complete proof inventory, and approved RSS protocol.
 
 On pass (exit code `0`), `--emit-verdict` writes a self-verifying
 `boris-benchmark-qualification-verdict` JSON artifact carrying `candidate_sha`,
-`oracle_revision`, per-platform binary digests, scenario ratios, and a
+`oracle_revision`, per-platform suite and binary digests, scenario ratios, and a
 canonical `payload_sha256`. Release packaging can bind and verify this artifact
 via `scripts/package_rehearsal.py --qualification-verdict VERDICT.json` and
 `scripts/verify_package.py ... --qualification-verdict VERDICT.json`.

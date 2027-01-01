@@ -2,8 +2,13 @@ name: Packaging rehearsal
 on:
   workflow_dispatch:
     inputs:
+      qualification_verdict_base64:
+        description: Base64 of the exact gate verdict file (instead of qualification_verdict_path)
+        required: false
+        default: ''
+        type: string
       release_tag:
-        description: Optional reviewed Git tag pointing to HEAD (requires qualification_verdict_path)
+        description: Optional reviewed Git tag pointing to HEAD (requires verdict and matching binary)
         required: false
         default: ''
         type: string
@@ -29,7 +34,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-tags: true
+          fetch-depth: 0
       - name: Install pinned Blood
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -46,14 +51,16 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          QUALIFICATION_VERDICT_BASE64: ${{ inputs.qualification_verdict_base64 }}
           REQUIRE_BINARY_DIGEST_MATCH: ${{ inputs.require_binary_digest_match }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/package"
           args=("$RUNNER_TEMP/package")
-          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
-            args+=(--qualification-verdict "$QUALIFICATION_VERDICT_PATH")
-            cp "$QUALIFICATION_VERDICT_PATH" "$RUNNER_TEMP/package/qualification-verdict.json"
+          if [ -n "$QUALIFICATION_VERDICT_PATH$QUALIFICATION_VERDICT_BASE64" ]; then
+            verdict="$RUNNER_TEMP/package/qualification-verdict.json"
+            python3 -B scripts/stage_verdict.py "$verdict"
+            args+=(--qualification-verdict "$verdict")
           fi
           if [ "$REQUIRE_BINARY_DIGEST_MATCH" = "true" ]; then
             args+=(--require-binary-digest-match)
@@ -64,7 +71,7 @@ jobs:
           python3 -B scripts/package_rehearsal.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
           git diff --exit-code -- package.lock
           echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
-          cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
+          cp scripts/verify_package.py scripts/benchmark_verdict.py scripts/benchmark_budget.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packaging-build-linux-x86_64
@@ -84,11 +91,11 @@ jobs:
         env:
           BUILDER_DIGEST: ${{ needs.build_linux.outputs.digest }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          HAS_VERDICT: ${{ inputs.qualification_verdict_path != '' || inputs.qualification_verdict_base64 != '' }}
         run: |
           set -o pipefail
           verify_args=("$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json")
-          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+          if [ "$HAS_VERDICT" = "true" ]; then
             verify_args+=(--qualification-verdict "$RUNNER_TEMP/package/qualification-verdict.json")
           fi
           if [ -n "$RELEASE_TAG" ]; then
@@ -110,7 +117,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-tags: true
+          fetch-depth: 0
       - name: Install pinned Blood
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -127,14 +134,16 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          QUALIFICATION_VERDICT_BASE64: ${{ inputs.qualification_verdict_base64 }}
           REQUIRE_BINARY_DIGEST_MATCH: ${{ inputs.require_binary_digest_match }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/package"
           args=("$RUNNER_TEMP/package")
-          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
-            args+=(--qualification-verdict "$QUALIFICATION_VERDICT_PATH")
-            cp "$QUALIFICATION_VERDICT_PATH" "$RUNNER_TEMP/package/qualification-verdict.json"
+          if [ -n "$QUALIFICATION_VERDICT_PATH$QUALIFICATION_VERDICT_BASE64" ]; then
+            verdict="$RUNNER_TEMP/package/qualification-verdict.json"
+            python3 -B scripts/stage_verdict.py "$verdict"
+            args+=(--qualification-verdict "$verdict")
           fi
           if [ "$REQUIRE_BINARY_DIGEST_MATCH" = "true" ]; then
             args+=(--require-binary-digest-match)
@@ -145,7 +154,7 @@ jobs:
           python3 -B scripts/package_rehearsal.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/package/build.log"
           git diff --exit-code -- package.lock
           echo "digest=$(cut -d ' ' -f1 "$RUNNER_TEMP"/package/*.sha256)" >> "$GITHUB_OUTPUT"
-          cp scripts/verify_package.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
+          cp scripts/verify_package.py scripts/benchmark_verdict.py scripts/benchmark_budget.py tests/packaging-docs-sha256.json "$RUNNER_TEMP/package/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packaging-build-macos-arm64
@@ -165,11 +174,11 @@ jobs:
         env:
           BUILDER_DIGEST: ${{ needs.build_macos.outputs.digest }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-          QUALIFICATION_VERDICT_PATH: ${{ inputs.qualification_verdict_path }}
+          HAS_VERDICT: ${{ inputs.qualification_verdict_path != '' || inputs.qualification_verdict_base64 != '' }}
         run: |
           set -o pipefail
           verify_args=("$RUNNER_TEMP"/package/*.tar.gz "$BUILDER_DIGEST" "$RUNNER_TEMP/package/packaging-docs-sha256.json")
-          if [ -n "$QUALIFICATION_VERDICT_PATH" ]; then
+          if [ "$HAS_VERDICT" = "true" ]; then
             verify_args+=(--qualification-verdict "$RUNNER_TEMP/package/qualification-verdict.json")
           fi
           if [ -n "$RELEASE_TAG" ]; then

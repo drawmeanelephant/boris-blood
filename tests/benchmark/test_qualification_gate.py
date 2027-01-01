@@ -88,6 +88,7 @@ def make_suite(platform_name, overrides=None, host_screen_status='unverified'):
             'zig_toolchain': '0.17.1',
             'observed_host': host,
             'observed_host_sha256': gate.canonical_sha256(host),
+            'suite_sha256': '5' * 64 if platform_name == 'linux-x86_64' else '6' * 64,
             'fixture_pins': dict(gate.TRUSTED_FIXTURE_PINS),
             'process_diagnostics_source_sha256': PROC_DIAG_SRC_SHA,
         },
@@ -122,6 +123,7 @@ def make_attestation():
                 'blood_binary_sha256': LINUX_BLOOD_SHA,
                 'zig_binary_sha256': LINUX_ZIG_SHA,
                 'observed_host_sha256': gate.canonical_sha256(LINUX_HOST),
+                'suite_sha256': '5' * 64,
             },
             'macos-arm64': {
                 'host_id': 'm4-16g-dedicated-01',
@@ -133,6 +135,7 @@ def make_attestation():
                 'blood_binary_sha256': MACOS_BLOOD_SHA,
                 'zig_binary_sha256': MACOS_ZIG_SHA,
                 'observed_host_sha256': gate.canonical_sha256(MACOS_HOST),
+                'suite_sha256': '6' * 64,
             },
         },
     }
@@ -152,6 +155,18 @@ def run_cli(argv):
 
 
 class QualificationGateTests(unittest.TestCase):
+    def test_gate_outputs_cannot_change_an_attested_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            output = archive / 'nested' / 'output.json'
+            for options in (['--draft-attestation', str(output)],
+                            ['--qualify', '--attestation', 'att.json', '--emit-verdict', str(output)]):
+                with self.subTest(options=options), mock.patch('sys.stderr', io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit):
+                        run_cli(['--candidate-sha', CANDIDATE_SHA, '--linux-pinned', tmp, *options])
+                    self.assertIn('outside fixture archives', stderr.getvalue())
+                    self.assertFalse(output.exists())
+
     def test_default_rehearsal_mode_remains_fail_closed(self):
         suites = [make_suite('linux-x86_64'), make_suite('macos-arm64')]
         with mock.patch.object(gate, 'validate_suite', side_effect=suites):
@@ -203,6 +218,17 @@ class QualificationGateTests(unittest.TestCase):
             )
             self.assertEqual(verified['platforms']['linux-x86_64']['blood_binary_sha256'], LINUX_BLOOD_SHA)
             self.assertEqual(verified['platforms']['macos-arm64']['blood_binary_sha256'], MACOS_BLOOD_SHA)
+            self.assertEqual(verified['platforms']['linux-x86_64']['suite_sha256'], '5' * 64)
+            for field in ('suite_sha256', 'rss_protocol'):
+                invalid = json.loads(verdict_out.read_text())
+                del invalid['payload_sha256']
+                if field == 'suite_sha256':
+                    del invalid['platforms']['macos-arm64'][field]
+                else:
+                    invalid[field] = 'process-tree-rss'
+                invalid['payload_sha256'] = gate.canonical_sha256(invalid)
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                    gate.verify_qualification_verdict(invalid)
 
             # Tampering with emitted verdict must fail closed.
             tampered = dict(verdict_data)
@@ -269,6 +295,9 @@ class QualificationGateTests(unittest.TestCase):
             ('wrong_candidate', lambda a: a.__setitem__('candidate_sha', 'f' * 40)),
             ('wrong_oracle', lambda a: a.__setitem__('oracle_revision', '0' * 40)),
             ('unapproved_rss', lambda a: a['rss_protocol'].__setitem__('approved', False)),
+            ('unsupported_tree_rss', lambda a: a['rss_protocol'].__setitem__('method', 'process-tree-rss')),
+            ('different_run', lambda a: a['platforms']['macos-arm64'].__setitem__('suite_sha256', '9' * 64)),
+            ('missing_suite', lambda a: a['platforms']['linux-x86_64'].pop('suite_sha256')),
             ('incomplete_proof', lambda a: a['proof_inventory'].__setitem__('complete', False)),
             ('unverified_isolation', lambda a: a['platforms']['linux-x86_64'].__setitem__('dedicated_isolation_verified', False)),
             ('unverified_no_zig', lambda a: a['platforms']['macos-arm64'].__setitem__('clean_no_zig_verified', False)),

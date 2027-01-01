@@ -7,25 +7,23 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+
+from benchmark_verdict import canonical_sha256, verify_qualification_verdict
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def canonical_sha256(obj):
-    return digest(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-
-
 def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=None, require_embedded=False):
+    tagged = require_embedded or 'release_tag' in provenance
     verdict_file = stage / 'qualification-verdict.json'
     has_embedded = 'qualification_verdict_sha256' in provenance or verdict_file.exists()
-    if (expected_verdict is not None or require_embedded) and not has_embedded:
+    if (expected_verdict is not None or tagged) and not has_embedded:
         raise RuntimeError('archive does not contain a qualification verdict')
     if not has_embedded:
         return
@@ -40,40 +38,30 @@ def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=No
             raise RuntimeError('expected qualification verdict must be a regular file')
         if digest(expected_verdict.read_bytes()) != actual_sha:
             raise RuntimeError('packaged qualification verdict differs from expected verdict')
-    data = json.loads(raw.decode('utf-8'))
-    if not isinstance(data, dict):
-        raise RuntimeError('qualification verdict must be a JSON object')
-    payload_sha = data.get('payload_sha256')
-    if not isinstance(payload_sha, str) or not re.fullmatch(r'[0-9a-f]{64}', payload_sha):
-        raise RuntimeError('qualification verdict missing valid payload_sha256')
-    body = {k: v for k, v in data.items() if k != 'payload_sha256'}
-    if canonical_sha256(body) != payload_sha:
-        raise RuntimeError('qualification verdict payload_sha256 tampered')
-    if provenance.get('qualification_payload_sha256') != payload_sha:
+    try:
+        data = verify_qualification_verdict(json.loads(raw))
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    if provenance.get('qualification_payload_sha256') != data['payload_sha256']:
         raise RuntimeError('qualification verdict payload_sha256 mismatch against provenance')
-    if (data.get('format') != 'boris-benchmark-qualification-verdict'
-            or data.get('schema_version') != 1
-            or data.get('qualification') != 'qualified'
-            or data.get('verdict') != 'pass'):
-        raise RuntimeError('qualification verdict is not qualified/pass')
-    if data.get('candidate_sha') != provenance.get('source_sha'):
+    if data['candidate_sha'] != provenance.get('source_sha'):
         raise RuntimeError('qualification verdict candidate_sha does not match package source_sha')
-    platforms = data.get('platforms')
-    if not isinstance(platforms, dict) or set(platforms) != {'linux-x86_64', 'macos-arm64'}:
-        raise RuntimeError('qualification verdict must cover linux-x86_64 and macos-arm64')
-    for pname, entry in platforms.items():
-        if not isinstance(entry, dict) or entry.get('verdict') != 'pass':
-            raise RuntimeError(f'qualification verdict {pname} is not pass')
+    platforms = data['platforms']
     platform_map = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
     platform_key = platform_map.get((platform.system().lower(), platform.machine().lower()))
-    if platform_key and provenance.get('qualified_blood_binary_sha256') != platforms[platform_key].get('blood_binary_sha256'):
+    if not platform_key:
+        raise RuntimeError('unsupported qualification host')
+    measured_digest = platforms[platform_key].get('blood_binary_sha256')
+    if provenance.get('qualified_blood_binary_sha256') != measured_digest:
         raise RuntimeError('qualification verdict blood_binary_sha256 mismatch against provenance')
+    if tagged and digest((stage / 'boris').read_bytes()) != measured_digest:
+        raise RuntimeError('packaged boris binary digest does not match qualification verdict')
 
 
 def verify_release_tag(provenance, expected_tag):
-    if expected_tag is None:
+    if expected_tag is None and 'release_tag' not in provenance:
         return
-    if provenance.get('release_tag') != expected_tag:
+    if expected_tag is not None and provenance.get('release_tag') != expected_tag:
         raise RuntimeError(f"release tag mismatch: expected {expected_tag!r}, got {provenance.get('release_tag')!r}")
     if provenance.get('dirty_worktree') is not False:
         raise RuntimeError('release-tag archive must come from a clean worktree')
