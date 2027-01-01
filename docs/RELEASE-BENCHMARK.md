@@ -25,6 +25,14 @@ The draft remains unsigned. Earlier rehearsals do not become qualifying runs.
 
 ## Collect rehearsal evidence
 
+Run `python3 -B scripts/release_preflight.py benchmark` on each host before
+building the candidate. Use the same account, CPU allocation and `TMPDIR`
+as the collector. The command checks the actual temporary filesystem and
+reports power, CPU and memory observations without running a benchmark.
+Exit `1` means an observed condition blocks qualification. Exit `0` means
+`unverified`, not approved. Review unknowns and verify dedicated allocation
+and isolation separately. The collector repeats the screen at run time.
+
 Collectors take a nonblocking advisory lock in the current account's private
 home-directory lock folder before touching an archive. It is shared across
 checkouts and TMPDIR settings for cooperating collectors using this account;

@@ -14,6 +14,9 @@ import tempfile
 
 from benchmark_verdict import canonical_sha256, verify_qualification_verdict
 
+RUNTIME_PATH = '/usr/bin:/bin'
+RELEASE_PLATFORMS = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -47,8 +50,7 @@ def verify_embedded_qualification_verdict(stage, provenance, expected_verdict=No
     if data['candidate_sha'] != provenance.get('source_sha'):
         raise RuntimeError('qualification verdict candidate_sha does not match package source_sha')
     platforms = data['platforms']
-    platform_map = {('darwin', 'arm64'): 'macos-arm64', ('linux', 'x86_64'): 'linux-x86_64'}
-    platform_key = platform_map.get((platform.system().lower(), platform.machine().lower()))
+    platform_key = RELEASE_PLATFORMS.get((platform.system().lower(), platform.machine().lower()))
     if not platform_key:
         raise RuntimeError('unsupported qualification host')
     measured_digest = platforms[platform_key].get('blood_binary_sha256')
@@ -76,10 +78,16 @@ def run(binary, cwd, env, *args):
     subprocess.run([str(binary), *args], cwd=cwd, env=env, check=True)
 
 
-def verify(archive, expected_digest, baseline, qualification_verdict=None, expected_tag=None):
+def check_zig_paths():
     if shutil.which('zig'):
         raise RuntimeError('zig detected on native PATH')
-    print('host:', platform.platform(), 'native PATH:', os.environ.get('PATH', ''), flush=True)
+    if shutil.which('zig', path=RUNTIME_PATH):
+        raise RuntimeError('zig detected on restricted PATH')
+
+
+def verify(archive, expected_digest, baseline, qualification_verdict=None, expected_tag=None):
+    check_zig_paths()
+    print('host:', platform.platform(), 'Zig absent from native and restricted PATH', flush=True)
     data = archive.read_bytes()
     if digest(data) != expected_digest:
         raise RuntimeError('transferred archive checksum mismatch')
@@ -111,9 +119,7 @@ def verify(archive, expected_digest, baseline, qualification_verdict=None, expec
         )
         env = os.environ.copy()
         env.pop('BORIS_ZIG_ROOT', None)
-        env['PATH'] = '/usr/bin:/bin'
-        if shutil.which('zig', path=env['PATH']):
-            raise RuntimeError('zig detected on restricted PATH')
+        env['PATH'] = RUNTIME_PATH
         binary = stage / 'boris'
         for kind, expected in provenance['embedded_starter_files_sha256'].items():
             parent = root / ('starter-' + kind)
