@@ -24,7 +24,6 @@ enum InlineItem {
     Bracket { ch: u8, span: Span }
     Link(Bracketed)
     Autolink { content: Span, email: bool, span: Span }
-    ExtendedAutolink { href: Vec<u8>, label: Vec<u8>, span: Span }
     RawHtml(Span)
     Footnote { label: Span, span: Span }
 }
@@ -65,7 +64,6 @@ fn InlineItem.span(item: InlineItem, runs: Vec<DelimiterRun>) -> Span {
         .Bracket { span, .. } => span,
         .Link(link) => link.span,
         .Autolink { span, .. } => span,
-        .ExtendedAutolink { span, .. } => span,
         .RawHtml(span) => span,
         .Footnote { span, .. } => span,
     }
@@ -531,7 +529,6 @@ fn delimiter_run(src: [u8], span: Span, line: TextLine) -> DelimiterRun {
 struct InlineParser {
     lines: Vec<TextLine>
     end: u64
-    options: MarkdownOptions
     items: Vec<InlineItem>
     runs: Vec<DelimiterRun>
     constructs: Vec<Construct>
@@ -572,23 +569,8 @@ fn InlineParser.scan_line(mut p: InlineParser, src: [u8], line: TextLine, emit: 
             text = at
             continue
         }
-        if p.options.extended_autolinks {
-            match extended_autolink(src, at, line.start, line.end) {
-                .Some(link) => {
-                    p.push_text(text, at, emit)
-                    p.items.push(.ExtendedAutolink {
-                        href: link.href, label: link.label, span: Span { start: at, end: link.end },
-                    })
-                    at = link.end
-                    text = at
-                    continue
-                }
-                .None => {}
-            }
-        }
         let b: u8 = src[at]
-        let tilde: bool = b == 126 && p.options.strikethrough
-        if (b != 33 && b != 91 && b != 93 && b != 42 && b != 95 && b != 60 && !tilde) || is_escaped(src, at) {
+        if (b != 33 && b != 91 && b != 93 && b != 42 && b != 95 && b != 126 && b != 60) || is_escaped(src, at) {
             at += 1
             continue
         }
@@ -814,7 +796,6 @@ fn push_alt_text(src: [u8], items: Vec<InlineItem>, mut runs: Vec<DelimiterRun>,
             .Bracket { span, .. } => out.push_bytes(src[span.start..span.end]),
             .Link(link) => push_alt_text(src, link.children, mut runs, mut out),
             .Autolink { content, .. } => out.push_bytes(src[content.start..content.end]),
-            .ExtendedAutolink { label, .. } => out.push_bytes(label),
             .RawHtml(span) => out.push_bytes(src[span.start..span.end]),
             .Footnote { .. } => {},
         }
@@ -888,9 +869,6 @@ fn Document.add_items(mut d: Document, src: [u8], parent: u64, move items: Vec<I
                 href.push_bytes(label)
                 let _link: u64 = d.add(current, .Autolink { href: std.bytes.Bytes.into_vec(move href), label: move label }, span)
             }
-            .ExtendedAutolink { href, label, span } => {
-                let _link: u64 = d.add(current, .Autolink { href: move href, label: move label }, span)
-            }
             .Link(link) => {
                 let Bracketed { span, children, image, href, title, destination } = move link
                 if image {
@@ -925,11 +903,11 @@ fn Document.add_items(mut d: Document, src: [u8], parent: u64, move items: Vec<I
     }
 }
 
-fn parse_inlines(src: [u8], mut d: Document, text: PendingText, defs: Map<Vec<u8>, LinkDef>, longest: u64, options: MarkdownOptions) {
+fn parse_inlines(src: [u8], mut d: Document, text: PendingText, defs: Map<Vec<u8>, LinkDef>, longest: u64) {
     let last: u64 = text.lines.len() - 1
     let end: u64 = text.lines[last].end
     let p: InlineParser = InlineParser {
-        lines: text.lines.clone(), end: end, options: options, items: [], runs: [],
+        lines: text.lines.clone(), end: end, items: [], runs: [],
         constructs: find_constructs(src, text.lines[0].start, end),
         next_construct: 0, excluded_until: 0,
     }

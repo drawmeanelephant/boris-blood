@@ -1,7 +1,0 @@
-Package {
-    name: "markprobe"
-    src: "."
-    entry: "markprobe.main"
-    deps: [Dep { name: "boris.core" }]
-    caps: [.Stdio]
-}

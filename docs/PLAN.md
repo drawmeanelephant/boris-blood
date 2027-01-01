@@ -57,14 +57,14 @@ new compiler features are required for cutover.
 
 Recorded in [CLI.md](CLI.md) and the issues cited there:
 
-- Standard.site (#23) and Nostr (#24) retired, including offline metadata.
+- Standard.site (#23), Nostr (#24), and Bloodmark (#190) retired,
+  including offline metadata.
 - Simultaneous parallel-build failures may differ from Zig (#126); the
   oracle is nondeterministic in that case, and Blood reports the first
   failing batch in source order.
 - Blood refuses some hostile paths where the pinned oracle crashes
   (e.g. trailing-slash export paths). These are outside the parity matrix.
-- The retained spike-render entry point and Bloodmark routes are
-  Blood-only, outside Zig parity.
+- The retained spike-render entry point is Blood-only, outside Zig parity.
 
 ## Spike disposition (historical)
 

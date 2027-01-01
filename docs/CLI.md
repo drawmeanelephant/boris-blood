@@ -54,15 +54,16 @@ It never executes commands extracted from help, contracts or release scripts.
   `--allow-markdown-links`, init types and proof policy flags missing from
   top-level help. Both programs reject the contract's `--analysis-report`
   spelling for check, impact and build. The pinned parser accepts `--report`
-  for check and impact. Blood-only spike and bloodmark routes are outside Zig parity.
+  for check and impact. The Blood-only spike route is outside Zig parity.
 - The literal routes in Zig's `scripts/release-gate.sh`, `test/cli-contract.sh`
   and `test/validate-contract.sh` are checked against the inventory. Probes
   include explicit IR, watch help, report and policy cases, missing input,
   profiles, strict HTML, projections and conflicts. They sample those scripts,
   without replaying every permutation. The minimal profile and synthetic
   proof report come from the parity runner.
-- Standard.site (#23) and Nostr (#24) are retired. All eight Standard.site
-  and three Nostr subcommands and their private options are excluded.
+- Standard.site (#23), Nostr (#24), and Bloodmark (#190) are retired. All
+  eight Standard.site and three Nostr subcommands and their private options are
+  excluded, and the Blood-only `boris bloodmark` subcommands have been removed.
   Shared flags still have active probes. No login, signing, relay, live
   publication or server is needed. Watch probes cover help and invalid
   options only. Run `python3 tests/watch_integration.py "$tmp/boris"` for
