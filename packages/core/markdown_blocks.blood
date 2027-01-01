@@ -34,7 +34,7 @@ pub enum NodeKind {
     /// `destination` is the source span of an inline `(destination)`; it is
     /// absent for reference links, whose destination lives elsewhere.
     Link { href: Vec<u8>, title: Option<Vec<u8>>, destination: Option<Span> }
-    Image { src: Vec<u8>, alt: Vec<u8>, title: Option<Vec<u8>> }
+    Image { src: Vec<u8>, alt: Vec<u8>, title: Option<Vec<u8>>, destination: Option<Span> }
     Autolink { href: Vec<u8>, label: Vec<u8> }
     FootnoteRef(Vec<u8>)
     Text

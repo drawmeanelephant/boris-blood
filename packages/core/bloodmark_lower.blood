@@ -17,12 +17,35 @@ struct BmlNote {
     index: u64
 }
 
-struct BmlIssue {
-    code: str
-    message: str
-    path: str
-    start: u64
-    end: u64
+pub struct BmlIssue {
+    pub code: str
+    pub message: str
+    pub path: str
+    pub start: u64
+    pub end: u64
+}
+
+pub struct BmlMdHeading {
+    pub level: u64
+    pub text: str
+    pub id: str
+    pub path: str
+    pub start: u64
+    pub end: u64
+}
+
+pub struct BmlMdEvent {
+    pub kind: str
+    pub value: str
+    pub alt: str
+    pub span: BmSpan
+    pub occurrence: BmSpan
+}
+
+pub struct BmlMdAnalysis {
+    pub headings: Vec<BmlMdHeading>
+    pub events: Vec<BmlMdEvent>
+    pub errors: Vec<BmlIssue>
 }
 
 struct BmlMdError {
@@ -40,6 +63,8 @@ struct BmlMdState {
     ids: Vec<str>
     map: BmStringMap
     error: Option<BmlMdError>
+    validate_headings: bool
+    collect_errors: bool
 }
 
 struct BmlMdSite {
@@ -90,7 +115,7 @@ fn bml_str_from_bytes(bytes: Vec<u8>) -> str {
     bm_utf8(mut b)
 }
 
-fn bml_map_inline_issue(file: BmParsedFile, path: str, token_index: u64, issue: boris.markdown.BloodInlineIssue) -> BmlIssue {
+pub fn bml_map_inline_issue(file: BmParsedFile, path: str, token_index: u64, issue: boris.markdown.BloodInlineIssue) -> BmlIssue {
     let node = file.tree.nodes[token_index]
     let map = bm_string_map(path.clone(), file.source[node.token.start + 1..node.end - 1], node.token.start + 1)
     match bm_string_map_range(map, issue.start, issue.end) {
@@ -171,7 +196,7 @@ fn bml_inline_ast_node(src: [u8], doc: boris.markdown.Document, id: u64) -> Body
         .Deleted => body_strike(bml_inline_ast_children(src, doc, children)),
         .Link { href, title, .. } => body_link(
             bml_str_from_bytes(href), bml_title_option(title), bml_inline_ast_children(src, doc, children)),
-        .Image { src: href, alt, title } => body_image(
+        .Image { src: href, alt, title, .. } => body_image(
             bml_str_from_bytes(href), bml_title_option(title), bml_str_from_bytes(alt)),
         .Autolink { href, label } => body_link(
             bml_str_from_bytes(href), .None, [body_text(bml_str_from_bytes(label))]),
@@ -181,13 +206,14 @@ fn bml_inline_ast_node(src: [u8], doc: boris.markdown.Document, id: u64) -> Body
     }
 }
 
-fn bml_inline_ast_children(src: [u8], doc: boris.markdown.Document, ids: Vec<u64>) -> Vec<BodyInline> {
+pub fn bml_inline_ast_children(src: [u8], doc: boris.markdown.Document, ids: Vec<u64>) -> Vec<BodyInline> {
     let out: Vec<BodyInline> = []
     for id in ids.view_of() { out.push(bml_inline_ast_node(src, doc, id)) }
     out
 }
 
 fn bml_md_issue(mut state: BmlMdState, code: str, message: str, start: u64, end: u64) {
+    if !state.collect_errors { return }
     if state.error is .Some(_) { return }
     match bm_string_map_range(state.map, start, end) {
         .Some(span) => state.error = .Some(BmlMdError {
@@ -214,7 +240,7 @@ fn bml_md_inline_node(src: [u8], doc: boris.markdown.Document, id: u64, mut stat
             let inner = bml_md_inline_children(src, doc, children, mut state)
             body_link(bml_str_from_bytes(href), bml_title_option(title), inner)
         }
-        .Image { src: href, alt, title } => body_image(
+        .Image { src: href, alt, title, .. } => body_image(
             bml_str_from_bytes(href), bml_title_option(title), bml_str_from_bytes(alt)),
         .Autolink { href, label } => body_link(
             bml_str_from_bytes(href), .None, [body_text(bml_str_from_bytes(label))]),
@@ -259,33 +285,35 @@ fn bml_md_block(src: [u8], doc: boris.markdown.Document, id: u64, mut state: Bml
             if state.error is .Some(_) { return }
             let plain: str = bml_plain_text(inline.clone())
             let id_slug: str = bml_slug(plain)
-            let slug_bytes: [u8] = id_slug
-            if slug_bytes.len() == 0 || slug_bytes.len() > 64 {
-                bml_md_issue(mut state, "EHEADING", "invalid generated heading identifier", node.span.start, node.span.end)
-                return
-            }
-            if state.heading == 0 {
-                if level != 1 {
-                    bml_md_issue(mut state, "EHEADING", "first heading must be level 1", node.span.start, node.span.end)
+            if state.validate_headings {
+                let slug_bytes: [u8] = id_slug
+                if slug_bytes.len() == 0 || slug_bytes.len() > 64 {
+                    bml_md_issue(mut state, "EHEADING", "invalid generated heading identifier", node.span.start, node.span.end)
                     return
                 }
-                if plain != state.title {
-                    bml_md_issue(mut state, "EHEADING", "first heading text must equal the document title", node.span.start, node.span.end)
+                if state.heading == 0 {
+                    if level != 1 {
+                        bml_md_issue(mut state, "EHEADING", "first heading must be level 1", node.span.start, node.span.end)
+                        return
+                    }
+                    if plain != state.title {
+                        bml_md_issue(mut state, "EHEADING", "first heading text must equal the document title", node.span.start, node.span.end)
+                        return
+                    }
+                } else if level < 1 || level > 6 || level == 1 || level > state.heading + 1 {
+                    bml_md_issue(mut state, "EHEADING", "invalid heading order", node.span.start, node.span.end)
                     return
                 }
-            } else if level < 1 || level > 6 || level == 1 || level > state.heading + 1 {
-                bml_md_issue(mut state, "EHEADING", "invalid heading order", node.span.start, node.span.end)
-                return
-            }
-            for previous in state.ids.view_of() {
-                if previous == id_slug {
-                    bml_md_issue(mut state, "EHEADING",
-                        "duplicate heading or endnote id \"${id_slug}\"", node.span.start, node.span.end)
-                    return
+                for previous in state.ids.view_of() {
+                    if previous == id_slug {
+                        bml_md_issue(mut state, "EHEADING",
+                            "duplicate heading or endnote id \"${id_slug}\"", node.span.start, node.span.end)
+                        return
+                    }
                 }
+                state.ids.push(id_slug.clone())
+                state.heading = level
             }
-            state.ids.push(id_slug.clone())
-            state.heading = level
             out.push(body_heading_content(level, id_slug, inline))
         }
         .Paragraph => {
@@ -381,6 +409,7 @@ fn bml_md_site(page: str, title: str, unit: BmUnit, site: BmBlockSite, gfm: bool
     let state: BmlMdState = BmlMdState {
         path: unit.path.clone(), title: title.clone(), heading: heading,
         ids: ids.clone(), map: map, error: .None,
+        validate_headings: true, collect_errors: true,
     }
     let blocks: Vec<BodyBlock> = []
     for child in doc.nodes[0].children.view_of() {
@@ -391,6 +420,279 @@ fn bml_md_site(page: str, title: str, unit: BmUnit, site: BmBlockSite, gfm: bool
     let final_ids: Vec<str> = state.ids.clone()
     let final_error: Option<BmlMdError> = state.error
     BmlMdSite { blocks: blocks, heading: final_heading, ids: final_ids, error: final_error }
+}
+
+fn bml_map_md_span(map: BmStringMap, fallback: BmSpan, start: u64, end: u64) -> BmSpan {
+    match bm_string_map_range(map, start, end) {
+        .Some(span) => span,
+        .None => fallback,
+    }
+}
+
+fn bml_ast_plain_into(src: [u8], doc: boris.markdown.Document, id: u64, mut out: std.bytes.Bytes) {
+    let node: boris.markdown.Node = doc.nodes[id]
+    let children: Vec<u64> = doc.nodes[id].children.clone()
+    match node.kind {
+        .Text => out.push_bytes(boris.markdown.blood_decode_references(src[node.span.start..node.span.end])),
+        .CodeSpan(text) => out.push_bytes(text),
+        .Emphasis => {
+            for child in children.view_of() { bml_ast_plain_into(src, doc, child, mut out) }
+        }
+        .Strong => {
+            for child in children.view_of() { bml_ast_plain_into(src, doc, child, mut out) }
+        }
+        .Deleted => {
+            for child in children.view_of() { bml_ast_plain_into(src, doc, child, mut out) }
+        }
+        .Link { .. } => {
+            for child in children.view_of() { bml_ast_plain_into(src, doc, child, mut out) }
+        }
+        .Image { alt, .. } => out.push_bytes(alt),
+        .Autolink { label, .. } => out.push_bytes(label),
+        .SoftBreak => out.push_byte(32),
+        .HardBreak => out.push_byte(32),
+        _ => {}
+    }
+}
+
+fn bml_ast_plain_text(src: [u8], doc: boris.markdown.Document, ids: Vec<u64>) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for id in ids.view_of() { bml_ast_plain_into(src, doc, id, mut out) }
+    bm_utf8(mut out)
+}
+
+fn bml_md_analyze_inline(
+    src: [u8],
+    doc: boris.markdown.Document,
+    id: u64,
+    map: BmStringMap,
+    fallback: BmSpan,
+    mut events: Vec<BmlMdEvent>,
+    mut errors: Vec<BmlIssue>,
+) {
+    let node: boris.markdown.Node = doc.nodes[id]
+    let children: Vec<u64> = doc.nodes[id].children.clone()
+    match node.kind {
+        .Link { href, destination, .. } => {
+            let occurrence = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            let span = match destination {
+                .Some(dest) => bml_map_md_span(map, fallback, dest.start, dest.end),
+                .None => occurrence.clone(),
+            }
+            events.push(BmlMdEvent {
+                kind: "link", value: bml_str_from_bytes(href), alt: "", span, occurrence,
+            })
+            for child in children.view_of() {
+                bml_md_analyze_inline(src, doc, child, map, fallback, mut events, mut errors)
+            }
+        }
+        .Image { src: href, alt, destination, .. } => {
+            let occurrence = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            let span = match destination {
+                .Some(dest) => bml_map_md_span(map, fallback, dest.start, dest.end),
+                .None => occurrence.clone(),
+            }
+            events.push(BmlMdEvent {
+                kind: "image", value: bml_str_from_bytes(href), alt: bml_str_from_bytes(alt), span, occurrence,
+            })
+        }
+        .Autolink { href, .. } => {
+            let occurrence = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            let start: u64 = if node.span.end > node.span.start + 1 { node.span.start + 1 } else { node.span.start }
+            let end: u64 = if node.span.end > node.span.start + 1 { node.span.end - 1 } else { node.span.end }
+            let span = bml_map_md_span(map, fallback, start, end)
+            events.push(BmlMdEvent {
+                kind: "autolink", value: bml_str_from_bytes(href), alt: "", span, occurrence,
+            })
+        }
+        .Emphasis => {
+            for child in children.view_of() {
+                bml_md_analyze_inline(src, doc, child, map, fallback, mut events, mut errors)
+            }
+        }
+        .Strong => {
+            for child in children.view_of() {
+                bml_md_analyze_inline(src, doc, child, map, fallback, mut events, mut errors)
+            }
+        }
+        .Deleted => {
+            for child in children.view_of() {
+                bml_md_analyze_inline(src, doc, child, map, fallback, mut events, mut errors)
+            }
+        }
+        .RawHtml => {
+            let span = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            errors.push(BmlIssue {
+                code: "EHTML", message: "raw HTML is forbidden",
+                path: span.path.clone(), start: span.start, end: span.end,
+            })
+        }
+        .Text | .CodeSpan(_) | .SoftBreak | .HardBreak => {}
+        _ => {
+            let span = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            errors.push(BmlIssue {
+                code: "ETYPE", message: "unsupported Markdown inline construct",
+                path: span.path.clone(), start: span.start, end: span.end,
+            })
+        }
+    }
+}
+
+fn bml_md_analyze_inlines(
+    src: [u8],
+    doc: boris.markdown.Document,
+    ids: Vec<u64>,
+    map: BmStringMap,
+    fallback: BmSpan,
+    mut events: Vec<BmlMdEvent>,
+    mut errors: Vec<BmlIssue>,
+) {
+    for child in ids.view_of() {
+        bml_md_analyze_inline(src, doc, child, map, fallback, mut events, mut errors)
+    }
+}
+
+fn bml_md_analyze_block(
+    src: [u8],
+    doc: boris.markdown.Document,
+    id: u64,
+    map: BmStringMap,
+    fallback: BmSpan,
+    mut headings: Vec<BmlMdHeading>,
+    mut events: Vec<BmlMdEvent>,
+    mut errors: Vec<BmlIssue>,
+) {
+    let node: boris.markdown.Node = doc.nodes[id]
+    let children: Vec<u64> = doc.nodes[id].children.clone()
+    match node.kind {
+        .Heading { level, .. } => {
+            let plain = bml_ast_plain_text(src, doc, children.clone())
+            let id_slug = bml_slug(plain.clone())
+            let span = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            headings.push(BmlMdHeading {
+                level, text: plain, id: id_slug,
+                path: span.path.clone(), start: span.start, end: span.end,
+            })
+            bml_md_analyze_inlines(src, doc, children, map, fallback, mut events, mut errors)
+        }
+        .Paragraph => {
+            bml_md_analyze_inlines(src, doc, children, map, fallback, mut events, mut errors)
+        }
+        .Quote => {
+            for child in children.view_of() {
+                bml_md_analyze_block(src, doc, child, map, fallback, mut headings, mut events, mut errors)
+            }
+        }
+        .List { .. } => {
+            for item_id in children.view_of() {
+                let item_node: boris.markdown.Node = doc.nodes[item_id]
+                match item_node.kind {
+                    .Item { .. } => {
+                        for block_id in item_node.children.view_of() {
+                            bml_md_analyze_block(src, doc, block_id, map, fallback, mut headings, mut events, mut errors)
+                        }
+                    }
+                    _ => {
+                        let span = bml_map_md_span(map, fallback, item_node.span.start, item_node.span.end)
+                        errors.push(BmlIssue {
+                            code: "ETYPE", message: "unsupported Markdown list item",
+                            path: span.path.clone(), start: span.start, end: span.end,
+                        })
+                    }
+                }
+            }
+        }
+        .Table(_) => {
+            for row_id in children.view_of() {
+                let row_node: boris.markdown.Node = doc.nodes[row_id]
+                if !(row_node.kind is .Row) {
+                    let span = bml_map_md_span(map, fallback, row_node.span.start, row_node.span.end)
+                    errors.push(BmlIssue {
+                        code: "ETYPE", message: "unsupported Markdown table row",
+                        path: span.path.clone(), start: span.start, end: span.end,
+                    })
+                } else {
+                    for cell_id in row_node.children.view_of() {
+                        let cell_node: boris.markdown.Node = doc.nodes[cell_id]
+                        if !(cell_node.kind is .Cell { .. }) {
+                            let span = bml_map_md_span(map, fallback, cell_node.span.start, cell_node.span.end)
+                            errors.push(BmlIssue {
+                                code: "ETYPE", message: "unsupported Markdown table cell",
+                                path: span.path.clone(), start: span.start, end: span.end,
+                            })
+                        } else {
+                            bml_md_analyze_inlines(src, doc, cell_node.children.clone(), map, fallback, mut events, mut errors)
+                        }
+                    }
+                }
+            }
+        }
+        .Html(_) => {
+            let span = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            errors.push(BmlIssue {
+                code: "EHTML", message: "raw HTML is forbidden",
+                path: span.path.clone(), start: span.start, end: span.end,
+            })
+        }
+        .Code { .. } | .Rule => {}
+        _ => {
+            let span = bml_map_md_span(map, fallback, node.span.start, node.span.end)
+            errors.push(BmlIssue {
+                code: "ETYPE", message: "unsupported Markdown block",
+                path: span.path.clone(), start: span.start, end: span.end,
+            })
+        }
+    }
+}
+
+pub fn bml_md_analyze(unit: BmUnit, site: BmBlockSite) -> BmlMdAnalysis {
+    let file = unit.file
+    let text_index = bm_field(file, site.index, "text")
+    let text_node = file.tree.nodes[text_index]
+    let map = bm_string_map(unit.path.clone(),
+        file.source[text_node.token.start + 1..text_node.end - 1], text_node.token.start + 1)
+    let fallback = BmSpan { path: unit.path.clone(), start: text_node.token.start, end: text_node.end }
+    let decoded = std.bytes.of_str(text_node.decoded)
+    let src: [u8] = decoded.view_of()
+    let options: boris.markdown.MarkdownOptions = if bm_word(file, site.index) == "Markdown" {
+        boris.markdown.blood_gfm_options()
+    } else {
+        boris.markdown.blood_commonmark_options()
+    }
+    let doc: boris.markdown.Document = boris.markdown.blood_parse_markdown(src, options)
+    let headings: Vec<BmlMdHeading> = []
+    let events: Vec<BmlMdEvent> = []
+    let errors: Vec<BmlIssue> = []
+    for child in doc.nodes[0].children.view_of() {
+        bml_md_analyze_block(src, doc, child, map, fallback, mut headings, mut events, mut errors)
+    }
+    BmlMdAnalysis { headings: headings, events: events, errors: errors }
+}
+
+pub fn bml_md_trusted(unit: BmUnit, site: BmBlockSite) -> Vec<BodyBlock> {
+    let file = unit.file
+    let text_index = bm_field(file, site.index, "text")
+    let text_node = file.tree.nodes[text_index]
+    let map = bm_string_map(unit.path.clone(),
+        file.source[text_node.token.start + 1..text_node.end - 1], text_node.token.start + 1)
+    let decoded = std.bytes.of_str(text_node.decoded)
+    let src: [u8] = decoded.view_of()
+    let options: boris.markdown.MarkdownOptions = if bm_word(file, site.index) == "Markdown" {
+        boris.markdown.blood_gfm_options()
+    } else {
+        boris.markdown.blood_commonmark_options()
+    }
+    let doc: boris.markdown.Document = boris.markdown.blood_parse_markdown(src, options)
+    let state: BmlMdState = BmlMdState {
+        path: unit.path.clone(), title: "", heading: 0,
+        ids: [], map: map, error: .None,
+        validate_headings: false, collect_errors: false,
+    }
+    let blocks: Vec<BodyBlock> = []
+    for child in doc.nodes[0].children.view_of() {
+        bml_md_block(src, doc, child, mut state, mut blocks)
+    }
+    blocks
 }
 
 pub fn bm_lower(units: Vec<BmUnit>, sites: Vec<BmBlockSite>) -> BmLowered {

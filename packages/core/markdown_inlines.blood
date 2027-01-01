@@ -898,7 +898,7 @@ fn Document.add_items(mut d: Document, src: [u8], parent: u64, move items: Vec<I
                     push_alt_text(src, children, mut runs, mut alt)
                     let text: Vec<u8> = std.bytes.Bytes.into_vec(move alt)
                     if in_cell { text = unescape_cell_bars(text) }
-                    let _image: u64 = d.add(current, .Image { src: move href, alt: move text, title: move title }, span)
+                    let _image: u64 = d.add(current, .Image { src: move href, alt: move text, title: move title, destination: destination }, span)
                 } else {
                     let node: u64 = d.add(current, .Link { href: move href, title: move title, destination: destination }, span)
                     d.add_items(src, node, move children, mut runs, in_cell)

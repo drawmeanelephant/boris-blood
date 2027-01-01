@@ -24,7 +24,7 @@ test "site compile resolves links citations and asset dependencies" {
         ("img/a.png", "PNG"),
     ]))
     assert !site.failed
-    assert site.diagnostics_json == "[{\"code\":\"WEXTERNAL\",\"path\":\"source.bmark\",\"start\":223,\"end\":250,\"message\":\"external URL \\\"https://example.com/a?b=c\\\" is not checked\"}]\n"
+    assert site.diagnostics_json == "[{\"code\":\"WEXTERNAL\",\"path\":\"source.bmark\",\"start\":223,\"end\":250,\"message\":\"external URL is unverified\"}]\n"
     assert site.report_json == "{\"asset_url\":\"/_assets/img/a.png\",\"page_url\":\"/home/\"}\n"
     assert site.sources_json == "{\"format\":\"bloodmark-sources/1\",\"sources\":[{\"author\":\"Author\",\"id\":\"ref\",\"title\":\"Title\",\"url\":\"https://example.com/a?b=c\"}]}\n"
     assert site.dependencies_json.contains("\"relation\":\"links\"")
@@ -50,6 +50,239 @@ test "site compile reports duplicate page and source ids" {
     assert duplicate_sources.diagnostics_json.contains("\"code\":\"ECITATION\"")
     assert duplicate_sources.diagnostics_json.contains("\"message\":\"duplicate source ID\"")
     assert duplicate_sources.diagnostics_json.contains("\"path\":\"b.bmark\"")
+}
+
+fn bms_test_find(haystack: str, needle: str) -> u64 {
+    let h: [u8] = haystack
+    let n: [u8] = needle
+    if n.len() == 0 || n.len() > h.len() { return 0 }
+    let i: u64 = 0
+    while i + n.len() <= h.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < n.len() {
+            if h[i + j] != n[j] { ok = false; break }
+            j += 1
+        }
+        if ok { return i }
+        i += 1
+    }
+    0
+}
+
+fn bms_test_count(haystack: str, needle: str) -> u64 {
+    let h: [u8] = haystack
+    let n: [u8] = needle
+    if n.len() == 0 || n.len() > h.len() { return 0 }
+    let count: u64 = 0
+    let i: u64 = 0
+    while i + n.len() <= h.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < n.len() {
+            if h[i + j] != n[j] { ok = false; break }
+            j += 1
+        }
+        if ok { count += 1; i += n.len() } else { i += 1 }
+    }
+    count
+}
+
+test "site compile lowers markdown and commonmark blocks" {
+    let page = "const DOCUMENT: Document = Document { id: \"md\", title: \"Markdown\", needs: [], body: [Markdown { text: \"# Markdown\\n\\n## *Sub*, world!\\n\\n~~gone~~\\n\\n| a | b |\\n| :- | -: |\\n| x | y |\\n\\n- [x] done\" }, Commonmark { text: \"*plain* ~~kept~~\" }] }"
+    let site = bms_compile(bms_test_snapshot([("source.bmark", page)]))
+    assert !site.failed
+    assert site.diagnostics_json == ""
+    assert site.pages.len() == 1
+    let html = site.pages[0].html
+    assert html.contains("<h1 id=\"markdown\">Markdown</h1>\n")
+    assert html.contains("<h2 id=\"sub-world\"><em>Sub</em>, world!</h2>\n")
+    assert html.contains("<del>gone</del>")
+    assert html.contains("<th align=\"left\">a</th>")
+    assert html.contains("<th align=\"right\">b</th>")
+    assert html.contains("<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>")
+    assert html.contains("<p><em>plain</em> ~~kept~~</p>")
+}
+
+test "site compile lowers inline markdown and formatted footnote text" {
+    let page = "const DOCUMENT: Document = Document { id: \"fmt\", title: \"Format\", needs: [], body: [Heading { level: 1, id: \"fmt\", text: \"Format\" }, Paragraph { content: [Text { text: \"A \" }, InlineMarkdown { text: \"*soft* &amp; **firm**\" }, Note { id: \"n\" }] }, Footnote { id: \"n\", text: \"*Note* `code`\" }] }"
+    let site = bms_compile(bms_test_snapshot([("source.bmark", page)]))
+    assert !site.failed
+    assert site.pages.len() == 1
+    let html = site.pages[0].html
+    assert html.contains("<p>A <em>soft</em> &amp; <strong>firm</strong><sup id=\"fnref-1-1\"><a href=\"#fn-1\">1</a></sup></p>")
+    assert html.contains("<li id=\"fn-1\"><em>Note</em> <code>code</code> <a href=\"#fnref-1-1\" aria-label=\"Back to reference 1.1\">↩</a></li>")
+    assert site.pages[0].body_json.contains("\"kind\":\"emph\"")
+    assert site.pages[0].body_json.contains("\"kind\":\"code\",\"text\":\"code\"")
+}
+
+test "site compile rejects forbidden inline markdown and footnote constructs with spans" {
+    let raw = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Paragraph { content: [InlineMarkdown { text: \"<b>x</b>\" }] }] }"
+    let raw_site = bms_compile(bms_test_snapshot([("source.bmark", raw.clone())]))
+    assert raw_site.failed
+    assert raw_site.diagnostics_json.contains("\"code\":\"EHTML\"")
+    assert raw_site.diagnostics_json.contains("InlineMarkdown forbids raw HTML")
+    let raw_start = bms_test_find(raw, "<b>x</b>")
+    assert raw_site.diagnostics_json.contains("\"start\":${raw_start}")
+    assert raw_site.diagnostics_json.contains("\"end\":${raw_start + 3}")
+
+    let link = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Paragraph { content: [Note { id: \"n\" }] }, Footnote { id: \"n\", text: \"[x](https://example.test/)\" }] }"
+    let link_site = bms_compile(bms_test_snapshot([("source.bmark", link.clone())]))
+    assert link_site.failed
+    assert link_site.diagnostics_json.contains("\"code\":\"ELINK\"")
+    assert link_site.diagnostics_json.contains("InlineMarkdown forbids links")
+    let link_text = "[x](https://example.test/)"
+    let link_bytes: [u8] = link_text
+    let link_start = bms_test_find(link, link_text)
+    assert link_site.diagnostics_json.contains("\"start\":${link_start}")
+    assert link_site.diagnostics_json.contains("\"end\":${link_start + link_bytes.len()}")
+}
+
+test "site compile validates markdown headings with mapped spans" {
+    let collision = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"## P\" }] }"
+    let collision_site = bms_compile(bms_test_snapshot([("source.bmark", collision.clone())]))
+    assert collision_site.failed
+    assert collision_site.diagnostics_json.contains("\"code\":\"EHEADING\"")
+    assert collision_site.diagnostics_json.contains("\"message\":\"duplicate heading or endnote id \\\"p\\\"\"")
+    let collision_start = bms_test_find(collision, "## P")
+    assert collision_site.diagnostics_json.contains("\"start\":${collision_start}")
+    assert collision_site.diagnostics_json.contains("\"end\":${collision_start + 4}")
+
+    let title_src = "const DOCUMENT: Document = Document { id: \"p\", title: \"Expected\", needs: [], body: [Markdown { text: \"# Wrong\" }] }"
+    let title_site = bms_compile(bms_test_snapshot([("source.bmark", title_src.clone())]))
+    assert title_site.failed
+    assert title_site.diagnostics_json.contains("first heading text must equal the document title")
+    let title_start = bms_test_find(title_src, "# Wrong")
+    assert title_site.diagnostics_json.contains("\"start\":${title_start}")
+    assert title_site.diagnostics_json.contains("\"end\":${title_start + 7}")
+
+    let order_src = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"### Deep\" }] }"
+    let order_site = bms_compile(bms_test_snapshot([("source.bmark", order_src.clone())]))
+    assert order_site.failed
+    assert order_site.diagnostics_json.contains("heading level skips from 1 to 3")
+    let order_start = bms_test_find(order_src, "### Deep")
+    assert order_site.diagnostics_json.contains("\"start\":${order_start}")
+    assert order_site.diagnostics_json.contains("\"end\":${order_start + 8}")
+}
+
+test "site compile resolves markdown links and external warnings" {
+    let home = "const DOCUMENT: Document = Document { id: \"home\", title: \"Home\", needs: [\"page:other\"], body: [Heading { level: 1, id: \"home\", text: \"Home\" }, Markdown { text: \"See [Other](page:other).\" }] }"
+    let other = "const DOCUMENT: Document = Document { id: \"other\", title: \"Other\", needs: [], body: [Heading { level: 1, id: \"other\", text: \"Other\" }] }"
+    let linked = bms_compile(bms_test_snapshot([("source.bmark", home), ("target.bmark", other.clone())]))
+    assert !linked.failed
+    assert linked.pages[0].html.contains("<a href=\"/other/\">Other</a>")
+    assert linked.dependencies_json.contains("\"relation\":\"links\"")
+    assert linked.dependencies_json.contains("\"id\":\"other\"")
+
+    let missing = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"[Missing](page:missing)\" }] }"
+    let missing_site = bms_compile(bms_test_snapshot([("source.bmark", missing.clone())]))
+    assert missing_site.failed
+    assert missing_site.diagnostics_json.contains("\"code\":\"ELINK\"")
+    assert missing_site.diagnostics_json.contains("page \\\"missing\\\" is not declared")
+    let missing_start = bms_test_find(missing, "page:missing")
+    assert missing_site.diagnostics_json.contains("\"start\":${missing_start}")
+
+    let fragment_page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"page:other\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"[Other](page:other#nope)\" }] }"
+    let fragment_site = bms_compile(bms_test_snapshot([("source.bmark", fragment_page.clone()), ("target.bmark", other.clone())]))
+    assert fragment_site.failed
+    assert fragment_site.diagnostics_json.contains("\"code\":\"ELINK\"")
+    assert fragment_site.diagnostics_json.contains("page \\\"other\\\" has no heading \\\"nope\\\"")
+    let fragment_start = bms_test_find(fragment_page, "page:other#nope")
+    assert fragment_site.diagnostics_json.contains("\"start\":${fragment_start}")
+
+    let one = "[one](https://example.test/x)"
+    let two = "[two](https://example.test/x)"
+    let three = "[three](https://example.test/y)"
+    let external = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"${one} ${two} ${three}\" }] }"
+    let external_site = bms_compile(bms_test_snapshot([("source.bmark", external.clone())]))
+    assert !external_site.failed
+    assert bms_test_count(external_site.diagnostics_json, "\"code\":\"WEXTERNAL\"") == 2
+    assert external_site.diagnostics_json.contains("\"message\":\"external URL is unverified\"")
+    let first_external = bms_test_find(external, "https://example.test/x")
+    let second_external = bms_test_find(external, two) + 6
+    assert external_site.diagnostics_json.contains("\"start\":${first_external}")
+    assert !external_site.diagnostics_json.contains("\"start\":${second_external}")
+    assert external_site.diagnostics_json.contains("\"start\":${bms_test_find(external, "https://example.test/y")}")
+}
+
+test "site compile resolves markdown headings and fragment markdown needs" {
+    let link_page = "const DOCUMENT: Document = Document { id: \"a\", title: \"A\", needs: [\"page:b\"], body: [Heading { level: 1, id: \"a\", text: \"A\" }, Markdown { text: \"[Jump](page:b#hello-world)\" }] }"
+    let generated = "const DOCUMENT: Document = Document { id: \"b\", title: \"Target B\", needs: [], body: [Markdown { text: \"# Target B\\n\\n## *Hello*, world!\" }] }"
+    let generated_site = bms_compile(bms_test_snapshot([
+        ("source.bmark", link_page), ("target.bmark", generated),
+    ]))
+    assert !generated_site.failed
+    assert generated_site.pages[0].html.contains("<a href=\"/b/#hello-world\">Jump</a>")
+
+    let page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"asset:img/a.png\", \"include:includes/detail.bmark\", \"page:other\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Include { path: \"includes/detail.bmark\" }] }"
+    let fragment = "const FRAGMENT: Fragment = Fragment { needs: [\"asset:img/a.png\", \"page:other\"], body: [Paragraph { content: [Text { text: \"Frag\" }] }, Markdown { text: \"![Frag](asset:img/a.png) [O](page:other)\" }] }"
+    let other = "const DOCUMENT: Document = Document { id: \"other\", title: \"Other\", needs: [], body: [Heading { level: 1, id: \"other\", text: \"Other\" }] }"
+    let fragment_site = bms_compile(bms_test_snapshot([
+        ("source.bmark", page),
+        ("includes/detail.bmark", fragment),
+        ("target.bmark", other),
+        ("img/a.png", "PNG"),
+    ]))
+    assert !fragment_site.failed
+    assert fragment_site.pages[0].html.contains("<img src=\"/_assets/img/a.png\" alt=\"Frag\" />")
+    assert fragment_site.pages[0].html.contains("<a href=\"/other/\">O</a>")
+    assert fragment_site.dependencies_json.contains("\"relation\":\"includes\"")
+    assert fragment_site.dependencies_json.contains("\"relation\":\"uses_asset\"")
+    assert fragment_site.dependencies_json.contains("\"relation\":\"links\"")
+    assert fragment_site.diagnostics_json == ""
+}
+
+test "site compile rejects invalid markdown link destinations" {
+    let page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"[a](javascript:alert(1)) [b](relative/path) [c](//example.test/) [d](page:other?x=1)\" }] }"
+    let site = bms_compile(bms_test_snapshot([("source.bmark", page)]))
+    assert site.failed
+    assert bms_test_count(site.diagnostics_json, "\"code\":\"ELINK\"") == 4
+    assert site.diagnostics_json.contains("URL scheme \\\"javascript\\\" is not allowed")
+    assert site.diagnostics_json.contains("relative URL is not allowed")
+    assert site.diagnostics_json.contains("protocol-relative URL is not allowed")
+    assert site.diagnostics_json.contains("local link must not contain a query")
+}
+
+test "site compile validates markdown images and raw html" {
+    let page = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"asset:img/a.png\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"![Snow](asset:img/a.png)\" }] }"
+    let site = bms_compile(bms_test_snapshot([("source.bmark", page), ("img/a.png", "PNG")]))
+    assert !site.failed
+    assert site.pages[0].html.contains("<img src=\"/_assets/img/a.png\" alt=\"Snow\" />")
+    assert site.dependencies_json.contains("\"relation\":\"uses_asset\"")
+    assert site.dependencies_json.contains("\"id\":\"img/a.png\"")
+    assert site.report_json == "{\"asset_url\":\"/_assets/img/a.png\",\"page_url\":\"/p/\"}\n"
+
+    let missing = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"asset:img/missing.png\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"![Missing](asset:img/missing.png)\" }] }"
+    let missing_site = bms_compile(bms_test_snapshot([("source.bmark", missing.clone())]))
+    assert missing_site.failed
+    assert missing_site.diagnostics_json.contains("\"code\":\"EPATH\"")
+    assert missing_site.diagnostics_json.contains("asset file \\\"img/missing.png\\\" does not exist")
+    let missing_start = bms_test_find(missing, "![Missing](asset:img/missing.png)") + 11
+    assert missing_site.diagnostics_json.contains("\"start\":${missing_start}")
+
+    let remote = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"![Remote](https://example.test/a.png)\" }] }"
+    let remote_site = bms_compile(bms_test_snapshot([("source.bmark", remote.clone())]))
+    assert remote_site.failed
+    assert remote_site.diagnostics_json.contains("\"code\":\"ELINK\"")
+    assert remote_site.diagnostics_json.contains("image destination must use asset:")
+    let remote_start = bms_test_find(remote, "![Remote](https://example.test/a.png)") + 10
+    assert remote_site.diagnostics_json.contains("\"start\":${remote_start}")
+
+    let empty_alt = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [\"asset:img/a.png\"], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"![](asset:img/a.png)\" }] }"
+    let alt_site = bms_compile(bms_test_snapshot([("source.bmark", empty_alt.clone()), ("img/a.png", "PNG")]))
+    assert alt_site.failed
+    assert alt_site.diagnostics_json.contains("\"code\":\"ECOMPONENT\"")
+    assert alt_site.diagnostics_json.contains("Markdown image alt must be nonempty")
+    let alt_start = bms_test_find(empty_alt, "![](asset:img/a.png)")
+    assert alt_site.diagnostics_json.contains("\"start\":${alt_start}")
+
+    let raw = "const DOCUMENT: Document = Document { id: \"p\", title: \"P\", needs: [], body: [Heading { level: 1, id: \"p\", text: \"P\" }, Markdown { text: \"<div>bad</div>\" }, Commonmark { text: \"<span>bad</span>\" }] }"
+    let raw_site = bms_compile(bms_test_snapshot([("source.bmark", raw.clone())]))
+    assert raw_site.failed
+    assert bms_test_count(raw_site.diagnostics_json, "\"code\":\"EHTML\"") >= 2
+    assert raw_site.diagnostics_json.contains("raw HTML is forbidden")
+    assert raw_site.diagnostics_json.contains("\"start\":${bms_test_find(raw, "<div>bad</div>")}")
+    assert raw_site.diagnostics_json.contains("\"start\":${bms_test_find(raw, "<span>bad</span>")}")
 }
 
 test "site compile rejects include cycles and missing transitive needs" {

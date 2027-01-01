@@ -145,6 +145,43 @@ fn bmo_block_generic(mut entries: Vec<BmProvenanceEntry>, pointer: str, block: B
             }
         }
         .Pony => {}
+        .Callout(style, title, text) => {
+            bmo_add(mut entries, bm_pointer_child(pointer, "style"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "text"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "title"), origin)
+        }
+        .Figure(src, alt, caption, decorative) => {
+            bmo_add(mut entries, bm_pointer_child(pointer, "alt"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "caption"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "decorative"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "src"), origin)
+        }
+        .Comparison(before, after, before_alt, after_alt, caption) => {
+            bmo_add(mut entries, bm_pointer_child(pointer, "after"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "after_alt"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "before"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "before_alt"), origin.clone())
+            bmo_add(mut entries, bm_pointer_child(pointer, "caption"), origin)
+        }
+        .Slider(label, items) => {
+            bmo_add(mut entries, bm_pointer_child(pointer, "label"), origin.clone())
+            for i in 0..items.len() {
+                let item_pointer: str = bmo_index(bm_pointer_child(pointer, "items"), i)
+                bmo_add(mut entries, item_pointer.clone(), origin.clone())
+                bmo_add(mut entries, bm_pointer_child(item_pointer, "alt"), origin.clone())
+                bmo_add(mut entries, bm_pointer_child(item_pointer, "caption"), origin.clone())
+                bmo_add(mut entries, bm_pointer_child(item_pointer, "src"), origin.clone())
+            }
+        }
+        .Quiz(question, choices) => {
+            bmo_add(mut entries, bm_pointer_child(pointer, "question"), origin.clone())
+            for i in 0..choices.len() {
+                let item_pointer: str = bmo_index(bm_pointer_child(pointer, "choices"), i)
+                bmo_add(mut entries, item_pointer.clone(), origin.clone())
+                bmo_add(mut entries, bm_pointer_child(item_pointer, "correct"), origin.clone())
+                bmo_add(mut entries, bm_pointer_child(item_pointer, "text"), origin.clone())
+            }
+        }
     }
 }
 

@@ -214,7 +214,7 @@ priv fn push_open(src: [u8], doc: Document, id: u64, bare: bool, strict: bool, m
             out.push_str("</code>")
             return false
         }
-        .Image { src: href, alt, title } => {
+        .Image { src: href, alt, title, .. } => {
             out.push_str("<img src=\"")
             push_href(mut out, href)
             out.push_byte(34)
