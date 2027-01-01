@@ -211,7 +211,8 @@ and an evidence directory outside both checkouts:
 
 ```sh
 python3 scripts/rollback_rehearsal.py --archive "$ARCHIVE" --platform macos \
-  --oracle-root "$ORACLE" --evidence "$EVIDENCE"
+  --oracle-root "$ORACLE" --evidence "$EVIDENCE" \
+  --expected-source-sha "$CANDIDATE_SHA" --expected-archive-sha256 "$ARCHIVE_SHA"
 ```
 
 Use `--platform linux` on Linux. The parity runner validates the pinned corpus.

@@ -1,12 +1,14 @@
 # Offline CLI compatibility inventory (#32)
 
-The [reviewed matrix](cli-matrix.md) records the reviewed comparisons on
-macOS arm64, Blood 0.0.25, against [the pinned Zig export](ORACLE.md).
-A match includes identical refusals. HTML page rendering uses bounded Blood
-workers, with results, diagnostics and publication handled in source order by
-the coordinator. The jobs tests exercise worker overlap, cache reuse, ordered
-failures and output preservation. The CLI inventory alone cannot authorize
-cutover.
+The [reviewed matrix](cli-matrix.md) is a historical snapshot recorded on
+macOS arm64 with Blood 0.0.25 against [the pinned Zig export](ORACLE.md).
+It does not establish compatibility for the current Blood 0.0.28 pin or a
+release candidate; rerun the inventory at the frozen release SHA before
+qualification (#200). A match includes identical refusals. HTML page rendering
+uses bounded Blood workers, with results, diagnostics and publication handled
+in source order by the coordinator. The jobs tests exercise worker overlap,
+cache reuse, ordered failures and output preservation. The CLI inventory alone
+cannot authorize cutover.
 
 ## Reproduce
 

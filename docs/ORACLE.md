@@ -10,7 +10,7 @@ Candidate pin, built from a clean export (git archive), not a worktree:
 | Oliver pin | 8ce7c34d4a57a67a8ebce6115dd26077f30e639b (oliver-1.3.1) |
 | secp256k1 pin | bitcoin-core/secp256k1 6e2c8bc4 (v0.8.0 line per nostr_keys.zig) |
 | Binary sha256 (darwin-arm64 build) | 1559441e706ac546818e5f34e2025d78ef1a62ffcfb4865a5a284ee3b23d37b0 |
-| Blood toolchain | 0.0.21 (workspace pin) |
+| Candidate Blood toolchain | 0.0.28 (workspace pin) |
 
 Rebuild: git archive <rev> | tar -x -C <export> && (cd <export> && zig build).
 The export build reported boris/2026.12.3 and produced the digest above.

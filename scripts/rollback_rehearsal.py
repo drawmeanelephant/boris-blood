@@ -11,9 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-SOURCE = 'fced6ab5713befd6994288ad9303d4c533f771d2'
-DIGESTS = {'linux': '458706daef58a4d19fd2de7e1a16986300ce15cf28ecda004f5e7ba42864f4d1',
-           'macos': '9bf7019d827b4e3810602ceaf8487a5cc01e834f85e20ddabd42456ec65b7d45'}
+PLATFORMS = ('linux', 'macos')
 PINNED_ORACLE = 'b19bccc3b3acb8be20692d6c7c32750affc982be'
 ROOT = Path(__file__).resolve().parent.parent
 CASES = 'repo-content,proof-verify-report,proof-verify-missing,proof-verify-tampered'
@@ -34,16 +32,16 @@ def verify_oracle_revision(oracle_root):
             raise ValueError(f'oracle revision mismatch: {rev} != {PINNED_ORACLE}')
 
 
-def unpack(archive, platform, dest, expected_source_sha=None, expected_archive_sha256=None,
+def unpack(archive, platform, dest, expected_source_sha, expected_archive_sha256,
            qualification_verdict=None, expected_tag=None):
-    source_sha = expected_source_sha or SOURCE
-    archive_sha = expected_archive_sha256 or DIGESTS[platform]
-    if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
+    if platform not in PLATFORMS:
+        raise ValueError(f'unsupported platform: {platform}')
+    if not re.fullmatch(r'[0-9a-f]{40}', expected_source_sha or ''):
         raise ValueError('expected_source_sha must be a 40-hex commit SHA')
-    if not re.fullmatch(r'[0-9a-f]{64}', archive_sha):
+    if not re.fullmatch(r'[0-9a-f]{64}', expected_archive_sha256 or ''):
         raise ValueError('expected_archive_sha256 must be a 64-hex SHA-256 digest')
     data = archive.read_bytes()
-    if hashlib.sha256(data).hexdigest() != archive_sha:
+    if hashlib.sha256(data).hexdigest() != expected_archive_sha256:
         raise ValueError('archive checksum mismatch')
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
         members = tar.getmembers()
@@ -56,7 +54,7 @@ def unpack(archive, platform, dest, expected_source_sha=None, expected_archive_s
         tar.extractall(dest)
     stage = dest / roots.pop()
     provenance = json.loads((stage / 'provenance.json').read_text())
-    if provenance['source_sha'] != source_sha or provenance['dirty_worktree'] is not False:
+    if provenance['source_sha'] != expected_source_sha or provenance['dirty_worktree'] is not False:
         raise ValueError('candidate provenance mismatch')
     expected = provenance['files_sha256']
     files = {str(p.relative_to(stage)): sha(p) for p in stage.rglob('*') if p.is_file() and p.name != 'provenance.json'}
@@ -82,20 +80,18 @@ def run(argv, log):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--archive', type=Path, required=True)
-    p.add_argument('--platform', choices=DIGESTS, required=True)
+    p.add_argument('--platform', choices=PLATFORMS, required=True)
     p.add_argument('--oracle-root', type=Path, required=True)
     p.add_argument('--evidence', type=Path, required=True)
-    p.add_argument('--expected-source-sha',
-                   help='full 40-hex candidate source SHA (must be paired with --expected-archive-sha256)')
-    p.add_argument('--expected-archive-sha256',
-                   help='full 64-hex candidate archive SHA-256 (must be paired with --expected-source-sha)')
+    p.add_argument('--expected-source-sha', required=True,
+                   help='full 40-hex candidate source SHA')
+    p.add_argument('--expected-archive-sha256', required=True,
+                   help='full 64-hex candidate archive SHA-256')
     p.add_argument('--qualification-verdict', type=Path,
                    help='require and verify an embedded qualification verdict matching this file')
     p.add_argument('--expected-tag',
                    help='require a clean release-tag archive matching this reviewed tag')
     a = p.parse_args()
-    if bool(a.expected_source_sha) != bool(a.expected_archive_sha256):
-        p.error('--expected-source-sha and --expected-archive-sha256 must be provided together')
     oracle = a.oracle_root.resolve()
     verify_oracle_revision(oracle)
     evidence = a.evidence.resolve()
@@ -114,7 +110,7 @@ def main():
         binary = oracle / 'zig-out/bin/boris'
         inputs = {
             'candidate_source': provenance['source_sha'],
-            'archive_sha256': a.expected_archive_sha256 or DIGESTS[a.platform],
+            'archive_sha256': a.expected_archive_sha256,
             'oracle_revision': PINNED_ORACLE,
             'surrogate_sha256': sha(binary),
             'status': 'surrogate; not actual deployed rollback',
