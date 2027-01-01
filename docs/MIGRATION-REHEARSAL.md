@@ -5,6 +5,26 @@
 release tag, publication or content was changed. A named release approval is
 required before any switch.
 
+## Approved rollback baseline (2026-12-31)
+
+For the first Zig-to-Blood cutover, the operator approved a source-built
+baseline for [#35](https://github.com/drawmeanelephant/boris-blood/issues/35).
+Build a clean export of `b19bccc3b3acb8be20692d6c7c32750affc982be` with
+Zig `0.17.1` and `zig build -Dvcs-revision=` on each platform. Use `themes/`,
+`static/` and clean `content/` from that same revision. This is the tested
+oracle configuration, not a claim to reproduce the historical Pages binary.
+The `ReleaseSafe` benchmark build is not the rollback baseline.
+
+Record the toolchain digest, source revision, build command, binary and asset
+digests, deployment configuration and clean output baseline. Preserve that
+exact built pair for recovery. Independent Zig rebuilds can differ in bytes.
+For subsequent Blood releases, retain verified release archives and checksums
+and restore the prior archive directly.
+
+This decision supersedes the historical requirement below to locate the
+deployed Zig binary. It does not approve a candidate or waive the two-platform
+recovery rehearsal, dependency review or named release approval.
+
 ## Inputs and outstanding gates
 
 The [#34 packaging record](https://github.com/drawmeanelephant/boris-blood/issues/34)
@@ -31,9 +51,7 @@ not transfer results to a different revision.
 The [latest Zig release](https://github.com/drawmeanelephant/boris/releases/tag/v2026.12.3)
 reports no attached release assets. Its tag resolves to
 `74fb935308a5bf7a5b86b85ff084634d1b8092c3`, not the pinned oracle
-`b19bccc3b3acb8be20692d6c7c32750affc982be`. The operator must identify and
-retain the actual previous executable and its matching assets, origin, platform,
-version, digests and deployment configuration. Neither a source tag nor a
+`b19bccc3b3acb8be20692d6c7c32750affc982be`. Neither a source tag nor a
 fresh oracle build identifies the deployed pair. The pin's `content/`,
 `themes/`, `static/` and fixtures are test inputs; they are not proof of the
 assets accompanying the deployed binary. The corpus manifest SHA-256 is
@@ -83,9 +101,7 @@ What was searched:
 | `~/Desktop/puff-pieces/squirrel.filed.fyi/boris-agent-kit/bin/boris` (agent kit, commit `a8ef247eca407384081ac9d016981df5caa3087f`, branch `afterparty`, Zig 0.16.0) | `Darwin-arm64` | `boris/0.8.1` | `19a0a364a3e1854c0ba941fda203989f1ba6e2d1298667eb8a42e94bd5eeca45` | Older handoff kit, not a deployed release |
 | `~/Desktop/puff-pieces/*/boris` (7 identical standalone copies in `hy3`, `freebuff-dsflash0731`, `freebuff-mimo`, `freebuff-mimo/mimo-site`, `grok-boris-site`, `freebuff-dspro0813`, `opencode-dsflash0731`) | `Darwin-arm64` | `boris/0.8.1` | `e72b3265172e00595410153acd763fe1319e96b0f460119ef3e096db3843ce40` | Unprovenanced older local copies, not a deployed release |
 
-The #35 rollback gate therefore remains blocked until an operator supplies or
-establishes the actual previous deployed binary and matching asset set (or
-explicitly approves a source-built rollback policy for CI-compiled deployments).
+The negative search led to the approved source-built baseline above.
 
 ## Partial macOS experiment
 
@@ -125,23 +141,21 @@ input inventory, or a verified two-platform rollback.
 
 ## Required qualification sequence
 
-1. Identify the real previous executable and complete matching assets for each
-   platform, preserve trusted digests and provenance, and verify restoration
-   inputs after transfer. Pin the complete release input and configuration
-   manifests. Reconcile the Zig tag and oracle revision with the actual deployed
-   release; do not infer equivalence from version strings.
+1. Prepare the approved rollback baseline on each platform. Verify the
+   retained binary and asset digests after transfer. Pin the complete
+   release input and configuration manifests.
 2. Complete #26, #32 and #33 on the same reviewed candidate, then produce #34
    packages for that revision and independently verify archive, binary and asset
    hashes on clean Linux and macOS hosts without Zig. Retain host, toolchain,
    commands, logs and checksums. Requalify affected gates if the SHA changes.
-3. Run the exact verified packages and prior executable against identical pinned
+3. Run the exact verified packages and baseline executable against identical pinned
    release inputs in separate clean roots, with external publication disabled.
    Compare complete `dist/`, IR, raw diagnostics, exit codes and proof outputs;
    retain manifests and logs. Stop for any unexplained difference. Only Zig is
    authorized to publish; do not replay any external writes in a rehearsal.
-4. In isolated copies inject a detectable mismatch. Restore the actual previous
+4. In isolated copies inject a detectable mismatch. Restore the retained baseline
    executable and matching assets together, verify their hashes, rebuild from
-   clean inputs and compare all outputs with the retained previous baseline on
+   clean inputs and compare all outputs with the retained clean baseline on
    both platforms. Preserve the mismatch and recovery evidence. The surrogate
    probe above is not a substitute for this step.
 5. Record the candidate SHA/tag, oracle, both platform results, resource verdict,
@@ -149,7 +163,7 @@ input inventory, or a verified two-platform rollback.
    change and named approval in #31 and #35. Only an explicit release decision
    can authorize a later entry-point switch; keep content unchanged.
 
-## Follow-up: deployed Pages provenance
+## Historical follow-up: deployed Pages provenance
 
 Read-only inspection on 2026-12-29 found that the newest listed Boris GitHub
 Pages deployment, [deployment 8770346691](https://github.com/drawmeanelephant/boris/deployments),
@@ -271,6 +285,5 @@ trees matched, including 45 dist files. The proof corruption control was
 detected by tree comparison. [Pages log](evidence/issue-35/pages-fced-macos.txt).
 The prior a453f39 failure above remains historical evidence; it does not
 describe this corrected package. The new workflow has not yet run on hosted
-Linux or macOS. The rebuilt oracle is a surrogate, not the deployed binary;
-actual previous binary and asset recovery, qualification and approval remain
-open.
+Linux or macOS. The rebuilt oracle was a surrogate, not the deployed binary.
+The later baseline decision does not qualify these historical packages.

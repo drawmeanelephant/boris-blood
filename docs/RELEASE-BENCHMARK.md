@@ -1,11 +1,29 @@
-# Release benchmark (rehearsal only)
+# Release benchmark and qualification
 
 Issue [#33](https://github.com/drawmeanelephant/boris-blood/issues/33) approves
 2.00 paired Blood/Zig ceilings for wall time and RSS, independently for cold,
-leaf, and shared-include builds, and an approved measurement protocol. No
-qualification is claimed by this implementation. `benchmark_release.py`
-collects **rehearsal** evidence only; `benchmark_gate.py` validates saved rehearsal evidence and always blocks release.
-Do not use a rehearsal result as qualification evidence.
+leaf, and shared-include builds. No candidate is qualified by this record.
+`benchmark_release.py` collects evidence. `benchmark_gate.py` runs in
+rehearsal mode by default. Only `--qualify` can produce a passing release
+verdict after review of the complete dual-platform evidence.
+
+## Approved RSS protocol (2026-12-31)
+
+The operator approved Option A for
+[#174](https://github.com/drawmeanelephant/boris-blood/issues/174):
+`single-process-rss-with-proc-diagnostics`. Measure single-process maximum
+RSS with `/usr/bin/time` in timed runs. Collect separate untimed process
+diagnostics with `--collect-proc-diagnostics` for both engines and all three
+scenarios on both fixtures and platforms. Use `EVFILT_PROC` on macOS arm64
+and `ptrace` on Linux x86-64. Missing, invalid or child-positive evidence
+blocks qualification. Do not report simultaneous process-tree peak RSS.
+
+Approval covers the method, not a particular run. After reviewing the four
+archives, the operator must set `rss_protocol.method` to the identifier above
+and `rss_protocol.approved` to `true` in the candidate's attestation.
+The draft remains unsigned. Earlier rehearsals do not become qualifying runs.
+
+## Collect rehearsal evidence
 
 Collectors take a nonblocking advisory lock in the current account's private
 home-directory lock folder before touching an archive. It is shared across
@@ -20,7 +38,7 @@ The gate reports recomputed per-scenario results (and per-fixture results in
 suite mode). An exceeded wall-time or RSS ceiling is a rehearsal failure;
 otherwise a noisy result is inconclusive. Failure takes precedence over
 inconclusive and missing evidence. Passing rehearsal results still leave
-qualification pending, and the command exits nonzero in every case.
+qualification pending, and rehearsal mode exits nonzero in every case.
 In suite mode a wholly absent OS remains pending; a partially supplied or
 invalid platform suite fails. A failure takes precedence over pending.
 
@@ -92,20 +110,15 @@ Without it, a noisy result remains inconclusive. Any exceeded median is a failur
 
 ## Outstanding before qualification
 
-- Implement exact host, isolation, power and filesystem checks, immutable pinned
-  oracle and candidate provenance, effective build flags and environment records.
+- Verify dedicated host identity, isolation, power, storage and build
+  provenance against the approved requirements on both platforms.
 - Verify fixture provenance and approved edit coverage in qualifying runs;
   the pinned export and deterministic fixture have rehearsal pins and local
   untimed oracle smoke comparisons, not qualifying measurements.
-- Establish complete output **and proof** inventories, including any proof
-  outputs outside `dist`; a supplied proof path is compared and retained but is
-  not yet known to cover every required proof artifact.
-- Validate process-tree peak RSS and the absence of renderer subprocesses on both
-  platforms. `/usr/bin/time` RSS here has not been established to cover the
-  process tree, so it cannot establish compliance.
-- Build a qualification-capable release gate validating per-fixture platform
-  results and provenance. Rehearsal collection records incomplete and failure
-  status, but cannot establish that operator-supplied metadata is authentic.
+- Confirm the six-file proof inventory, verify clean no-Zig operation and
+  review the required process diagnostics for the measured binaries.
+- Attest to the exact archives and run `benchmark_gate.py --qualify`.
+  Archive hashes do not establish the operator's identity.
 - Conduct approved qualifying runs on the specified hosts and carry the measured
   candidate SHA into packaging. No result from this harness currently satisfies
   these prerequisites.
@@ -213,7 +226,7 @@ the clean checkout. The record is not an attestation: it does not capture all
 toolchain dependencies, prove the host or execution history, or prevent an
 operator from fabricating an archive. Qualifying provenance remains unimplemented.
 
-## Why RSS is not qualifying
+## Why the approved metric is not process-tree RSS
 
 On Linux, [`getrusage(RUSAGE_CHILDREN)`](https://man7.org/linux/man-pages/man2/getrusage.2.html)
 reports the maximum of individual children, not the peak for the process tree.
@@ -224,19 +237,18 @@ manual describes the current process or terminated children and does not
 establish a simultaneous tree peak. Apple describes
 [`task_info` as measuring a single task](https://developer.apple.com/forums/thread/712940).
 Polling process RSS can miss short-lived children or peaks, and summing individual
-lifetime maxima can combine peaks from different times. A validated mechanism
-covering all descendants and the agreed RSS semantics is still needed on both
-platforms. Until then, `/usr/bin/time` is retained only as rehearsal evidence.
+lifetime maxima can combine peaks from different times. The separate
+diagnostics cannot prove that every timed invocation behaved identically.
+The operator accepted this limitation for the single-process metric.
 
 ## Darwin process-event diagnostic
 
 `scripts/benchmark_darwin_proc.c` is an independent, untimed diagnostic. It
 starts one command suspended in a new process group, registers Darwin
 `EVFILT_PROC` fork/exec/exit notifications, resumes it, and emits one JSON
-record. It is not called by the collector or release gate and cannot qualify
-RSS. `observed-no-child` means only that this invocation produced no fork or
-exec notification; notification losslessness is unverified, so qualification
-stays pending.
+record. The collector runs it outside timed measurements and the gate checks
+the archived record. `observed-no-child` means only that this invocation
+produced no fork or exec notification. Notification losslessness is unverified.
 
 On macOS, build and run it with an absolute executable path. Arguments after
 the executable are passed through to that process:
@@ -304,8 +316,8 @@ user-space instruction. At that stop, the diagnostic installs
 `PTRACE_O_TRACEFORK`, `PTRACE_O_TRACEVFORK`, `PTRACE_O_TRACECLONE`,
 `PTRACE_O_TRACEEXEC`, `PTRACE_O_TRACEEXIT`, and `PTRACE_O_EXITKILL`, resumes
 the target, and emits one JSON record in the same shape as the Darwin
-diagnostic. It is not called by the collector or release gate and never reports
-qualification.
+diagnostic. The collector runs it outside timed measurements. The gate checks
+the archived record, not a standalone invocation.
 
 On Linux, build and run it with an absolute executable path. Arguments after
 the executable are passed through to that process:
@@ -348,8 +360,8 @@ What this Linux diagnostic cannot prove:
 - `observed-no-child` means only that this single invocation did not produce a
   traced process-creation or `execve` event; qualification remains `pending`.
 - `wait4` `ru_maxrss` reports only the reaped leader's peak RSS (or the max of
-  individual waited children), not a simultaneous process-tree peak, so it does
-  not resolve the Linux RSS qualification blocker.
+  individual waited children), not a simultaneous process-tree peak. Use the
+  timed `/usr/bin/time` result for the approved RSS metric.
 - `PTRACE_TRACEME` requires an environment that permits tracing direct children
   (blocked under `kernel.yama.ptrace_scope >= 2` or restrictive seccomp/container
   policies); it fails closed rather than bypassing restrictions.
@@ -704,7 +716,7 @@ verdict file written) unless all of the following hold:
   every archive (`require_proc_diagnostics=True`).
 - The collector records single-process RSS from `/usr/bin/time`. Only
   `single-process-rss-with-proc-diagnostics` can match this evidence, and
-  it still requires explicit operator approval. The gate rejects
+  the operator must confirm its use for the reviewed archives. The gate rejects
   `process-tree-rss` because the collector does not measure it.
 - The attestation JSON binds to the exact `candidate_sha`, `PINNED_ORACLE`,
   and each platform's `suite_sha256`, `observed_host_sha256`, `blood_binary_sha256`, and
@@ -746,7 +758,7 @@ with `--require-boris-proof --collect-proc-diagnostics` against Blood `f11b42a9`
 - **Gate validation**: `scripts/benchmark_gate.py --candidate-sha f11b42a9bd7a6ea5fd4cf558b799e84416425e15 --macos ... --require-proc-diagnostics`
   validated all 6 diagnostic records and all 3 scenarios while remaining
   fail-closed (`verdict: "pending"`, `qualification: "pending"`, exit `1`).
-  Operator protocol approval for Option A vs. Option B remains open in `#174`.
+  This rehearsal preceded the Option A decision and remains non-qualifying.
 
 ## Suite-mode rehearsal record (2026-12-31, Linux x86-64, candidate 9dcbf24)
 
@@ -888,9 +900,8 @@ it is retained locally only. No ratios from it are used above.
 4. Complete proof-inventory confirmation, including whether additional outputs
    outside `dist` are required
    ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175)).
-5. Process-tree peak RSS / subprocess-absence protocol approval
-   ([issue #174](https://github.com/drawmeanelephant/boris-blood/issues/174));
-   current diagnostics are `observed-no-child` only.
+5. Review the per-run evidence under the approved
+   [RSS protocol](#approved-rss-protocol-2026-12-31).
 6. Operator attestation sign-off and `--qualify` verdict
    ([issue #175](https://github.com/drawmeanelephant/boris-blood/issues/175) and
    [issue #176](https://github.com/drawmeanelephant/boris-blood/issues/176)).
