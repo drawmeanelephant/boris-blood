@@ -27,6 +27,17 @@ def inventory(root):
     return {str(p.relative_to(root)): digest(p) for p in sorted(root.rglob('*')) if p.is_file()}
 
 
+def export_clean_source(repo_root, dest):
+    dest.mkdir()
+    archive = dest.parent / 'source.tar'
+    run(['git', 'archive', '--format=tar', '-o', str(archive), 'HEAD'], cwd=repo_root)
+    if not archive.is_file():
+        return repo_root
+    with tarfile.open(archive) as tar:
+        tar.extractall(dest, filter='data')
+    return dest
+
+
 def resolve_release_tag(repo_root, tag, expected_sha):
     if not isinstance(tag, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', tag) or '..' in tag:
         raise ValueError(f'invalid release tag: {tag!r}')
@@ -99,8 +110,9 @@ def main():
         root = Path(tmp)
         stage = root / name
         stage.mkdir()
-        run(['blood', 'pkg', 'fetch'], cwd=ROOT)
-        run(['blood', 'build', 'boris.main', '--release', '-o', str(stage / 'boris')], cwd=ROOT)
+        build_root = ROOT if dirty else export_clean_source(ROOT, root / 'source')
+        run(['blood', 'pkg', 'fetch'], cwd=build_root)
+        run(['blood', 'build', 'boris.main', '--release', '-o', str(stage / 'boris')], cwd=build_root)
         shutil.copy2(ROOT / 'LICENSE', stage / 'LICENSE')
         shutil.copy2(ROOT / 'package.lock', stage / 'package.lock')
         if verdict_data is not None:

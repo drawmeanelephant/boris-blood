@@ -54,7 +54,11 @@ It never executes commands extracted from help, contracts or release scripts.
   probes include Markdown, Textile, Cooklang and a quoted input path. The
   inventory also probes `--build-info`,
   `--allow-markdown-links`, init types and proof policy flags missing from
-  top-level help. Both programs reject the contract's `--analysis-report`
+  top-level help. `--version`, `-V`, and `--build-info` report Boris-Blood's
+  own release version (`boris/0.1.1`) and `git archive`-embedded `vcsRevision`
+  (validated by schema in `cli_inventory.py` and `init_parity.py`), while IR,
+  HTML, and proof outputs retain `boris/2026.12.3` for byte-identical Zig
+  parity until M7 closes. Both programs reject the contract's `--analysis-report`
   spelling for check, impact and build. The pinned parser accepts `--report`
   for check and impact. The Blood-only spike route is outside Zig parity.
 - The literal routes in Zig's `scripts/release-gate.sh`, `test/cli-contract.sh`

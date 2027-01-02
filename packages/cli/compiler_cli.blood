@@ -134,10 +134,12 @@ enum CliAction {
     BuildInfo
 }
 
-// No revision is injected into this Blood build. Never infer it from the
-// runtime working directory, which belongs to the site being compiled.
+// vcsRevision is populated from git archive export-subst in build_info.blood
+// (empty in an unexported working tree). Never infer it from the runtime
+// working directory, which belongs to the site being compiled.
 fn print_build_info() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${COMPILER_ID}\", \"vcsRevision\": \"\"}\n")?
+    let rev = build_vcs_revision()
+    std.sys.Stdio.write_out("{\"format\": \"boris-build-info\", \"schemaVersion\": \"1\", \"version\": \"${CLI_VERSION}\", \"vcsRevision\": \"${rev}\"}\n")?
 }
 
 // The pinned CLI reports the first argument outside its skip list, even
@@ -3194,7 +3196,7 @@ fn run_config(config: CliConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
 fn run_compiler_inner(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
     let config: CliConfig = match parse_cli_action(args) {
         .Some(.Help) => { std.sys.Stdio.eprintln(ORACLE_HELP); return 0 }
-        .Some(.Version) => { std.sys.Stdio.write_out("${COMPILER_ID}\n")?; return 0 }
+        .Some(.Version) => { std.sys.Stdio.write_out("${CLI_VERSION}\n")?; return 0 }
         .Some(.BuildInfo) => { print_build_info()?; return 0 }
         .Some(.Run(config)) => config
         .None => return 2

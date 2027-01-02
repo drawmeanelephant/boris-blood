@@ -125,7 +125,7 @@ fn run_init_with_probe(args: Vec<str>, force_failure: bool) -> u8 needs { std.sy
             std.sys.Stdio.write_err_bytes(init_decode(INIT_HELP_HEX))?
             return 0
         } else if word == "--version" || word == "-V" {
-            std.sys.Stdio.write_out("${boris.core.COMPILER_ID}\n")?
+            std.sys.Stdio.write_out("${CLI_VERSION}\n")?
             return 0
         } else if word == "--build-info" {
             print_build_info()?

@@ -1,0 +1,26 @@
+namespace boris
+
+const CLI_VERSION: str = "boris/0.1.1"
+// Double-dollar escapes literal `$` in Blood strings; `git archive` with
+// `export-subst` replaces `$Format:%x24%H%x24$` with `$<40-hex-sha>$`,
+// yielding `"$$<40-hex-sha>$$"` in exported trees (still valid Blood syntax).
+const RAW_VCS_REVISION: str = "$$Format:%x24%H%x24$$"
+
+fn parse_vcs_revision(raw: str) -> str {
+    if raw.starts_with("$$Format:") { return "" }
+    if raw.len() == 42 && raw.starts_with("$$") && raw.ends_with("$$") {
+        return raw[1..41].clone()
+    }
+    raw.clone()
+}
+
+fn build_vcs_revision() -> str {
+    parse_vcs_revision(RAW_VCS_REVISION)
+}
+
+test "build_info strips unexpanded git export-subst placeholder and keeps commit SHA" {
+    assert parse_vcs_revision("$$Format:%x24%H%x24$$") == ""
+    assert parse_vcs_revision("$$0dd0f6d0711606497356914286f134852afcfe09$$") == "0dd0f6d0711606497356914286f134852afcfe09"
+    assert parse_vcs_revision("$$abcdef0123456789abcdef0123456789abcdef01$$") == "abcdef0123456789abcdef0123456789abcdef01"
+    assert CLI_VERSION == "boris/0.1.1"
+}

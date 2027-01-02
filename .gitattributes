@@ -1,1 +1,2 @@
 * text=auto eol=lf
+packages/cli/build_info.blood export-subst

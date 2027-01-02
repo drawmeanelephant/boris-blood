@@ -185,7 +185,49 @@ def compare_probe(args, case, probe):
     fields = [k for k in zig if k != "root" and zig[k] != blood[k]]
     if probe == "build --timings" and "stdout" in fields and timings_match(zig["stdout"], blood["stdout"]):
         fields.remove("stdout")
+    if probe in ("--version", "-V") and "stdout" in fields and version_match(zig["stdout"], blood["stdout"]):
+        fields.remove("stdout")
+    if probe == "--build-info" and "stdout" in fields and build_info_match(zig["stdout"], blood["stdout"]):
+        fields.remove("stdout")
     return zig, blood, fields
+
+
+VERSION_RE = re.compile(r"^boris/[0-9]+\.[0-9]+\.[0-9]+(?:[+-][0-9A-Za-z.-]+)?$")
+REVISION_RE = re.compile(r"^(?:|[0-9a-f]{40})$")
+
+
+def version_match(zig_stdout, blood_stdout):
+    """CLI --version/-V may report Boris-Blood's own release version while
+    retaining the exact `boris/<ver>\\n` line format."""
+    try:
+        zig_text = zig_stdout.decode("utf-8")
+        blood_text = blood_stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if not (zig_text.endswith("\n") and blood_text.endswith("\n")):
+        return False
+    return bool(VERSION_RE.fullmatch(zig_text[:-1]) and VERSION_RE.fullmatch(blood_text[:-1]))
+
+
+def build_info_match(zig_stdout, blood_stdout):
+    """CLI --build-info may report Boris-Blood's own release version and
+    embedded Git revision while keeping the exact JSON schema."""
+    try:
+        zig = json.loads(zig_stdout)
+        blood = json.loads(blood_stdout)
+    except (TypeError, ValueError):
+        return False
+    expected_keys = {"format", "schemaVersion", "version", "vcsRevision"}
+    for payload in (zig, blood):
+        if not isinstance(payload, dict) or set(payload) != expected_keys:
+            return False
+        if payload["format"] != "boris-build-info" or payload["schemaVersion"] != "1":
+            return False
+        if not isinstance(payload["version"], str) or not VERSION_RE.fullmatch(payload["version"]):
+            return False
+        if not isinstance(payload["vcsRevision"], str) or not REVISION_RE.fullmatch(payload["vcsRevision"]):
+            return False
+    return True
 
 
 TIMINGS_COUNTERS = {"page_reads", "include_reads", "dirty_pages", "cached_page_skips",

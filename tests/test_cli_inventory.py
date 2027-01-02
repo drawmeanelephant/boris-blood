@@ -95,6 +95,23 @@ mv content/index.md output"""
                       'scan --input missing"quoted'):
             self.assertIn(probe, probes)
 
+    def test_version_and_build_info_matchers(self):
+        self.assertTrue(cli.version_match(b"boris/2026.12.3\n", b"boris/0.1.1\n"))
+        self.assertFalse(cli.version_match(b"boris/2026.12.3\n", b"boris/0.1.1"))
+        self.assertFalse(cli.version_match(b"boris/2026.12.3\n", b"0.1.1\n"))
+        zig_info = b'{"format": "boris-build-info", "schemaVersion": "1", "version": "boris/2026.12.3", "vcsRevision": ""}\n'
+        blood_empty = b'{"format": "boris-build-info", "schemaVersion": "1", "version": "boris/0.1.1", "vcsRevision": ""}\n'
+        blood_sha = (
+            b'{"format": "boris-build-info", "schemaVersion": "1", '
+            b'"version": "boris/0.1.1", "vcsRevision": "0dd0f6d0711606497356914286f134852afcfe09"}\n'
+        )
+        blood_bad_sha = b'{"format": "boris-build-info", "schemaVersion": "1", "version": "boris/0.1.1", "vcsRevision": "not-a-sha"}\n'
+        blood_extra = b'{"format": "boris-build-info", "schemaVersion": "1", "version": "boris/0.1.1", "vcsRevision": "", "extra": 1}\n'
+        self.assertTrue(cli.build_info_match(zig_info, blood_empty))
+        self.assertTrue(cli.build_info_match(zig_info, blood_sha))
+        self.assertFalse(cli.build_info_match(zig_info, blood_bad_sha))
+        self.assertFalse(cli.build_info_match(zig_info, blood_extra))
+
     def test_reviewed_gaps_and_drift(self):
         reviewed = cli.MATRIX.read_text()
         argv = ["inventory", "--oracle", ".", "--candidate", ".", "--corpus", "."]

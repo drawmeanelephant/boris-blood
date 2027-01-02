@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import tempfile
 
+import cli_inventory
+
 TYPES = ('docs', 'garden', 'cookbook', 'blog', 'textile', 'photo-gallery')
 COUNTS = (3, 5, 4, 7, 3, 3)
 
@@ -159,7 +161,18 @@ def main():
             if result.returncode != 0 or tree(d / 'site') != docs_tree:
                 raise AssertionError(f'{exe}: failed report discarded starter or changed exit code')
         # Review regressions: exact diagnostics and filesystem effects.
-        for argv in (['--version'], ['-V'], ['--build-info'], ['--type='], ['--type', '']):
+        for argv in (['--version'], ['-V'], ['--build-info']):
+            dirs = [root / f'info-{len(list(root.iterdir()))}-{n}' for n in range(2)]
+            for d in dirs:
+                d.mkdir()
+            left, right = (command(exe, d, *argv) for exe, d in zip((zig, blood), dirs))
+            for field in ('returncode', 'stderr'):
+                if getattr(left, field) != getattr(right, field):
+                    raise AssertionError(f'info {argv}: {field} differs: {getattr(left, field)!r} vs {getattr(right, field)!r}')
+            matcher = cli_inventory.build_info_match if argv == ['--build-info'] else cli_inventory.version_match
+            if not matcher(left.stdout, right.stdout):
+                raise AssertionError(f'info {argv}: stdout schema mismatch: {left.stdout!r} vs {right.stdout!r}')
+        for argv in (['--type='], ['--type', '']):
             dirs = [root / f'info-{len(list(root.iterdir()))}-{n}' for n in range(2)]
             for d in dirs:
                 d.mkdir()
